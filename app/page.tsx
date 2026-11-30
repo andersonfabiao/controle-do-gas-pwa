@@ -786,6 +786,7 @@ function Dashboard({
           </div>
           <div className="tank" aria-hidden>
             <i
+              key={`tank-${period}-${forecast.estimatedLevel}-${forecast.tone}`}
               className={`tone-${forecast.tone}`}
               style={{
                 height: `${forecast.estimatedLevel !== null ? Math.max(6, forecast.estimatedLevel) : 0}%`,
@@ -796,6 +797,7 @@ function Dashboard({
 
         <div className="progress" aria-hidden>
           <i
+            key={`progress-${period}-${forecast.estimatedLevel}-${forecast.tone}`}
             className={`tone-${forecast.tone}`}
             style={{ width: `${forecast.estimatedLevel ?? 0}%` }}
           />
@@ -1029,8 +1031,92 @@ function PriceChart({
   periodLabel: string;
 }) {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [animation, setAnimation] = useState({ key: "", rise: 0 });
+  const frameRef = useRef<number | null>(null);
 
-  if (entries.length < 2) {
+  const geometry = useMemo(() => {
+    if (entries.length < 2) return null;
+
+    const prices = entries.map((e) => e.price);
+    const min = Math.min(...prices);
+    const max = Math.max(...prices);
+    const avgPrice = prices.reduce((s, p) => s + p, 0) / prices.length;
+    const range = max - min || 1;
+
+    const width = 600;
+    const height = 210;
+    const padX = 24;
+    const padTop = 22;
+    const padBottom = 34;
+    const plotW = width - padX * 2;
+    const plotH = height - padTop - padBottom;
+    const baselineY = padTop + plotH;
+
+    const getY = (price: number) =>
+      max === min
+        ? padTop + plotH / 2
+        : padTop + (1 - (price - min) / range) * plotH;
+
+    const coords = entries.map((entry, i) => ({
+      entry,
+      key: `${entry.id ?? i}-${entry.date}-${entry.price}`,
+      x: padX + (i / (entries.length - 1)) * plotW,
+      y: getY(entry.price),
+    }));
+
+    return {
+      min,
+      max,
+      avgPrice,
+      width,
+      height,
+      padX,
+      plotW,
+      baselineY,
+      coords,
+      avgY: getY(avgPrice),
+      signature: coords.map((c) => `${c.key}:${c.y}`).join("|"),
+    };
+  }, [entries]);
+
+  const signature = geometry?.signature ?? "";
+  const rise = animation.key === signature ? animation.rise : 0;
+
+  useEffect(() => {
+    if (!signature) return;
+
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      frameRef.current = requestAnimationFrame(() =>
+        setAnimation({ key: signature, rise: 1 }),
+      );
+      return () => {
+        if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+      };
+    }
+
+    let startedAt: number | null = null;
+    const delay = 350;
+    const duration = 1500;
+
+    const tick = (now: number) => {
+      if (startedAt === null) startedAt = now;
+      const elapsed = now - startedAt - delay;
+      if (elapsed <= 0) {
+        frameRef.current = requestAnimationFrame(tick);
+        return;
+      }
+      const t = Math.min(1, elapsed / duration);
+      setAnimation({ key: signature, rise: 1 - Math.pow(1 - t, 3) });
+      if (t < 1) frameRef.current = requestAnimationFrame(tick);
+    };
+
+    frameRef.current = requestAnimationFrame(tick);
+    return () => {
+      if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+    };
+  }, [signature]);
+
+  if (!geometry) {
     return (
       <article className="chart-card chart-empty">
         <div className="chart-header">
@@ -1048,42 +1134,22 @@ function PriceChart({
     );
   }
 
-  const prices = entries.map((e) => e.price);
-  const min = Math.min(...prices);
-  const max = Math.max(...prices);
-  const avgPrice = prices.reduce((s, p) => s + p, 0) / prices.length;
-  const range = max - min || 1;
+  const { min, max, avgPrice, width, height, padX, plotW, baselineY } = geometry;
 
-  const width = 600;
-  const height = 210;
-  const padX = 24;
-  const padTop = 22;
-  const padBottom = 34;
-  const plotW = width - padX * 2;
-  const plotH = height - padTop - padBottom;
-
-  const getY = (price: number) =>
-    max === min
-      ? padTop + plotH / 2
-      : padTop + (1 - (price - min) / range) * plotH;
-
-  const coords = entries.map((entry, i) => ({
-    entry,
-    key: `${entry.id ?? i}-${entry.date}-${entry.price}`,
-    x: padX + (i / (entries.length - 1)) * plotW,
-    y: getY(entry.price),
+  const displayCoords = geometry.coords.map((c) => ({
+    ...c,
+    y: baselineY + (c.y - baselineY) * rise,
   }));
+  const displayAvgY = baselineY + (geometry.avgY - baselineY) * rise;
+  const linePoints = displayCoords
+    .map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`)
+    .join(" ");
+  const areaPoints = `${padX},${baselineY} ${linePoints} ${padX + plotW},${baselineY}`;
 
-  const avgY = getY(avgPrice);
-  const linePoints = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
-  const areaPoints = `${padX},${padTop + plotH} ${linePoints} ${padX + plotW},${padTop + plotH}`;
-
-  const matchedIndex = selectedKey
-    ? coords.findIndex((c) => c.key === selectedKey)
-    : -1;
-  const activeIndex = matchedIndex >= 0 ? matchedIndex : coords.length - 1;
-  const active = coords[activeIndex];
-  const midIndex = coords.length > 2 ? Math.floor((coords.length - 1) / 2) : -1;
+  const matchedIndex = geometry.coords.findIndex((c) => c.key === selectedKey);
+  const activeIndex = matchedIndex >= 0 ? matchedIndex : geometry.coords.length - 1;
+  const active = geometry.coords[activeIndex];
+  const midIndex = geometry.coords.length > 2 ? Math.floor((geometry.coords.length - 1) / 2) : -1;
 
   return (
     <article className="chart-card" aria-label="Evolução de preços">
@@ -1131,14 +1197,14 @@ function PriceChart({
           <line
             className="chart-avg-line"
             x1={padX}
-            y1={avgY}
+            y1={displayAvgY}
             x2={width - padX}
-            y2={avgY}
+            y2={displayAvgY}
           />
           <text
             className="chart-avg-label"
             x={width - padX}
-            y={Math.max(14, avgY - 6)}
+            y={Math.max(14, displayAvgY - 6)}
             textAnchor="end"
           >
             Média {brl(avgPrice)}
@@ -1147,13 +1213,13 @@ function PriceChart({
           <polygon className="chart-area" points={areaPoints} fill="url(#priceAreaGrad)" />
           <polyline className="chart-line" points={linePoints} pathLength={1} />
 
-          {coords.map((point, i) => {
+          {displayCoords.map((point, i) => {
             const isActive = i === activeIndex;
             return (
               <g
                 key={point.key}
                 className="chart-point-group"
-                style={{ animationDelay: `${1.1 + i * 0.08}s` }}
+                style={{ animationDelay: `${0.75 + i * 0.08}s` }}
               >
                 {isActive && (
                   <circle
@@ -1198,16 +1264,16 @@ function PriceChart({
             y={height - 8}
             textAnchor="start"
           >
-            {shortBrDate(coords[0].entry.date)}
+            {shortBrDate(geometry.coords[0].entry.date)}
           </text>
           {midIndex > 0 && (
             <text
               className="chart-axis-label"
-              x={coords[midIndex].x}
+              x={geometry.coords[midIndex].x}
               y={height - 8}
               textAnchor="middle"
             >
-              {shortBrDate(coords[midIndex].entry.date)}
+              {shortBrDate(geometry.coords[midIndex].entry.date)}
             </text>
           )}
           <text
@@ -1216,7 +1282,7 @@ function PriceChart({
             y={height - 8}
             textAnchor="end"
           >
-            {shortBrDate(coords[coords.length - 1].entry.date)}
+            {shortBrDate(geometry.coords[geometry.coords.length - 1].entry.date)}
           </text>
         </svg>
       </div>

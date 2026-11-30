@@ -281,6 +281,14 @@ header {
     0 3px 10px var(--glass-shadow);
 }
 
+.swipe-hint {
+  display: none;
+  margin-top: 8px;
+  color: var(--label-3);
+  font-size: 11px;
+  text-align: right;
+}
+
 .gas-card,
 .savings-card,
 .stats-card,
@@ -1865,8 +1873,17 @@ a:active {
   .title-row p {
     margin-bottom: 14px;
   }
+  .dashboard,
+  .history-page,
+  .vendors-page {
+    touch-action: pan-y;
+  }
   .title-row .chips {
     width: 100%;
+  }
+  .swipe-hint {
+    display: block;
+    text-align: center;
   }
   .metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type TouchEvent as ReactTouchEvent,
+} from "react";
 import {
   buildPrintableReportHtml,
   buildReminderIcs,
@@ -269,6 +275,49 @@ function Message({ text, error = false }: { text: string; error?: boolean }) {
       {text}
     </div>
   ) : null;
+}
+
+const PERIOD_ORDER: PeriodOption[] = ["6 meses", "1 ano", "Tudo"];
+
+function shiftedPeriod(period: PeriodOption, direction: 1 | -1): PeriodOption {
+  const index = Math.max(0, PERIOD_ORDER.indexOf(period));
+  return PERIOD_ORDER[
+    (index + direction + PERIOD_ORDER.length) % PERIOD_ORDER.length
+  ];
+}
+
+function usePeriodSwipe(
+  period: PeriodOption,
+  setPeriod: (value: PeriodOption) => void,
+) {
+  const start = useRef<{ x: number; y: number } | null>(null);
+
+  return {
+    onTouchStart: (event: ReactTouchEvent<HTMLElement>) => {
+      if (
+        event.touches.length !== 1 ||
+        (event.target as HTMLElement).closest("input, select, textarea")
+      ) {
+        start.current = null;
+        return;
+      }
+      const touch = event.touches[0];
+      start.current = { x: touch.clientX, y: touch.clientY };
+    },
+    onTouchEnd: (event: ReactTouchEvent<HTMLElement>) => {
+      const origin = start.current;
+      start.current = null;
+      if (!origin || event.changedTouches.length !== 1) return;
+      const touch = event.changedTouches[0];
+      const dx = touch.clientX - origin.x;
+      const dy = touch.clientY - origin.y;
+      if (Math.abs(dx) < 56 || Math.abs(dx) <= Math.abs(dy) * 1.3) return;
+      setPeriod(shiftedPeriod(period, dx < 0 ? 1 : -1));
+    },
+    onTouchCancel: () => {
+      start.current = null;
+    },
+  };
 }
 
 function Chips({
@@ -615,6 +664,7 @@ function Dashboard({
   onDownloadCalendar: () => void;
 }) {
   const [period, setPeriod] = useState<PeriodOption>("Tudo");
+  const swipeHandlers = usePeriodSwipe(period, setPeriod);
 
   const referenceDate = today();
 
@@ -723,17 +773,20 @@ function Dashboard({
         : `ponderado em ${metrics.interval.intervalCount} intervalos`;
 
   return (
-    <section className="dashboard">
+    <section className="dashboard" {...swipeHandlers}>
       <div className="title-row">
         <div>
           <h1>Início</h1>
           <p>Visão geral do seu botijão</p>
         </div>
-        <Chips
-          values={["6 meses", "1 ano", "Tudo"]}
-          value={period}
-          onChange={(v) => setPeriod(v as PeriodOption)}
-        />
+        <div className="period-control">
+          <Chips
+            values={["6 meses", "1 ano", "Tudo"]}
+            value={period}
+            onChange={(v) => setPeriod(v as PeriodOption)}
+          />
+          <span className="swipe-hint">Deslize para trocar o período</span>
+        </div>
       </div>
 
       {reminderEval.active && (
@@ -1464,6 +1517,7 @@ function History({
   onExportPdf: (period: PeriodOption) => void;
 }) {
   const [period, setPeriod] = useState<PeriodOption>("Tudo");
+  const swipeHandlers = usePeriodSwipe(period, setPeriod);
   const [sort, setSort] = useState("Data ↓");
   const [edit, setEdit] = useState<Entry | null>(null);
 
@@ -1494,7 +1548,7 @@ function History({
   };
 
   return (
-    <section>
+    <section className="history-page" {...swipeHandlers}>
       <div className="title-row">
         <div>
           <h1>Histórico</h1>
@@ -1514,6 +1568,7 @@ function History({
               <option key={x}>{x}</option>
             ))}
           </select>
+          <span className="swipe-hint">Deslize para trocar o período</span>
         </div>
       </div>
 
@@ -1726,6 +1781,7 @@ function Vendors({
   notify: (s: string, e?: boolean) => void;
 }) {
   const [period, setPeriod] = useState<PeriodOption>("Tudo");
+  const swipeHandlers = usePeriodSwipe(period, setPeriod);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [type, setType] = useState<Vendor["contactType"]>("whatsapp");
@@ -1770,17 +1826,20 @@ function Vendors({
   };
 
   return (
-    <section>
+    <section className="vendors-page" {...swipeHandlers}>
       <div className="title-row">
         <div>
           <h1>Fornecedores</h1>
           <p>Cadastre contatos e compare seus preços registrados</p>
         </div>
-        <Chips
-          values={["6 meses", "1 ano", "Tudo"]}
-          value={period}
-          onChange={(v) => setPeriod(v as PeriodOption)}
-        />
+        <div className="period-control">
+          <Chips
+            values={["6 meses", "1 ano", "Tudo"]}
+            value={period}
+            onChange={(v) => setPeriod(v as PeriodOption)}
+          />
+          <span className="swipe-hint">Deslize para trocar o período</span>
+        </div>
       </div>
 
       {comparison.lowestPrice !== null && (

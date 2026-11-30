@@ -824,7 +824,7 @@ function Dashboard({
         </small>
       </article>
 
-      <div className="metrics" key={period} aria-label="Indicadores financeiros">
+      <div className="metrics" key={`metrics-${period}`} aria-label="Indicadores financeiros">
         <Metric
           label="Última compra"
           value={metrics.lastPurchase ? brl(metrics.lastPurchase.price) : "—"}
@@ -930,7 +930,11 @@ function Dashboard({
         </article>
       )}
 
-      <PriceChart key={period} entries={filtered} periodLabel={periodSubtitle} />
+      <PriceChart
+        key={`chart-${period}`}
+        entries={filtered}
+        periodLabel={periodSubtitle}
+      />
 
       <article className="stats-card" aria-label="Estatísticas de consumo">
         <div className="stats-head">
@@ -940,7 +944,7 @@ function Dashboard({
           </div>
         </div>
 
-        <div className="stats-grid" key={period}>
+        <div className="stats-grid" key={`stats-${period}`}>
           <div className="stat-box">
             <span>Custo diário estimado</span>
             <strong>
@@ -1149,7 +1153,7 @@ function PriceChart({
               <g
                 key={point.key}
                 className="chart-point-group"
-                style={{ animationDelay: `${0.7 + i * 0.05}s` }}
+                style={{ animationDelay: `${1.1 + i * 0.08}s` }}
               >
                 {isActive && (
                   <circle

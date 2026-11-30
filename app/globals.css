@@ -267,9 +267,9 @@ header {
   white-space: nowrap;
   min-height: 32px;
   transition:
-    transform 0.12s,
-    opacity 0.12s,
-    background 0.2s;
+    transform 0.25s,
+    opacity 0.25s,
+    background 0.35s;
 }
 
 .chip.active {
@@ -316,7 +316,7 @@ header {
 .entry,
 .vendor,
 .setting-button {
-  animation: card-in 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) var(--enter-delay, 0s) both;
+  animation: card-in 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) var(--enter-delay, 0s) both;
 }
 
 .reminder-banner,
@@ -326,74 +326,74 @@ header {
 .entry,
 .vendor,
 .setting-button {
-  --enter-delay: 0.04s;
+  --enter-delay: 0.06s;
 }
 
 .savings-card {
-  --enter-delay: 0.1s;
+  --enter-delay: 0.16s;
 }
 
 .chart-card {
-  --enter-delay: 0.16s;
+  --enter-delay: 0.26s;
 }
 
 .stats-card {
-  --enter-delay: 0.22s;
-}
-
-.metrics .metric:nth-child(1) {
-  --enter-delay: 0.08s;
-}
-
-.metrics .metric:nth-child(2) {
-  --enter-delay: 0.12s;
-}
-
-.metrics .metric:nth-child(3) {
-  --enter-delay: 0.16s;
-}
-
-.metrics .metric:nth-child(4) {
-  --enter-delay: 0.2s;
-}
-
-.metrics .metric:nth-child(5) {
-  --enter-delay: 0.24s;
-}
-
-.metrics .metric:nth-child(6) {
-  --enter-delay: 0.28s;
-}
-
-.stats-grid .stat-box:nth-child(1) {
-  --enter-delay: 0.28s;
-}
-
-.stats-grid .stat-box:nth-child(2) {
-  --enter-delay: 0.32s;
-}
-
-.stats-grid .stat-box:nth-child(3) {
   --enter-delay: 0.36s;
 }
 
+.metrics .metric:nth-child(1) {
+  --enter-delay: 0.12s;
+}
+
+.metrics .metric:nth-child(2) {
+  --enter-delay: 0.18s;
+}
+
+.metrics .metric:nth-child(3) {
+  --enter-delay: 0.24s;
+}
+
+.metrics .metric:nth-child(4) {
+  --enter-delay: 0.3s;
+}
+
+.metrics .metric:nth-child(5) {
+  --enter-delay: 0.36s;
+}
+
+.metrics .metric:nth-child(6) {
+  --enter-delay: 0.42s;
+}
+
+.stats-grid .stat-box:nth-child(1) {
+  --enter-delay: 0.46s;
+}
+
+.stats-grid .stat-box:nth-child(2) {
+  --enter-delay: 0.52s;
+}
+
+.stats-grid .stat-box:nth-child(3) {
+  --enter-delay: 0.58s;
+}
+
 .stats-grid .stat-box:nth-child(4) {
-  --enter-delay: 0.4s;
+  --enter-delay: 0.64s;
 }
 
 .list > :nth-child(2),
 .settings-grid .setting-button:nth-child(2) {
-  --enter-delay: 0.1s;
+  --enter-delay: 0.16s;
 }
 
 .list > :nth-child(3),
 .settings-grid .setting-button:nth-child(3) {
-  --enter-delay: 0.16s;
+  --enter-delay: 0.26s;
 }
 
 .list > :nth-child(n + 4),
 .settings-grid .setting-button:nth-child(n + 4) {
-  --enter-delay: 0.22s;
+  --enter-delay: 0.36s;
 }
 
 .gas-card {
@@ -503,8 +503,8 @@ header {
   background: linear-gradient(#39dda7, var(--accent));
   border-radius: 6px 6px 11px 11px;
   transform-origin: bottom;
-  transition: height 0.6s cubic-bezier(0.2, 0.8, 0.2, 1);
-  animation: tank-fill 0.9s 0.25s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  transition: height 1s cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: tank-fill 1.4s 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) both;
   box-shadow: 0 0 22px #22c58a88;
 }
 
@@ -537,8 +537,8 @@ header {
   background: var(--accent);
   border-radius: 9px;
   transform-origin: left;
-  transition: width 0.6s;
-  animation: progress-fill 0.9s 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  transition: width 1s;
+  animation: progress-fill 1.4s 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
 .progress i.tone-amber {
@@ -983,21 +983,21 @@ header {
 }
 
 .chart-area {
-  animation: chart-fade-in 0.55s 0.4s ease-out both;
+  animation: chart-fade-in 0.8s 0.6s ease-out both;
 }
 
 .chart-avg-line {
   stroke: var(--label-3);
   stroke-width: 1.25;
   stroke-dasharray: 4 4;
-  animation: chart-fade-in 0.4s 0.65s ease-out both;
+  animation: chart-fade-in 0.7s 1s ease-out both;
 }
 
 .chart-avg-label {
   fill: var(--label-2);
   font-size: 11px;
   font-weight: 500;
-  animation: chart-fade-in 0.4s 0.65s ease-out both;
+  animation: chart-fade-in 0.7s 1s ease-out both;
 }
 
 .chart-line {
@@ -1009,20 +1009,20 @@ header {
   stroke-dasharray: 1;
   stroke-dashoffset: 1;
   filter: drop-shadow(0 0 6px #22c58a66);
-  animation: chart-draw 0.85s 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: chart-draw 1.4s 0.8s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
 .chart-point-group {
   transform-box: fill-box;
   transform-origin: center;
-  animation: chart-point-pop 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: chart-point-pop 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
 .chart-point {
   fill: var(--bg);
   stroke: var(--accent);
   stroke-width: 2.2;
-  transition: r 0.15s;
+  transition: r 0.3s;
 }
 
 .chart-point.active {
@@ -1051,7 +1051,7 @@ header {
   fill: var(--label-2);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-  animation: chart-fade-in 0.4s 0.7s ease-out both;
+  animation: chart-fade-in 0.7s 1.1s ease-out both;
 }
 
 .chart-hint {

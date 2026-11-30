@@ -824,7 +824,7 @@ function Dashboard({
         </small>
       </article>
 
-      <div className="metrics" aria-label="Indicadores financeiros">
+      <div className="metrics" key={period} aria-label="Indicadores financeiros">
         <Metric
           label="Última compra"
           value={metrics.lastPurchase ? brl(metrics.lastPurchase.price) : "—"}
@@ -930,7 +930,7 @@ function Dashboard({
         </article>
       )}
 
-      <PriceChart entries={filtered} periodLabel={periodSubtitle} />
+      <PriceChart key={period} entries={filtered} periodLabel={periodSubtitle} />
 
       <article className="stats-card" aria-label="Estatísticas de consumo">
         <div className="stats-head">
@@ -940,7 +940,7 @@ function Dashboard({
           </div>
         </div>
 
-        <div className="stats-grid">
+        <div className="stats-grid" key={period}>
           <div className="stat-box">
             <span>Custo diário estimado</span>
             <strong>
@@ -1140,13 +1140,17 @@ function PriceChart({
             Média {brl(avgPrice)}
           </text>
 
-          <polygon points={areaPoints} fill="url(#priceAreaGrad)" />
-          <polyline className="chart-line" points={linePoints} />
+          <polygon className="chart-area" points={areaPoints} fill="url(#priceAreaGrad)" />
+          <polyline className="chart-line" points={linePoints} pathLength={1} />
 
           {coords.map((point, i) => {
             const isActive = i === activeIndex;
             return (
-              <g key={point.key} className="chart-point-group">
+              <g
+                key={point.key}
+                className="chart-point-group"
+                style={{ animationDelay: `${0.7 + i * 0.05}s` }}
+              >
                 {isActive && (
                   <circle
                     className="chart-point-halo"

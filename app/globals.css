@@ -303,6 +303,99 @@ header {
   border-radius: 22px;
 }
 
+.gas-card,
+.savings-card,
+.stats-card,
+.reminder-banner,
+.best-vendor-card,
+.vendor-card,
+.metric,
+.stat-box,
+.panel,
+.chart-card,
+.entry,
+.vendor,
+.setting-button {
+  animation: card-in 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) var(--enter-delay, 0s) both;
+}
+
+.reminder-banner,
+.best-vendor-card,
+.panel,
+.vendor-card,
+.entry,
+.vendor,
+.setting-button {
+  --enter-delay: 0.04s;
+}
+
+.savings-card {
+  --enter-delay: 0.1s;
+}
+
+.chart-card {
+  --enter-delay: 0.16s;
+}
+
+.stats-card {
+  --enter-delay: 0.22s;
+}
+
+.metrics .metric:nth-child(1) {
+  --enter-delay: 0.08s;
+}
+
+.metrics .metric:nth-child(2) {
+  --enter-delay: 0.12s;
+}
+
+.metrics .metric:nth-child(3) {
+  --enter-delay: 0.16s;
+}
+
+.metrics .metric:nth-child(4) {
+  --enter-delay: 0.2s;
+}
+
+.metrics .metric:nth-child(5) {
+  --enter-delay: 0.24s;
+}
+
+.metrics .metric:nth-child(6) {
+  --enter-delay: 0.28s;
+}
+
+.stats-grid .stat-box:nth-child(1) {
+  --enter-delay: 0.28s;
+}
+
+.stats-grid .stat-box:nth-child(2) {
+  --enter-delay: 0.32s;
+}
+
+.stats-grid .stat-box:nth-child(3) {
+  --enter-delay: 0.36s;
+}
+
+.stats-grid .stat-box:nth-child(4) {
+  --enter-delay: 0.4s;
+}
+
+.list > :nth-child(2),
+.settings-grid .setting-button:nth-child(2) {
+  --enter-delay: 0.1s;
+}
+
+.list > :nth-child(3),
+.settings-grid .setting-button:nth-child(3) {
+  --enter-delay: 0.16s;
+}
+
+.list > :nth-child(n + 4),
+.settings-grid .setting-button:nth-child(n + 4) {
+  --enter-delay: 0.22s;
+}
+
 .gas-card {
   padding: 24px;
   margin-bottom: 16px;
@@ -409,7 +502,9 @@ header {
   width: 100%;
   background: linear-gradient(#39dda7, var(--accent));
   border-radius: 6px 6px 11px 11px;
+  transform-origin: bottom;
   transition: height 0.6s cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: tank-fill 0.9s 0.25s cubic-bezier(0.2, 0.8, 0.2, 1) both;
   box-shadow: 0 0 22px #22c58a88;
 }
 
@@ -441,7 +536,9 @@ header {
   height: 100%;
   background: var(--accent);
   border-radius: 9px;
+  transform-origin: left;
   transition: width 0.6s;
+  animation: progress-fill 0.9s 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
 .progress i.tone-amber {
@@ -885,16 +982,22 @@ header {
   overflow: visible;
 }
 
+.chart-area {
+  animation: chart-fade-in 0.55s 0.4s ease-out both;
+}
+
 .chart-avg-line {
   stroke: var(--label-3);
   stroke-width: 1.25;
   stroke-dasharray: 4 4;
+  animation: chart-fade-in 0.4s 0.65s ease-out both;
 }
 
 .chart-avg-label {
   fill: var(--label-2);
   font-size: 11px;
   font-weight: 500;
+  animation: chart-fade-in 0.4s 0.65s ease-out both;
 }
 
 .chart-line {
@@ -903,7 +1006,16 @@ header {
   stroke-width: 2.5;
   stroke-linecap: round;
   stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
   filter: drop-shadow(0 0 6px #22c58a66);
+  animation: chart-draw 0.85s 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.chart-point-group {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: chart-point-pop 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
 .chart-point {
@@ -939,6 +1051,7 @@ header {
   fill: var(--label-2);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+  animation: chart-fade-in 0.4s 0.7s ease-out both;
 }
 
 .chart-hint {
@@ -1630,6 +1743,64 @@ a:active {
   opacity: 0.8;
 }
 
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes tank-fill {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes progress-fill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes chart-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes chart-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes chart-point-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 @keyframes toast-in {
   from {
     opacity: 0;
@@ -1761,6 +1932,7 @@ a:active {
   *:after {
     scroll-behavior: auto !important;
     animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
     transition-duration: 0.01ms !important;
   }
 }

@@ -1,3 +1,6 @@
+export type SupplyCategory = "gas" | "water";
+export type VendorSupplies = "gas" | "water" | "both";
+
 export type GasEntry = {
   id?: number;
   date: string;
@@ -5,6 +8,8 @@ export type GasEntry = {
   mode: string;
   vendor: string;
   notes?: string;
+  category?: SupplyCategory;
+  quantity?: number;
 };
 
 export type GasVendor = {
@@ -12,6 +17,7 @@ export type GasVendor = {
   name: string;
   phone: string;
   contactType: "whatsapp" | "phone" | "app";
+  supplies?: VendorSupplies;
 };
 
 export type PeriodOption = "6 meses" | "1 ano" | "Tudo";
@@ -20,6 +26,7 @@ export type LevelTone = "green" | "amber" | "red" | "neutral";
 
 export type IntervalSummary = {
   averageDays: number | null;
+  rawAverageDays: number | null;
   intervalCount: number;
   intervals: number[];
   confidence: ForecastConfidence;
@@ -28,8 +35,10 @@ export type IntervalSummary = {
 export type GasForecast = {
   hasData: boolean;
   lastPurchase: GasEntry | null;
+  lastPurchaseUnits: number;
   elapsedDays: number;
   interval: IntervalSummary;
+  cycleDays: number | null;
   estimatedLevel: number | null;
   remainingDays: number | null;
   overdueDays: number;
@@ -47,6 +56,7 @@ export type PriceVariation = {
 
 export type FinancialMetrics = {
   count: number;
+  totalUnits: number;
   lastPurchase: GasEntry | null;
   totalSpent: number;
   averagePrice: number | null;
@@ -57,7 +67,9 @@ export type FinancialMetrics = {
 export type SavingsComparison = {
   previous: GasEntry;
   current: GasEntry;
-  /** Diferença absoluta: previous.price - current.price (> 0 indica redução de preço). */
+  previousUnitPrice: number;
+  currentUnitPrice: number;
+  /** Diferença absoluta unitária: previousUnitPrice - currentUnitPrice (> 0 indica redução de preço). */
   difference: number;
   percent: number;
   status: "saved" | "increased" | "unchanged";
@@ -68,6 +80,7 @@ export type VendorStats = {
   normalizedName: string;
   vendor: GasVendor | null;
   purchaseCount: number;
+  totalUnits: number;
   minPrice: number | null;
   maxPrice: number | null;
   averagePrice: number | null;
@@ -87,6 +100,7 @@ export type VendorComparisonSummary = {
 export type ConsumptionStats = {
   period: PeriodOption;
   purchaseCount: number;
+  totalUnits: number;
   totalSpentRealized: number;
   averagePrice: number | null;
   minPrice: number | null;
@@ -94,7 +108,7 @@ export type ConsumptionStats = {
   interval: IntervalSummary;
   minIntervalDays: number | null;
   maxIntervalDays: number | null;
-  /** Estimativa mensal: (preço médio / intervalo médio em dias) * 30. */
+  /** Estimativa mensal: (preço médio unitário / intervalo médio por unidade em dias) * 30. */
   estimatedMonthlySpend: number | null;
   countsByPeriod: {
     sixMonths: number;
@@ -160,6 +174,49 @@ export function getTodayIso(now: Date = new Date()): string {
   return formatIsoDate(now);
 }
 
+export function getEntryCategory(
+  entry: Pick<GasEntry, "category">,
+): SupplyCategory {
+  return entry.category === "water" ? "water" : "gas";
+}
+
+export function getEntryQuantity(entry: Pick<GasEntry, "quantity">): number {
+  return typeof entry.quantity === "number" &&
+    Number.isFinite(entry.quantity) &&
+    entry.quantity >= 1
+    ? Math.round(entry.quantity)
+    : 1;
+}
+
+export function getUnitPrice(
+  entry: Pick<GasEntry, "price" | "quantity">,
+): number {
+  return entry.price / getEntryQuantity(entry);
+}
+
+export function getVendorSupplies(
+  vendor: Pick<GasVendor, "supplies">,
+): VendorSupplies {
+  return vendor.supplies === "water" || vendor.supplies === "both"
+    ? vendor.supplies
+    : "gas";
+}
+
+export function vendorSupportsCategory(
+  vendor: Pick<GasVendor, "supplies">,
+  category: SupplyCategory,
+): boolean {
+  const supplies = getVendorSupplies(vendor);
+  return supplies === "both" || supplies === category;
+}
+
+export function filterEntriesByCategory(
+  entries: GasEntry[],
+  category: SupplyCategory,
+): GasEntry[] {
+  return entries.filter((entry) => getEntryCategory(entry) === category);
+}
+
 /**
  * Filtra registros com data civil válida e preço positivo finito,
  * ordenando em ordem cronológica crescente (com desempate determinístico por id).
@@ -201,34 +258,66 @@ export function filterEntriesByPeriod(
   return sorted.filter((entry) => entry.date >= cutoffIso);
 }
 
+type DateBucket = {
+  date: string;
+  units: number;
+  hasExplicitQty: boolean;
+};
+
+function groupEntriesByDateBuckets(sorted: GasEntry[]): DateBucket[] {
+  const buckets: DateBucket[] = [];
+
+  for (const entry of sorted) {
+    const explicitQty =
+      typeof entry.quantity === "number" &&
+      Number.isFinite(entry.quantity) &&
+      entry.quantity >= 1
+        ? Math.round(entry.quantity)
+        : null;
+    const prev = buckets[buckets.length - 1];
+
+    if (!prev || prev.date !== entry.date) {
+      buckets.push({
+        date: entry.date,
+        units: explicitQty ?? 1,
+        hasExplicitQty: explicitQty !== null,
+      });
+    } else if (explicitQty !== null) {
+      prev.units = prev.hasExplicitQty ? prev.units + explicitQty : explicitQty;
+      prev.hasExplicitQty = true;
+    }
+  }
+
+  return buckets;
+}
+
 /**
- * Calcula o intervalo médio entre reposições usando média ponderada crescente:
+ * Calcula o intervalo médio por unidade entre reposições usando média ponderada crescente:
  * - Agrupa compras na mesma data para evitar intervalos artificiais de 0 dia.
+ * - Considera quantidade (ex.: 2 garrafões comprados juntos) para normalizar a duração por unidade.
  * - Ignora intervalos não positivos.
  * - Aplica peso linear (1..N), dando maior peso aos ciclos mais recentes.
  * - Retorna averageDays = null quando não há ao menos 2 datas distintas.
  */
 export function computeAverageInterval(entries: GasEntry[]): IntervalSummary {
   const sorted = sanitizeAndSortEntries(entries);
-  const uniqueDates: string[] = [];
+  const buckets = groupEntriesByDateBuckets(sorted);
 
-  for (const entry of sorted) {
-    if (uniqueDates[uniqueDates.length - 1] !== entry.date) {
-      uniqueDates.push(entry.date);
-    }
-  }
-
+  const rawIntervals: number[] = [];
   const intervals: number[] = [];
-  for (let i = 1; i < uniqueDates.length; i++) {
-    const diff = daysBetween(uniqueDates[i - 1], uniqueDates[i]);
+  for (let i = 1; i < buckets.length; i++) {
+    const diff = daysBetween(buckets[i - 1].date, buckets[i].date);
     if (diff > 0) {
-      intervals.push(diff);
+      const perUnit = diff / Math.max(1, buckets[i - 1].units);
+      rawIntervals.push(perUnit);
+      intervals.push(Math.max(1, Math.round(perUnit)));
     }
   }
 
-  if (intervals.length === 0) {
+  if (rawIntervals.length === 0) {
     return {
       averageDays: null,
+      rawAverageDays: null,
       intervalCount: 0,
       intervals: [],
       confidence: "insufficient",
@@ -237,30 +326,33 @@ export function computeAverageInterval(entries: GasEntry[]): IntervalSummary {
 
   let weightedSum = 0;
   let totalWeight = 0;
-  for (let i = 0; i < intervals.length; i++) {
+  for (let i = 0; i < rawIntervals.length; i++) {
     const weight = i + 1;
-    weightedSum += intervals[i] * weight;
+    weightedSum += rawIntervals[i] * weight;
     totalWeight += weight;
   }
 
-  const averageDays = Math.max(1, Math.round(weightedSum / totalWeight));
+  const rawAverageDays = weightedSum / totalWeight;
+  const averageDays = Math.max(1, Math.round(rawAverageDays));
   const confidence: ForecastConfidence =
-    intervals.length === 1 ? "initial" : "reliable";
+    rawIntervals.length === 1 ? "initial" : "reliable";
 
   return {
     averageDays,
-    intervalCount: intervals.length,
+    rawAverageDays,
+    intervalCount: rawIntervals.length,
     intervals,
     confidence,
   };
 }
 
 /**
- * Calcula a estimativa do botijão em uso com base em todo o histórico válido:
- * - Nível estimado linear: clamp(0..100, (1 - diasDecorridos / intervaloMedio) * 100).
- * - Dias restantes: max(0, intervaloMedio - diasDecorridos).
- * - Dias além da previsão: max(0, diasDecorridos - intervaloMedio).
- * - Próxima reposição estimada: data da última compra + intervaloMedio.
+ * Calcula a estimativa do insumo em uso (botijão ou garrafões 20L) com base no histórico válido:
+ * - Duração do ciclo atual: intervaloMedioPorUnidade × unidades da última reposição.
+ * - Nível estimado linear: clamp(0..100, (1 - diasDecorridos / duracaoCiclo) * 100).
+ * - Dias restantes: max(0, duracaoCiclo - diasDecorridos).
+ * - Dias além da previsão: max(0, diasDecorridos - duracaoCiclo).
+ * - Próxima reposição estimada: data da última compra + duracaoCiclo.
  */
 export function computeGasForecast(
   entries: GasEntry[],
@@ -271,13 +363,16 @@ export function computeGasForecast(
     return {
       hasData: false,
       lastPurchase: null,
+      lastPurchaseUnits: 0,
       elapsedDays: 0,
       interval: {
         averageDays: null,
+        rawAverageDays: null,
         intervalCount: 0,
         intervals: [],
         confidence: "insufficient",
       },
+      cycleDays: null,
       estimatedLevel: null,
       remainingDays: null,
       overdueDays: 0,
@@ -287,15 +382,19 @@ export function computeGasForecast(
   }
 
   const lastPurchase = sorted[sorted.length - 1];
+  const buckets = groupEntriesByDateBuckets(sorted);
+  const lastPurchaseUnits = buckets[buckets.length - 1]?.units ?? getEntryQuantity(lastPurchase);
   const elapsedDays = Math.max(0, daysBetween(lastPurchase.date, referenceDate));
   const interval = computeAverageInterval(sorted);
 
-  if (interval.averageDays === null) {
+  if (interval.averageDays === null || interval.rawAverageDays === null) {
     return {
       hasData: true,
       lastPurchase,
+      lastPurchaseUnits,
       elapsedDays,
       interval,
+      cycleDays: null,
       estimatedLevel: null,
       remainingDays: null,
       overdueDays: 0,
@@ -304,12 +403,16 @@ export function computeGasForecast(
     };
   }
 
-  const daysDelta = interval.averageDays - elapsedDays;
+  const cycleDays = Math.max(
+    1,
+    Math.round(interval.rawAverageDays * lastPurchaseUnits),
+  );
+  const daysDelta = cycleDays - elapsedDays;
   const remainingDays = Math.max(0, daysDelta);
   const overdueDays = Math.max(0, -daysDelta);
-  const rawLevel = (1 - elapsedDays / interval.averageDays) * 100;
+  const rawLevel = (1 - elapsedDays / cycleDays) * 100;
   const estimatedLevel = Math.round(Math.max(0, Math.min(100, rawLevel)));
-  const nextEstimatedDate = addDays(lastPurchase.date, interval.averageDays);
+  const nextEstimatedDate = addDays(lastPurchase.date, cycleDays);
 
   const tone: LevelTone =
     estimatedLevel > 50 ? "green" : estimatedLevel > 25 ? "amber" : "red";
@@ -317,8 +420,10 @@ export function computeGasForecast(
   return {
     hasData: true,
     lastPurchase,
+    lastPurchaseUnits,
     elapsedDays,
     interval,
+    cycleDays,
     estimatedLevel,
     remainingDays,
     overdueDays,
@@ -329,9 +434,9 @@ export function computeGasForecast(
 
 /**
  * Calcula os indicadores financeiros reais do período selecionado:
- * - Última compra, total gasto e preço médio por botijão.
- * - Intervalo médio ponderado no período.
- * - Variação de preço entre a primeira e a última compra válida do período,
+ * - Última compra, total gasto e preço médio por unidade (botijão ou garrafão).
+ * - Intervalo médio ponderado por unidade no período.
+ * - Variação de preço unitário entre a primeira e a última compra válida do período,
  *   retornando null quando não houver ao menos 2 compras válidas.
  */
 export function computeFinancialMetrics(
@@ -343,11 +448,13 @@ export function computeFinancialMetrics(
   if (count === 0) {
     return {
       count: 0,
+      totalUnits: 0,
       lastPurchase: null,
       totalSpent: 0,
       averagePrice: null,
       interval: {
         averageDays: null,
+        rawAverageDays: null,
         intervalCount: 0,
         intervals: [],
         confidence: "insufficient",
@@ -359,19 +466,25 @@ export function computeFinancialMetrics(
   const first = sorted[0];
   const lastPurchase = sorted[count - 1];
   const totalSpent = sorted.reduce((sum, entry) => sum + entry.price, 0);
-  const averagePrice = totalSpent / count;
+  const totalUnits = sorted.reduce(
+    (sum, entry) => sum + getEntryQuantity(entry),
+    0,
+  );
+  const averagePrice = totalSpent / totalUnits;
   const interval = computeAverageInterval(sorted);
 
+  const firstUnitPrice = getUnitPrice(first);
+  const lastUnitPrice = getUnitPrice(lastPurchase);
   let priceVariation: PriceVariation | null = null;
-  if (count >= 2 && first.price > 0) {
-    const absoluteDelta = lastPurchase.price - first.price;
-    const percent = (absoluteDelta / first.price) * 100;
+  if (count >= 2 && firstUnitPrice > 0) {
+    const absoluteDelta = lastUnitPrice - firstUnitPrice;
+    const percent = (absoluteDelta / firstUnitPrice) * 100;
     const direction =
       absoluteDelta > 0 ? "up" : absoluteDelta < 0 ? "down" : "flat";
     priceVariation = {
       percent,
       absoluteDelta,
-      basePrice: first.price,
+      basePrice: firstUnitPrice,
       baseDate: first.date,
       direction,
     };
@@ -379,6 +492,7 @@ export function computeFinancialMetrics(
 
   return {
     count,
+    totalUnits,
     lastPurchase,
     totalSpent,
     averagePrice,
@@ -388,7 +502,7 @@ export function computeFinancialMetrics(
 }
 
 /**
- * Compara a compra válida mais recente com a compra imediatamente anterior.
+ * Compara o preço unitário da compra válida mais recente com a compra imediatamente anterior.
  * Retorna null quando não houver ao menos 2 compras válidas ou referência válida.
  */
 export function computeSavingsComparison(
@@ -399,16 +513,20 @@ export function computeSavingsComparison(
 
   const previous = sorted[sorted.length - 2];
   const current = sorted[sorted.length - 1];
-  if (previous.price <= 0) return null;
+  const previousUnitPrice = getUnitPrice(previous);
+  const currentUnitPrice = getUnitPrice(current);
+  if (previousUnitPrice <= 0) return null;
 
-  const difference = previous.price - current.price;
-  const percent = (Math.abs(difference) / previous.price) * 100;
+  const difference = previousUnitPrice - currentUnitPrice;
+  const percent = (Math.abs(difference) / previousUnitPrice) * 100;
   const status =
     difference > 0 ? "saved" : difference < 0 ? "increased" : "unchanged";
 
   return {
     previous,
     current,
+    previousUnitPrice,
+    currentUnitPrice,
     difference,
     percent,
     status,
@@ -420,7 +538,7 @@ export function normalizeVendorName(name: string): string {
 }
 
 /**
- * Agrupa histórico e estatísticas de preços por fornecedor dentro do período selecionado.
+ * Agrupa histórico e estatísticas de preços unitários por fornecedor dentro do período selecionado.
  * Identifica o menor preço registrado exclusivamente com base nos dados do próprio usuário.
  */
 export function computeVendorComparison(
@@ -428,8 +546,12 @@ export function computeVendorComparison(
   vendors: GasVendor[],
   period: PeriodOption,
   referenceDate: string = getTodayIso(),
+  category?: SupplyCategory,
 ): VendorComparisonSummary {
-  const filtered = filterEntriesByPeriod(entries, period, referenceDate);
+  const scopedEntries = category
+    ? filterEntriesByCategory(entries, category)
+    : entries;
+  const filtered = filterEntriesByPeriod(scopedEntries, period, referenceDate);
   const vendorByKey = new Map<string, GasVendor>();
 
   for (const v of vendors) {
@@ -448,10 +570,12 @@ export function computeVendorComparison(
     entriesByKey.set(key, list);
   }
 
-  const allKeys = new Set<string>([
-    ...vendorByKey.keys(),
-    ...entriesByKey.keys(),
-  ]);
+  const allKeys = new Set<string>(entriesByKey.keys());
+  for (const [key, vendor] of vendorByKey.entries()) {
+    if (!category || vendorSupportsCategory(vendor, category)) {
+      allKeys.add(key);
+    }
+  }
 
   let lowestPrice: number | null = null;
   const draftItems: VendorStats[] = [];
@@ -460,7 +584,9 @@ export function computeVendorComparison(
     const vendor = vendorByKey.get(key) ?? null;
     const vendorEntries = entriesByKey.get(key) ?? [];
     const displayName =
-      vendor?.name.trim() || vendorEntries[vendorEntries.length - 1]?.vendor.trim() || "";
+      vendor?.name.trim() ||
+      vendorEntries[vendorEntries.length - 1]?.vendor.trim() ||
+      "";
     if (!displayName) continue;
 
     if (vendorEntries.length === 0) {
@@ -469,6 +595,7 @@ export function computeVendorComparison(
         normalizedName: key,
         vendor,
         purchaseCount: 0,
+        totalUnits: 0,
         minPrice: null,
         maxPrice: null,
         averagePrice: null,
@@ -480,10 +607,15 @@ export function computeVendorComparison(
       continue;
     }
 
-    const prices = vendorEntries.map((e) => e.price);
-    const minPrice = Math.min(...prices);
-    const maxPrice = Math.max(...prices);
-    const averagePrice = prices.reduce((s, p) => s + p, 0) / prices.length;
+    const unitPrices = vendorEntries.map((e) => getUnitPrice(e));
+    const minPrice = Math.min(...unitPrices);
+    const maxPrice = Math.max(...unitPrices);
+    const totalSpent = vendorEntries.reduce((s, e) => s + e.price, 0);
+    const totalUnits = vendorEntries.reduce(
+      (s, e) => s + getEntryQuantity(e),
+      0,
+    );
+    const averagePrice = totalSpent / totalUnits;
     const last = vendorEntries[vendorEntries.length - 1];
 
     if (lowestPrice === null || minPrice < lowestPrice) {
@@ -495,10 +627,11 @@ export function computeVendorComparison(
       normalizedName: key,
       vendor,
       purchaseCount: vendorEntries.length,
+      totalUnits,
       minPrice,
       maxPrice,
       averagePrice,
-      lastPrice: last.price,
+      lastPrice: getUnitPrice(last),
       lastDate: last.date,
       isLowestRegistered: false,
       history: [...vendorEntries].reverse(),
@@ -538,7 +671,7 @@ export function computeVendorComparison(
 /**
  * Calcula estatísticas de consumo para o período selecionado,
  * separando gasto efetivamente realizado de gasto médio mensal estimado.
- * Premissa do gasto mensal estimado: (preço médio ÷ intervalo médio em dias) × 30 dias.
+ * Premissa do gasto mensal estimado: (preço médio unitário ÷ intervalo médio em dias) × 30 dias.
  */
 export function computeConsumptionStats(
   entries: GasEntry[],
@@ -551,7 +684,7 @@ export function computeConsumptionStats(
   const oneYear = filterEntriesByPeriod(allValid, "1 ano", referenceDate);
 
   const metrics = computeFinancialMetrics(filtered);
-  const prices = filtered.map((e) => e.price);
+  const prices = filtered.map((e) => getUnitPrice(e));
   const minPrice = prices.length ? Math.min(...prices) : null;
   const maxPrice = prices.length ? Math.max(...prices) : null;
 
@@ -569,6 +702,7 @@ export function computeConsumptionStats(
   return {
     period,
     purchaseCount: metrics.count,
+    totalUnits: metrics.totalUnits,
     totalSpentRealized: metrics.totalSpent,
     averagePrice: metrics.averagePrice,
     minPrice,
@@ -592,6 +726,7 @@ export function computeConsumptionStats(
 export function evaluateReminder(
   forecast: GasForecast,
   settings: ReminderSettings,
+  category: SupplyCategory = "gas",
 ): ReminderEvaluation {
   if (
     !settings.enabled ||
@@ -610,14 +745,18 @@ export function evaluateReminder(
 
   const safeLeadDays = Math.max(1, Math.min(60, Math.round(settings.leadDays)));
   const reminderDate = addDays(forecast.nextEstimatedDate, -safeLeadDays);
+  const itemLabel = category === "water" ? "da água 20L" : "do gás";
 
   if (forecast.overdueDays > 0) {
     return {
       active: true,
       level: "overdue",
       reminderDate,
-      title: "Previsão de reposição superada",
-      detail: `O prazo médio estimado foi atingido há ${forecast.overdueDays} ${forecast.overdueDays === 1 ? "dia" : "dias"} (previsão era ${formatBrDate(forecast.nextEstimatedDate)}).`,
+      title:
+        category === "water"
+          ? "Previsão de reposição de água superada"
+          : "Previsão de reposição superada",
+      detail: `O prazo médio estimado ${itemLabel} foi atingido há ${forecast.overdueDays} ${forecast.overdueDays === 1 ? "dia" : "dias"} (previsão era ${formatBrDate(forecast.nextEstimatedDate)}).`,
     };
   }
 
@@ -626,7 +765,10 @@ export function evaluateReminder(
       active: true,
       level: "due",
       reminderDate,
-      title: "Reposição estimada para hoje",
+      title:
+        category === "water"
+          ? "Reposição de água 20L estimada para hoje"
+          : "Reposição estimada para hoje",
       detail: `Pelo seu histórico, hoje (${formatBrDate(forecast.nextEstimatedDate)}) é a data prevista para a próxima compra.`,
     };
   }
@@ -636,8 +778,11 @@ export function evaluateReminder(
       active: true,
       level: "soon",
       reminderDate,
-      title: `Reposição prevista em ~${forecast.remainingDays} ${forecast.remainingDays === 1 ? "dia" : "dias"}`,
-      detail: `Data estimada: ${formatBrDate(forecast.nextEstimatedDate)} (lembrete configurado para ${safeLeadDays} dias antes).`,
+      title:
+        category === "water"
+          ? `Água 20L prevista em ~${forecast.remainingDays} ${forecast.remainingDays === 1 ? "dia" : "dias"}`
+          : `Reposição prevista em ~${forecast.remainingDays} ${forecast.remainingDays === 1 ? "dia" : "dias"}`,
+      detail: `Data estimada: ${formatBrDate(forecast.nextEstimatedDate)} (lembrete configurado para ${safeLeadDays} ${safeLeadDays === 1 ? "dia" : "dias"} antes).`,
     };
   }
 
@@ -685,6 +830,7 @@ function escapeHtml(value: string): string {
 export function buildReminderIcs(
   forecast: GasForecast,
   leadDays: number,
+  category: SupplyCategory = "gas",
 ): string | null {
   if (!forecast.hasData || !forecast.nextEstimatedDate) return null;
 
@@ -695,21 +841,33 @@ export function buildReminderIcs(
   const dtStamp =
     new Date().toISOString().replace(/[-:]/g, "").split(".")[0] + "Z";
 
+  const isWater = category === "water";
+  const uidPrefix = isWater ? "controle-agua-20l" : "controle-gas";
+  const summary = isWater
+    ? "Verificar garrafão de água 20L (previsão de reposição)"
+    : "Verificar botijão de gás (previsão de reposição)";
+  const description = isWater
+    ? `Previsão estimada de término da água 20L em ${formatBrDate(forecast.nextEstimatedDate)} com base no seu histórico de compras.`
+    : `Previsão estimada de término do botijão em ${formatBrDate(forecast.nextEstimatedDate)} com base no seu histórico de compras.`;
+  const alarmDesc = isWater
+    ? "Verificar nível do garrafão de água 20L"
+    : "Verificar nível do botijão de gás";
+
   return [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
     "PRODID:-//Controle do Gas PWA//Lembrete//PT-BR",
     "CALSCALE:GREGORIAN",
     "BEGIN:VEVENT",
-    `UID:controle-gas-${forecast.nextEstimatedDate}@local`,
+    `UID:${uidPrefix}-${forecast.nextEstimatedDate}@local`,
     `DTSTAMP:${dtStamp}`,
     `DTSTART;VALUE=DATE:${startStamp}`,
     `DTEND;VALUE=DATE:${endStamp}`,
-    "SUMMARY:Verificar botijão de gás (previsão de reposição)",
-    `DESCRIPTION:Previsão estimada de término do botijão em ${formatBrDate(forecast.nextEstimatedDate)} com base no seu histórico de compras.`,
+    `SUMMARY:${summary}`,
+    `DESCRIPTION:${description}`,
     "BEGIN:VALARM",
     "ACTION:DISPLAY",
-    "DESCRIPTION:Verificar nível do botijão de gás",
+    `DESCRIPTION:${alarmDesc}`,
     "TRIGGER:-PT0M",
     "END:VALARM",
     "END:VEVENT",
@@ -719,25 +877,30 @@ export function buildReminderIcs(
 
 /**
  * Gera planilha CSV compatível com Excel (UTF-8 com BOM e separador ;)
- * respeitando o período selecionado.
+ * respeitando o período e a categoria selecionados.
  */
 export function buildReportCsv(
   entries: GasEntry[],
   vendors: GasVendor[],
   period: PeriodOption,
   referenceDate: string = getTodayIso(),
+  category: SupplyCategory = "gas",
 ): string {
-  const filtered = filterEntriesByPeriod(entries, period, referenceDate);
-  const stats = computeConsumptionStats(entries, period, referenceDate);
+  const isWater = category === "water";
+  const scopedEntries = filterEntriesByCategory(entries, category);
+  const filtered = filterEntriesByPeriod(scopedEntries, period, referenceDate);
+  const stats = computeConsumptionStats(scopedEntries, period, referenceDate);
   const vendorSummary = computeVendorComparison(
-    entries,
+    scopedEntries,
     vendors,
     period,
     referenceDate,
+    category,
   );
+  const unitName = isWater ? "garrafão 20L" : "botijão";
   const lines: string[] = [];
 
-  lines.push("Relatório Controle do Gás");
+  lines.push(isWater ? "Relatório Água 20L" : "Relatório Controle do Gás");
   lines.push(`Período;${escapeCsvCell(period)}`);
   lines.push(`Gerado em;${formatBrDate(referenceDate)}`);
   lines.push("");
@@ -745,11 +908,14 @@ export function buildReportCsv(
   lines.push("RESUMO E ESTATÍSTICAS DE CONSUMO");
   lines.push("Indicador;Valor");
   lines.push(`Compras no período;${stats.purchaseCount}`);
+  if (isWater) {
+    lines.push(`Garrafões 20L comprados;${stats.totalUnits}`);
+  }
   lines.push(
     `Total gasto (realizado);${stats.purchaseCount > 0 ? stats.totalSpentRealized.toFixed(2).replace(".", ",") : "-"}`,
   );
   lines.push(
-    `Preço médio por botijão;${stats.averagePrice !== null ? stats.averagePrice.toFixed(2).replace(".", ",") : "-"}`,
+    `Preço médio por ${unitName};${stats.averagePrice !== null ? stats.averagePrice.toFixed(2).replace(".", ",") : "-"}`,
   );
   lines.push(
     `Menor preço no período;${stats.minPrice !== null ? stats.minPrice.toFixed(2).replace(".", ",") : "-"}`,
@@ -758,7 +924,7 @@ export function buildReportCsv(
     `Maior preço no período;${stats.maxPrice !== null ? stats.maxPrice.toFixed(2).replace(".", ",") : "-"}`,
   );
   lines.push(
-    `Intervalo médio (dias);${stats.interval.averageDays !== null ? stats.interval.averageDays : "-"}`,
+    `Intervalo médio por ${unitName} (dias);${stats.interval.averageDays !== null ? stats.interval.averageDays : "-"}`,
   );
   lines.push(
     `Gasto médio mensal estimado (30 dias);${stats.estimatedMonthlySpend !== null ? stats.estimatedMonthlySpend.toFixed(2).replace(".", ",") : "-"}`,
@@ -781,17 +947,37 @@ export function buildReportCsv(
   lines.push("");
 
   lines.push("HISTÓRICO DE COMPRAS NO PERÍODO");
-  lines.push("Data;Fornecedor;Valor (R$);Forma de pagamento;Observações");
+  lines.push(
+    isWater
+      ? "Data;Fornecedor;Qtd (20L);Valor total (R$);Valor unitário (R$);Forma de pagamento;Observações"
+      : "Data;Fornecedor;Valor (R$);Forma de pagamento;Observações",
+  );
   for (const entry of [...filtered].reverse()) {
-    lines.push(
-      [
-        formatBrDate(entry.date),
-        escapeCsvCell(entry.vendor),
-        entry.price.toFixed(2).replace(".", ","),
-        escapeCsvCell(entry.mode || ""),
-        escapeCsvCell(entry.notes || ""),
-      ].join(";"),
-    );
+    if (isWater) {
+      const qty = getEntryQuantity(entry);
+      const unitPrice = getUnitPrice(entry);
+      lines.push(
+        [
+          formatBrDate(entry.date),
+          escapeCsvCell(entry.vendor),
+          String(qty),
+          entry.price.toFixed(2).replace(".", ","),
+          unitPrice.toFixed(2).replace(".", ","),
+          escapeCsvCell(entry.mode || ""),
+          escapeCsvCell(entry.notes || ""),
+        ].join(";"),
+      );
+    } else {
+      lines.push(
+        [
+          formatBrDate(entry.date),
+          escapeCsvCell(entry.vendor),
+          entry.price.toFixed(2).replace(".", ","),
+          escapeCsvCell(entry.mode || ""),
+          escapeCsvCell(entry.notes || ""),
+        ].join(";"),
+      );
+    }
   }
 
   return `\uFEFF${lines.join("\r\n")}`;
@@ -806,20 +992,30 @@ export function buildPrintableReportHtml(
   vendors: GasVendor[],
   period: PeriodOption,
   referenceDate: string = getTodayIso(),
+  category: SupplyCategory = "gas",
 ): string {
-  const filtered = filterEntriesByPeriod(entries, period, referenceDate);
-  const forecast = computeGasForecast(entries, referenceDate);
-  const stats = computeConsumptionStats(entries, period, referenceDate);
+  const isWater = category === "water";
+  const scopedEntries = filterEntriesByCategory(entries, category);
+  const filtered = filterEntriesByPeriod(scopedEntries, period, referenceDate);
+  const forecast = computeGasForecast(scopedEntries, referenceDate);
+  const stats = computeConsumptionStats(scopedEntries, period, referenceDate);
   const vendorSummary = computeVendorComparison(
-    entries,
+    scopedEntries,
     vendors,
     period,
     referenceDate,
+    category,
   );
+  const accentHex = isWater ? "#0284c7" : "#129969";
+  const headingHex = isWater ? "#0369a1" : "#0f6e56";
+  const reportTitle = isWater ? "Água 20L" : "Controle do Gás";
+  const currentTitle = isWater
+    ? "Situação estimada do garrafão 20L"
+    : "Situação estimada do botijão atual";
 
   let chartMarkup = "<p class=\"muted\">Registre pelo menos 2 compras neste período para exibir a evolução de preços.</p>";
   if (filtered.length >= 2) {
-    const prices = filtered.map((e) => e.price);
+    const prices = filtered.map((e) => getUnitPrice(e));
     const min = Math.min(...prices);
     const max = Math.max(...prices);
     const avg = prices.reduce((s, p) => s + p, 0) / prices.length;
@@ -835,22 +1031,22 @@ export function buildPrintableReportHtml(
     const pts = filtered
       .map(
         (e, i) =>
-          `${(padX + (i / (filtered.length - 1)) * plotW).toFixed(1)},${getY(e.price).toFixed(1)}`,
+          `${(padX + (i / (filtered.length - 1)) * plotW).toFixed(1)},${getY(getUnitPrice(e)).toFixed(1)}`,
       )
       .join(" ");
     const avgY = getY(avg).toFixed(1);
     const dots = filtered
       .map((e, i) => {
         const cx = (padX + (i / (filtered.length - 1)) * plotW).toFixed(1);
-        const cy = getY(e.price).toFixed(1);
-        return `<circle cx="${cx}" cy="${cy}" r="3.5" fill="#129969" />`;
+        const cy = getY(getUnitPrice(e)).toFixed(1);
+        return `<circle cx="${cx}" cy="${cy}" r="3.5" fill="${accentHex}" />`;
       })
       .join("");
 
     chartMarkup = `
       <svg viewBox="0 0 ${w} ${h}" width="100%" height="170" xmlns="http://www.w3.org/2000/svg">
         <line x1="${padX}" y1="${avgY}" x2="${w - padX}" y2="${avgY}" stroke="#94a3b8" stroke-dasharray="4 4" stroke-width="1" />
-        <polyline fill="none" stroke="#129969" stroke-width="2.5" points="${pts}" />
+        <polyline fill="none" stroke="${accentHex}" stroke-width="2.5" points="${pts}" />
         ${dots}
       </svg>
       <p class="muted">De ${formatBrDate(filtered[0].date)} a ${formatBrDate(filtered[filtered.length - 1].date)} · Menor: ${formatBrl(min)} · Média: ${formatBrl(avg)} · Maior: ${formatBrl(max)}</p>
@@ -873,28 +1069,31 @@ export function buildPrintableReportHtml(
 
   const historyRows = [...filtered]
     .reverse()
-    .map(
-      (e) => `
+    .map((e) => {
+      const qty = getEntryQuantity(e);
+      const qtyCell = isWater ? `<td>${qty}× 20L</td>` : "";
+      return `
       <tr>
         <td>${formatBrDate(e.date)}</td>
         <td>${escapeHtml(e.vendor)}</td>
+        ${qtyCell}
         <td>${escapeHtml(e.mode || "—")}</td>
         <td>${escapeHtml(e.notes || "—")}</td>
         <td class="num">${formatBrl(e.price)}</td>
-      </tr>`,
-    )
+      </tr>`;
+    })
     .join("");
 
   return `<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8" />
-  <title>Relatório Controle do Gás — ${escapeHtml(period)}</title>
+  <title>Relatório ${escapeHtml(reportTitle)} — ${escapeHtml(period)}</title>
   <style>
     @page { size: A4; margin: 14mm; }
     * { box-sizing: border-box; }
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #10201a; margin: 0; padding: 16px; line-height: 1.45; }
-    h1 { margin: 0 0 4px; font-size: 22px; color: #0f6e56; }
+    h1 { margin: 0 0 4px; font-size: 22px; color: ${headingHex}; }
     h2 { margin: 22px 0 8px; font-size: 15px; border-bottom: 1px solid #d5e2dc; padding-bottom: 4px; color: #10201a; }
     .muted { color: #52665e; font-size: 12px; margin: 4px 0 0; }
     .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 12px; }
@@ -908,10 +1107,10 @@ export function buildPrintableReportHtml(
   </style>
 </head>
 <body>
-  <h1>Relatório — Controle do Gás</h1>
+  <h1>Relatório — ${escapeHtml(reportTitle)}</h1>
   <p class="muted">Período: ${escapeHtml(period)} · Emitido em ${formatBrDate(referenceDate)}</p>
 
-  <h2>Situação estimada do botijão atual</h2>
+  <h2>${currentTitle}</h2>
   <div class="grid">
     <div class="card"><span>Nível estimado</span><strong>${forecast.estimatedLevel !== null ? `${forecast.estimatedLevel}%` : "—"}</strong></div>
     <div class="card"><span>Última reposição</span><strong>${forecast.lastPurchase ? formatBrDate(forecast.lastPurchase.date) : "—"}</strong></div>
@@ -922,13 +1121,13 @@ export function buildPrintableReportHtml(
   <h2>Resumo financeiro e estatísticas (${escapeHtml(period)})</h2>
   <div class="grid">
     <div class="card"><span>Total gasto (realizado)</span><strong>${stats.purchaseCount > 0 ? formatBrl(stats.totalSpentRealized) : "—"}</strong></div>
-    <div class="card"><span>Preço médio</span><strong>${stats.averagePrice !== null ? formatBrl(stats.averagePrice) : "—"}</strong></div>
+    <div class="card"><span>Preço médio${isWater ? " (un.)" : ""}</span><strong>${stats.averagePrice !== null ? formatBrl(stats.averagePrice) : "—"}</strong></div>
     <div class="card"><span>Intervalo médio</span><strong>${stats.interval.averageDays !== null ? `${stats.interval.averageDays} dias` : "—"}</strong></div>
     <div class="card"><span>Gasto mensal estimado</span><strong>${stats.estimatedMonthlySpend !== null ? formatBrl(stats.estimatedMonthlySpend) : "—"}</strong></div>
   </div>
-  <p class="muted">Premissa do gasto mensal estimado: (preço médio ÷ intervalo médio em dias) × 30 dias. Compras registradas: ${stats.purchaseCount} no período (${stats.countsByPeriod.all} no total).</p>
+  <p class="muted">Premissa do gasto mensal estimado: (preço médio unitário ÷ intervalo médio em dias) × 30 dias. Compras registradas: ${stats.purchaseCount} no período${isWater && stats.totalUnits > stats.purchaseCount ? ` (${stats.totalUnits} garrafões)` : ""} (${stats.countsByPeriod.all} no total).</p>
 
-  <h2>Evolução de preços</h2>
+  <h2>Evolução de preços${isWater ? " (valor unitário)" : ""}</h2>
   ${chartMarkup}
 
   <h2>Comparativo de fornecedores</h2>
@@ -941,7 +1140,7 @@ export function buildPrintableReportHtml(
   <h2>Histórico de compras</h2>
   ${
     historyRows
-      ? `<table><thead><tr><th>Data</th><th>Fornecedor</th><th>Pagamento</th><th>Observações</th><th class="num">Valor</th></tr></thead><tbody>${historyRows}</tbody></table>`
+      ? `<table><thead><tr><th>Data</th><th>Fornecedor</th>${isWater ? "<th>Qtd</th>" : ""}<th>Pagamento</th><th>Observações</th><th class="num">Valor</th></tr></thead><tbody>${historyRows}</tbody></table>`
       : "<p class=\"muted\">Nenhuma compra registrada neste período.</p>"
   }
 </body>

@@ -17,15 +17,23 @@ import {
   computeSavingsComparison,
   computeVendorComparison,
   evaluateReminder,
+  filterEntriesByCategory,
   filterEntriesByPeriod,
+  getEntryCategory,
+  getEntryQuantity,
   getTodayIso,
+  getUnitPrice,
+  getVendorSupplies,
   isValidIsoDate,
   normalizeVendorName,
   parseCivilDate,
+  vendorSupportsCategory,
   type GasEntry,
   type GasVendor,
   type PeriodOption,
   type ReminderSettings,
+  type SupplyCategory,
+  type VendorSupplies,
 } from "@/lib/gas-metrics";
 
 type Entry = GasEntry;
@@ -99,7 +107,11 @@ const db = {
   replace: async (
     entries: Entry[],
     vendors: Vendor[],
-    settings?: { theme?: Theme; reminder?: ReminderSettings },
+    settings?: {
+      theme?: Theme;
+      reminder?: ReminderSettings;
+      waterReminder?: ReminderSettings;
+    },
   ) => {
     const database = await db.open();
     return new Promise<void>((resolve, reject) => {
@@ -120,6 +132,9 @@ const db = {
       }
       if (settings?.reminder) {
         ss.put({ key: "reminder", value: settings.reminder });
+      }
+      if (settings?.waterReminder) {
+        ss.put({ key: "waterReminder", value: settings.waterReminder });
       }
 
       tx.oncomplete = () => resolve();
@@ -175,7 +190,51 @@ const printHtmlReport = (html: string) => {
 };
 
 const DEFAULT_REMINDER: ReminderSettings = { enabled: true, leadDays: 7 };
+const DEFAULT_WATER_REMINDER: ReminderSettings = { enabled: true, leadDays: 2 };
 const REMINDER_LEAD_OPTIONS = ["3", "5", "7", "10", "15"];
+const WATER_REMINDER_LEAD_OPTIONS = ["1", "2", "3", "5", "7"];
+
+function CategoryIcon({
+  category,
+  size = 16,
+}: {
+  category: SupplyCategory;
+  size?: number;
+}) {
+  if (category === "water") {
+    return (
+      <svg
+        viewBox="0 0 24 24"
+        width={size}
+        height={size}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden
+      >
+        <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z" />
+      </svg>
+    );
+  }
+
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d="M12 2c.5 3.5-2.5 5.5-2.5 8.5a2.5 2.5 0 0 0 5 0c0-1-.3-2-1-3 2.5 1.5 4.5 4.3 4.5 7.5a6 6 0 1 1-12 0c0-3.8 2.6-6.8 6-13Z" />
+    </svg>
+  );
+}
 
 const iosConfirm = (message: string, destructive = false) =>
   new Promise<boolean>((resolve) => {
@@ -349,10 +408,14 @@ function Chips({
 
 export default function Home() {
   const [tab, setTab] = useState<Tab>("dashboard");
+  const [category, setCategory] = useState<SupplyCategory>("gas");
   const [entries, setEntries] = useState<Entry[]>([]);
   const [vendors, setVendors] = useState<Vendor[]>([]);
   const [theme, setTheme] = useState<Theme>("auto");
   const [reminder, setReminder] = useState<ReminderSettings>(DEFAULT_REMINDER);
+  const [waterReminder, setWaterReminder] = useState<ReminderSettings>(
+    DEFAULT_WATER_REMINDER,
+  );
   const [message, setMessage] = useState("");
   const [error, setError] = useState(false);
   const [ready, setReady] = useState(false);
@@ -376,6 +439,10 @@ export default function Home() {
         ) {
           setTheme(savedTheme);
         }
+        const savedCategory = s.find((x) => x.key === "category")?.value;
+        if (savedCategory === "gas" || savedCategory === "water") {
+          setCategory(savedCategory);
+        }
         const savedReminder = s.find((x) => x.key === "reminder")
           ?.value as Partial<ReminderSettings> | undefined;
         if (savedReminder && typeof savedReminder.enabled === "boolean") {
@@ -386,6 +453,21 @@ export default function Home() {
               savedReminder.leadDays >= 1
                 ? savedReminder.leadDays
                 : DEFAULT_REMINDER.leadDays,
+          });
+        }
+        const savedWaterReminder = s.find((x) => x.key === "waterReminder")
+          ?.value as Partial<ReminderSettings> | undefined;
+        if (
+          savedWaterReminder &&
+          typeof savedWaterReminder.enabled === "boolean"
+        ) {
+          setWaterReminder({
+            enabled: savedWaterReminder.enabled,
+            leadDays:
+              typeof savedWaterReminder.leadDays === "number" &&
+              savedWaterReminder.leadDays >= 1
+                ? savedWaterReminder.leadDays
+                : DEFAULT_WATER_REMINDER.leadDays,
           });
         }
       } catch {
@@ -403,43 +485,85 @@ export default function Home() {
     }
   }, []);
 
+  const gasEntries = useMemo(
+    () => filterEntriesByCategory(entries, "gas"),
+    [entries],
+  );
+  const waterEntries = useMemo(
+    () => filterEntriesByCategory(entries, "water"),
+    [entries],
+  );
+  const activeEntries = category === "water" ? waterEntries : gasEntries;
+  const activeReminder = category === "water" ? waterReminder : reminder;
+
+  const gasReminderAlert = useMemo(() => {
+    const forecast = computeGasForecast(gasEntries, today());
+    return evaluateReminder(forecast, reminder, "gas").active;
+  }, [gasEntries, reminder]);
+
+  const waterReminderAlert = useMemo(() => {
+    const forecast = computeGasForecast(waterEntries, today());
+    return evaluateReminder(forecast, waterReminder, "water").active;
+  }, [waterEntries, waterReminder]);
+
   useEffect(() => {
-    if (!ready || !reminder.enabled) return;
+    if (!ready) return;
     if (typeof window === "undefined" || !("Notification" in window)) return;
     if (Notification.permission !== "granted") return;
 
-    const forecast = computeGasForecast(entries, today());
-    const evaluated = evaluateReminder(forecast, reminder);
-    if (!evaluated.active || !forecast.nextEstimatedDate) return;
+    const checks: Array<{
+      cat: SupplyCategory;
+      list: Entry[];
+      settings: ReminderSettings;
+    }> = [
+      { cat: "gas", list: gasEntries, settings: reminder },
+      { cat: "water", list: waterEntries, settings: waterReminder },
+    ];
 
-    const dedupKey = `gas_notif_${today()}_${forecast.nextEstimatedDate}`;
-    if (sessionStorage.getItem(dedupKey)) return;
-    sessionStorage.setItem(dedupKey, "1");
+    for (const check of checks) {
+      if (!check.settings.enabled) continue;
+      const forecast = computeGasForecast(check.list, today());
+      const evaluated = evaluateReminder(forecast, check.settings, check.cat);
+      if (!evaluated.active || !forecast.nextEstimatedDate) continue;
 
-    try {
-      new Notification(evaluated.title, {
-        body: evaluated.detail,
-        icon: `${BASE_PATH}/icons/icon-192.png`,
-      });
-    } catch {
-      // Alguns ambientes PWA bloqueiam new Notification() fora de SW; o aviso no app continua ativo.
+      const dedupKey = `${check.cat}_notif_${today()}_${forecast.nextEstimatedDate}`;
+      if (sessionStorage.getItem(dedupKey)) continue;
+      sessionStorage.setItem(dedupKey, "1");
+
+      try {
+        new Notification(evaluated.title, {
+          body: evaluated.detail,
+          icon: `${BASE_PATH}/icons/icon-192.png`,
+        });
+      } catch {
+        // Alguns ambientes PWA bloqueiam new Notification() fora de SW; o aviso no app continua ativo.
+      }
     }
-  }, [ready, entries, reminder]);
+  }, [ready, gasEntries, waterEntries, reminder, waterReminder]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    document.documentElement.dataset.category = category;
     const media = window.matchMedia("(prefers-color-scheme: light)");
     const syncThemeColor = () => {
       const isLight = theme === "light" || (theme === "auto" && media.matches);
       const meta = document.querySelector('meta[name="theme-color"]');
       if (meta) {
-        meta.setAttribute("content", isLight ? "#eef4f1" : "#0a0f0d");
+        const bgColor =
+          category === "water"
+            ? isLight
+              ? "#edf4fa"
+              : "#091017"
+            : isLight
+              ? "#eef4f1"
+              : "#0a0f0d";
+        meta.setAttribute("content", bgColor);
       }
     };
     syncThemeColor();
     media.addEventListener("change", syncThemeColor);
     return () => media.removeEventListener("change", syncThemeColor);
-  }, [theme]);
+  }, [theme, category]);
 
   const notify = (text: string, isError = false) => {
     setMessage(text);
@@ -448,21 +572,36 @@ export default function Home() {
     window.setTimeout(() => setMessage(""), 1800);
   };
 
+  const selectCategory = async (next: SupplyCategory) => {
+    setCategory(next);
+    try {
+      await db.put("settings", { key: "category", value: next });
+    } catch {
+      // Ignora erro ao persistir aba ativa.
+    }
+  };
+
   const saveTheme = async (t: Theme) => {
     setTheme(t);
     await db.put("settings", { key: "theme", value: t });
   };
 
   const saveReminder = async (next: ReminderSettings) => {
-    setReminder(next);
-    await db.put("settings", { key: "reminder", value: next });
+    if (category === "water") {
+      setWaterReminder(next);
+      await db.put("settings", { key: "waterReminder", value: next });
+    } else {
+      setReminder(next);
+      await db.put("settings", { key: "reminder", value: next });
+    }
   };
 
   const exportReportCsv = (period: PeriodOption) => {
-    const csv = buildReportCsv(entries, vendors, period, today());
+    const csv = buildReportCsv(activeEntries, vendors, period, today(), category);
     const slug = period.toLowerCase().replace(/\s+/g, "-");
+    const prefix = category === "water" ? "relatorio_agua_20l" : "relatorio_controle_gas";
     download(
-      `relatorio_controle_gas_${slug}_${today()}.csv`,
+      `${prefix}_${slug}_${today()}.csv`,
       csv,
       "text/csv;charset=utf-8",
     );
@@ -470,22 +609,29 @@ export default function Home() {
   };
 
   const exportReportPdf = (period: PeriodOption) => {
-    const html = buildPrintableReportHtml(entries, vendors, period, today());
+    const html = buildPrintableReportHtml(
+      activeEntries,
+      vendors,
+      period,
+      today(),
+      category,
+    );
     printHtmlReport(html);
     notify("Abrindo relatório para salvar em PDF.");
   };
 
   const downloadCalendarReminder = () => {
-    const forecast = computeGasForecast(entries, today());
-    const ics = buildReminderIcs(forecast, reminder.leadDays);
+    const forecast = computeGasForecast(activeEntries, today());
+    const ics = buildReminderIcs(forecast, activeReminder.leadDays, category);
     if (!ics) {
       return notify(
         "Registre compras em pelo menos 2 datas para gerar um lembrete.",
         true,
       );
     }
+    const prefix = category === "water" ? "lembrete_agua_20l" : "lembrete_gas";
     download(
-      `lembrete_gas_${forecast.nextEstimatedDate}.ics`,
+      `${prefix}_${forecast.nextEstimatedDate}.ics`,
       ics,
       "text/calendar;charset=utf-8",
     );
@@ -502,7 +648,7 @@ export default function Home() {
           exportedAt: new Date().toISOString(),
           entries,
           vendors,
-          settings: { theme, reminder },
+          settings: { theme, reminder, waterReminder },
         },
         null,
         2,
@@ -548,6 +694,18 @@ export default function Home() {
               : DEFAULT_REMINDER.leadDays,
         });
       }
+      if (
+        data.settings?.waterReminder &&
+        typeof data.settings.waterReminder.enabled === "boolean"
+      ) {
+        setWaterReminder({
+          enabled: data.settings.waterReminder.enabled,
+          leadDays:
+            typeof data.settings.waterReminder.leadDays === "number"
+              ? data.settings.waterReminder.leadDays
+              : DEFAULT_WATER_REMINDER.leadDays,
+        });
+      }
       await refresh();
       notify("Backup restaurado com sucesso.");
     } catch {
@@ -559,7 +717,6 @@ export default function Home() {
     return <main className="loading">Abrindo Controle do Gás…</main>;
   }
 
-  const props = { entries, vendors, refresh, notify };
   const navLabels: Record<Tab, { full: string; short: string }> = {
     dashboard: { full: "Início", short: "Início" },
     add: { full: "Registrar compra", short: "Registrar" },
@@ -569,44 +726,116 @@ export default function Home() {
   };
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-category={category}>
       <header>
         <div className="brand">
-          <span className="flame">◆</span>
+          <span className="flame">
+            <CategoryIcon category={category} size={18} />
+          </span>
           <div>
             <strong>Controle do Gás</strong>
-            <small>Seu consumo, sem surpresas</small>
+            <small>
+              {category === "water"
+                ? "Água 20L · Seu consumo, sem surpresas"
+                : "Gás & Água 20L · Sem surpresas"}
+            </small>
           </div>
         </div>
         <span className="local-pill">● Dados neste aparelho</span>
       </header>
 
       <main className="content">
+        <div
+          className="category-bar"
+          role="tablist"
+          aria-label="Selecionar produto"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={category === "gas"}
+            className={
+              category === "gas"
+                ? "category-pill category-pill-gas active"
+                : "category-pill category-pill-gas"
+            }
+            onClick={() => selectCategory("gas")}
+          >
+            <CategoryIcon category="gas" size={16} />
+            <span>Gás</span>
+            {gasReminderAlert && category !== "gas" && (
+              <i className="category-alert-dot" aria-label="Lembrete ativo" />
+            )}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={category === "water"}
+            className={
+              category === "water"
+                ? "category-pill category-pill-water active"
+                : "category-pill category-pill-water"
+            }
+            onClick={() => selectCategory("water")}
+          >
+            <CategoryIcon category="water" size={16} />
+            <span>Água 20L</span>
+            {waterReminderAlert && category !== "water" && (
+              <i className="category-alert-dot" aria-label="Lembrete ativo" />
+            )}
+          </button>
+        </div>
+
         <Message text={message} error={error} />
         {tab === "dashboard" && (
           <Dashboard
-            entries={entries}
-            reminder={reminder}
+            category={category}
+            entries={activeEntries}
+            reminder={activeReminder}
             onNavigate={setTab}
             onDownloadCalendar={downloadCalendarReminder}
           />
         )}
-        {tab === "add" && <Add {...props} />}
+        {tab === "add" && (
+          <Add
+            key={`add-${category}`}
+            category={category}
+            entries={activeEntries}
+            vendors={vendors}
+            refresh={refresh}
+            notify={notify}
+          />
+        )}
         {tab === "history" && (
           <History
-            {...props}
+            category={category}
+            entries={activeEntries}
+            vendors={vendors}
+            refresh={refresh}
+            notify={notify}
             onExportCsv={exportReportCsv}
             onExportPdf={exportReportPdf}
           />
         )}
-        {tab === "vendors" && <Vendors {...props} />}
+        {tab === "vendors" && (
+          <Vendors
+            key={`vendors-${category}`}
+            category={category}
+            entries={entries}
+            vendors={vendors}
+            refresh={refresh}
+            notify={notify}
+          />
+        )}
         {tab === "settings" && (
           <Settings
-            entries={entries}
+            category={category}
+            allEntries={entries}
+            entries={activeEntries}
             vendors={vendors}
             theme={theme}
             setTheme={saveTheme}
-            reminder={reminder}
+            reminder={activeReminder}
             setReminder={saveReminder}
             onDownloadCalendar={downloadCalendarReminder}
             onExportCsv={exportReportCsv}
@@ -653,11 +882,13 @@ export default function Home() {
 }
 
 function Dashboard({
+  category,
   entries,
   reminder,
   onNavigate,
   onDownloadCalendar,
 }: {
+  category: SupplyCategory;
   entries: Entry[];
   reminder: ReminderSettings;
   onNavigate: (tab: Tab) => void;
@@ -665,6 +896,7 @@ function Dashboard({
 }) {
   const [period, setPeriod] = useState<PeriodOption>("Tudo");
   const swipeHandlers = usePeriodSwipe(period, setPeriod);
+  const isWater = category === "water";
 
   const referenceDate = today();
 
@@ -689,8 +921,8 @@ function Dashboard({
   );
 
   const reminderEval = useMemo(
-    () => evaluateReminder(forecast, reminder),
-    [forecast, reminder],
+    () => evaluateReminder(forecast, reminder, category),
+    [forecast, reminder, category],
   );
 
   const savings = useMemo(() => computeSavingsComparison(entries), [entries]);
@@ -698,9 +930,19 @@ function Dashboard({
   if (!forecast.hasData || !forecast.lastPurchase) {
     return (
       <Empty
-        icon="◆"
-        title="Nenhuma compra registrada ainda."
-        text="Adicione sua primeira compra para acompanhar o consumo."
+        icon={isWater ? "💧" : "◆"}
+        title={
+          isWater
+            ? "Nenhuma compra de água 20L registrada ainda."
+            : "Nenhuma compra registrada ainda."
+        }
+        text={
+          isWater
+            ? "Registre o primeiro garrafão de 20L para acompanhar consumo, preço médio e previsão de troca."
+            : "Adicione sua primeira compra para acompanhar o consumo."
+        }
+        actionLabel={isWater ? "Registrar água 20L" : "Registrar compra"}
+        onAction={() => onNavigate("add")}
       />
     );
   }
@@ -737,6 +979,11 @@ function Dashboard({
         ? "há 1 dia"
         : `há ${forecast.elapsedDays} dias`;
 
+  const lastQtyLabel =
+    isWater && forecast.lastPurchaseUnits > 1
+      ? ` · ${forecast.lastPurchaseUnits} garrafões`
+      : "";
+
   const periodSubtitle =
     period === "6 meses"
       ? "Últimos 6 meses"
@@ -768,16 +1015,47 @@ function Dashboard({
       ? metrics.count === 0
         ? "sem compras no período"
         : "mín. 2 datas diferentes"
-      : metrics.interval.intervalCount === 1
-        ? "baseado em 1 intervalo"
-        : `ponderado em ${metrics.interval.intervalCount} intervalos`;
+      : isWater
+        ? metrics.interval.intervalCount === 1
+          ? "por garrafão · 1 intervalo"
+          : `por garrafão · ${metrics.interval.intervalCount} intervalos`
+        : metrics.interval.intervalCount === 1
+          ? "baseado em 1 intervalo"
+          : `ponderado em ${metrics.interval.intervalCount} intervalos`;
+
+  const lastPurchaseQty = metrics.lastPurchase
+    ? getEntryQuantity(metrics.lastPurchase)
+    : 1;
+  const lastPurchaseSub = !metrics.lastPurchase
+    ? "sem compras no período"
+    : isWater && lastPurchaseQty > 1
+      ? `${lastPurchaseQty}× 20L (${brl(getUnitPrice(metrics.lastPurchase))}/un.) em ${shortBrDate(metrics.lastPurchase.date)}`
+      : `em ${brDate(metrics.lastPurchase.date)}`;
+
+  const totalSpentSub =
+    metrics.count === 0
+      ? "sem compras no período"
+      : isWater && metrics.totalUnits !== metrics.count
+        ? `${metrics.count} ${metrics.count === 1 ? "compra" : "compras"} · ${metrics.totalUnits} garrafões`
+        : `${metrics.count} ${metrics.count === 1 ? "compra registrada" : "compras registradas"}`;
+
+  const avgPriceSub =
+    metrics.averagePrice === null
+      ? "sem compras no período"
+      : isWater
+        ? `por garrafão (${metrics.totalUnits} un.)`
+        : `média em ${metrics.count} ${metrics.count === 1 ? "compra" : "compras"}`;
 
   return (
     <section className="dashboard" {...swipeHandlers}>
       <div className="title-row">
         <div>
           <h1>Início</h1>
-          <p>Visão geral do seu botijão</p>
+          <p>
+            {isWater
+              ? "Visão geral dos seus garrafões de água 20L"
+              : "Visão geral do seu botijão"}
+          </p>
         </div>
         <div className="period-control">
           <Chips
@@ -820,16 +1098,29 @@ function Dashboard({
         </article>
       )}
 
-      <article className="gas-card" aria-label="Situação estimada do botijão atual">
+      <article
+        className="gas-card"
+        aria-label={
+          isWater
+            ? "Situação estimada do garrafão 20L atual"
+            : "Situação estimada do botijão atual"
+        }
+      >
         <div className="gas-head">
           <div className="gas-status">
             <div className="gas-eyebrow-row">
-              <span className="eyebrow">◆ SEU BOTIJÃO ATUAL</span>
+              <span className="eyebrow">
+                {isWater ? "◆ SEU GARRAFÃO 20L" : "◆ SEU BOTIJÃO ATUAL"}
+              </span>
               <span className={`confidence-pill confidence-${forecast.interval.confidence}`}>
                 {confidenceBadge}
               </span>
             </div>
-            <span className="gas-sublabel">Nível estimado</span>
+            <span className="gas-sublabel">
+              {isWater && forecast.lastPurchaseUnits > 1
+                ? `Nível estimado (${forecast.lastPurchaseUnits} garrafões)`
+                : "Nível estimado"}
+            </span>
             <strong style={{ color: levelColor }}>
               {forecast.estimatedLevel !== null
                 ? `${forecast.estimatedLevel}%`
@@ -837,9 +1128,12 @@ function Dashboard({
             </strong>
             <p>{statusText}</p>
           </div>
-          <div className="tank" aria-hidden>
+          <div
+            className={isWater ? "tank tank-water" : "tank"}
+            aria-hidden
+          >
             <i
-              key={`tank-${period}-${forecast.estimatedLevel}-${forecast.tone}`}
+              key={`tank-${category}-${period}-${forecast.estimatedLevel}-${forecast.tone}`}
               className={`tone-${forecast.tone}`}
               style={{
                 height: `${forecast.estimatedLevel !== null ? Math.max(6, forecast.estimatedLevel) : 0}%`,
@@ -850,7 +1144,7 @@ function Dashboard({
 
         <div className="progress" aria-hidden>
           <i
-            key={`progress-${period}-${forecast.estimatedLevel}-${forecast.tone}`}
+            key={`progress-${category}-${period}-${forecast.estimatedLevel}-${forecast.tone}`}
             className={`tone-${forecast.tone}`}
             style={{ width: `${forecast.estimatedLevel ?? 0}%` }}
           />
@@ -861,7 +1155,10 @@ function Dashboard({
             <span>Última reposição</span>
             <b>
               {brDate(forecast.lastPurchase.date)}{" "}
-              <small>({elapsedLabel})</small>
+              <small>
+                ({elapsedLabel}
+                {lastQtyLabel})
+              </small>
             </b>
           </div>
           <div>
@@ -875,37 +1172,31 @@ function Dashboard({
         </div>
 
         <small>
-          Previsão calculada com base no histórico de reposições (não representa medição física do gás).
+          {isWater
+            ? "Previsão calculada com base no histórico de reposições de garrafões 20L (não representa medição física)."
+            : "Previsão calculada com base no histórico de reposições (não representa medição física do gás)."}
         </small>
       </article>
 
-      <div className="metrics" key={`metrics-${period}`} aria-label="Indicadores financeiros">
+      <div
+        className="metrics"
+        key={`metrics-${category}-${period}`}
+        aria-label="Indicadores financeiros"
+      >
         <Metric
           label="Última compra"
           value={metrics.lastPurchase ? brl(metrics.lastPurchase.price) : "—"}
-          sub={
-            metrics.lastPurchase
-              ? `em ${brDate(metrics.lastPurchase.date)}`
-              : "sem compras no período"
-          }
+          sub={lastPurchaseSub}
         />
         <Metric
           label="Total gasto"
           value={metrics.count > 0 ? brl(metrics.totalSpent) : "—"}
-          sub={
-            metrics.count > 0
-              ? `${metrics.count} ${metrics.count === 1 ? "compra registrada" : "compras registradas"}`
-              : "sem compras no período"
-          }
+          sub={totalSpentSub}
         />
         <Metric
-          label="Preço médio"
+          label={isWater ? "Preço médio (20L)" : "Preço médio"}
           value={metrics.averagePrice !== null ? brl(metrics.averagePrice) : "—"}
-          sub={
-            metrics.averagePrice !== null
-              ? `média em ${metrics.count} ${metrics.count === 1 ? "compra" : "compras"}`
-              : "sem compras no período"
-          }
+          sub={avgPriceSub}
         />
         <Metric
           label="Gasto mensal estimado"
@@ -924,7 +1215,7 @@ function Dashboard({
           label="Intervalo médio"
           value={
             metrics.interval.averageDays !== null
-              ? `${metrics.interval.averageDays} dias`
+              ? `${metrics.interval.averageDays} ${metrics.interval.averageDays === 1 ? "dia" : "dias"}`
               : "—"
           }
           sub={intervalSub}
@@ -951,9 +1242,9 @@ function Dashboard({
               </span>
               <strong>
                 {savings.status === "saved"
-                  ? `Redução de ${brl(savings.difference)} (${savings.percent.toFixed(1).replace(".", ",")}%)`
+                  ? `Redução de ${brl(savings.difference)}${isWater ? "/un." : ""} (${savings.percent.toFixed(1).replace(".", ",")}%)`
                   : savings.status === "increased"
-                    ? `Aumento de ${brl(Math.abs(savings.difference))} (+${savings.percent.toFixed(1).replace(".", ",")}%)`
+                    ? `Aumento de ${brl(Math.abs(savings.difference))}${isWater ? "/un." : ""} (+${savings.percent.toFixed(1).replace(".", ",")}%)`
                     : "Mesmo preço da compra anterior (0,0%)"}
               </strong>
             </div>
@@ -969,24 +1260,33 @@ function Dashboard({
           <div className="savings-compare">
             <div>
               <span>Compra anterior ({brDate(savings.previous.date)})</span>
-              <b>{brl(savings.previous.price)}</b>
+              <b>
+                {brl(savings.previousUnitPrice)}
+                {isWater && getEntryQuantity(savings.previous) > 1 ? "/un." : ""}
+              </b>
               <small>{savings.previous.vendor}</small>
             </div>
             <div>
               <span>Compra atual ({brDate(savings.current.date)})</span>
-              <b>{brl(savings.current.price)}</b>
+              <b>
+                {brl(savings.currentUnitPrice)}
+                {isWater && getEntryQuantity(savings.current) > 1 ? "/un." : ""}
+              </b>
               <small>{savings.current.vendor}</small>
             </div>
           </div>
 
           <small>
-            Comparação direta entre a sua compra mais recente e a compra imediatamente anterior.
+            {isWater
+              ? "Comparação direta do preço por garrafão 20L entre sua compra mais recente e a imediatamente anterior."
+              : "Comparação direta entre a sua compra mais recente e a compra imediatamente anterior."}
           </small>
         </article>
       )}
 
       <PriceChart
-        key={`chart-${period}`}
+        key={`chart-${category}-${period}`}
+        category={category}
         entries={filtered}
         periodLabel={periodSubtitle}
       />
@@ -999,7 +1299,7 @@ function Dashboard({
           </div>
         </div>
 
-        <div className="stats-grid" key={`stats-${period}`}>
+        <div className="stats-grid" key={`stats-${category}-${period}`}>
           <div className="stat-box">
             <span>Custo diário estimado</span>
             <strong>
@@ -1019,21 +1319,25 @@ function Dashboard({
             <strong>
               {stats.purchaseCount > 0 ? brl(stats.totalSpentRealized) : "—"}
             </strong>
-            <small>valor efetivamente pago</small>
+            <small>
+              {isWater && stats.totalUnits > stats.purchaseCount
+                ? `${stats.totalUnits} garrafões efetivamente pagos`
+                : "valor efetivamente pago"}
+            </small>
           </div>
 
           <div className="stat-box">
             <span>Duração média estimada</span>
             <strong>
               {stats.interval.averageDays !== null
-                ? `${stats.interval.averageDays} dias`
+                ? `${stats.interval.averageDays} ${stats.interval.averageDays === 1 ? "dia" : "dias"}`
                 : "—"}
             </strong>
             <small>
               {stats.minIntervalDays !== null && stats.maxIntervalDays !== null
                 ? stats.minIntervalDays === stats.maxIntervalDays
-                  ? `ciclo único de ${stats.minIntervalDays} dias`
-                  : `entre ${stats.minIntervalDays} e ${stats.maxIntervalDays} dias`
+                  ? `ciclo único de ${stats.minIntervalDays} ${stats.minIntervalDays === 1 ? "dia" : "dias"}`
+                  : `entre ${stats.minIntervalDays} e ${stats.maxIntervalDays} dias${isWater ? "/garrafão" : ""}`
                 : "mín. 2 datas no período"}
             </small>
           </div>
@@ -1049,7 +1353,7 @@ function Dashboard({
         </div>
 
         <small className="stats-note">
-          Premissa do gasto mensal estimado: (preço médio ÷ intervalo médio em dias) × 30 dias. Projeções não representam gasto efetivamente pago.
+          Premissa do gasto mensal estimado: (preço médio unitário ÷ intervalo médio em dias) × 30 dias. Projeções não representam gasto efetivamente pago.
         </small>
       </article>
     </section>
@@ -1077,20 +1381,23 @@ function Metric({
 }
 
 function PriceChart({
+  category,
   entries,
   periodLabel,
 }: {
+  category: SupplyCategory;
   entries: Entry[];
   periodLabel: string;
 }) {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [animation, setAnimation] = useState({ key: "", rise: 0 });
   const frameRef = useRef<number | null>(null);
+  const isWater = category === "water";
 
   const geometry = useMemo(() => {
     if (entries.length < 2) return null;
 
-    const prices = entries.map((e) => e.price);
+    const prices = entries.map((e) => getUnitPrice(e));
     const min = Math.min(...prices);
     const max = Math.max(...prices);
     const avgPrice = prices.reduce((s, p) => s + p, 0) / prices.length;
@@ -1110,12 +1417,17 @@ function PriceChart({
         ? padTop + plotH / 2
         : padTop + (1 - (price - min) / range) * plotH;
 
-    const coords = entries.map((entry, i) => ({
-      entry,
-      key: `${entry.id ?? i}-${entry.date}-${entry.price}`,
-      x: padX + (i / (entries.length - 1)) * plotW,
-      y: getY(entry.price),
-    }));
+    const coords = entries.map((entry, i) => {
+      const unitPrice = getUnitPrice(entry);
+      return {
+        entry,
+        unitPrice,
+        qty: getEntryQuantity(entry),
+        key: `${entry.id ?? i}-${entry.date}-${entry.price}-${getEntryQuantity(entry)}`,
+        x: padX + (i / (entries.length - 1)) * plotW,
+        y: getY(unitPrice),
+      };
+    });
 
     return {
       min,
@@ -1208,13 +1520,19 @@ function PriceChart({
     <article className="chart-card" aria-label="Evolução de preços">
       <div className="chart-header">
         <div>
-          <h2>Evolução de preços</h2>
+          <h2>{isWater ? "Evolução de preços (20L)" : "Evolução de preços"}</h2>
           <span className="chart-period">{periodLabel}</span>
         </div>
         <div className="chart-selected" aria-live="polite">
-          <strong>{brl(active.entry.price)}</strong>
+          <strong>
+            {brl(active.unitPrice)}
+            {isWater && active.qty > 1 ? "/un." : ""}
+          </strong>
           <span>
             {brDate(active.entry.date)} · {active.entry.vendor}
+            {isWater && active.qty > 1
+              ? ` · ${active.qty} un. (${brl(active.entry.price)})`
+              : ""}
           </span>
         </div>
       </div>
@@ -1241,7 +1559,7 @@ function PriceChart({
           aria-label={`Gráfico de evolução de preços com ${entries.length} compras`}
         >
           <defs>
-            <linearGradient id="priceAreaGrad" x1="0" y1="0" x2="0" y2="1">
+            <linearGradient id={`priceAreaGrad-${category}`} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.28" />
               <stop offset="100%" stopColor="var(--accent)" stopOpacity="0" />
             </linearGradient>
@@ -1263,7 +1581,11 @@ function PriceChart({
             Média {brl(avgPrice)}
           </text>
 
-          <polygon className="chart-area" points={areaPoints} fill="url(#priceAreaGrad)" />
+          <polygon
+            className="chart-area"
+            points={areaPoints}
+            fill={`url(#priceAreaGrad-${category})`}
+          />
           <polyline className="chart-line" points={linePoints} pathLength={1} />
 
           {displayCoords.map((point, i) => {
@@ -1295,7 +1617,7 @@ function PriceChart({
                   r={20}
                   tabIndex={0}
                   role="button"
-                  aria-label={`${brDate(point.entry.date)}: ${brl(point.entry.price)} (${point.entry.vendor})`}
+                  aria-label={`${brDate(point.entry.date)}: ${brl(point.unitPrice)} (${point.entry.vendor})`}
                   aria-pressed={isActive}
                   onClick={() => setSelectedKey(point.key)}
                   onMouseEnter={() => setSelectedKey(point.key)}
@@ -1348,24 +1670,41 @@ function PriceChart({
 }
 
 function Add({
+  category,
   vendors,
   refresh,
   notify,
 }: {
+  category: SupplyCategory;
   entries: Entry[];
   vendors: Vendor[];
   refresh: () => Promise<void>;
   notify: (s: string, e?: boolean) => void;
 }) {
+  const isWater = category === "water";
   const [date, setDate] = useState(today());
   const [price, setPrice] = useState("");
+  const [quantity, setQuantity] = useState(1);
   const [mode, setMode] = useState("");
   const [vendor, setVendor] = useState("");
   const [notes, setNotes] = useState("");
 
+  const categoryVendors = useMemo(
+    () => vendors.filter((v) => vendorSupportsCategory(v, category)),
+    [vendors, category],
+  );
+  const quickVendors = categoryVendors.length > 0 ? categoryVendors : vendors;
+
+  const parsedPrice = Number(price.replace(",", "."));
+  const unitPricePreview =
+    isWater && quantity > 1 && Number.isFinite(parsedPrice) && parsedPrice > 0
+      ? parsedPrice / quantity
+      : null;
+
   const save = async () => {
     const p = Number(price.replace(",", "."));
     const vendorName = vendor.trim();
+    const safeQty = isWater ? Math.max(1, Math.min(20, Math.round(quantity))) : 1;
     if (
       !isValidIsoDate(date) ||
       date > today() ||
@@ -1382,38 +1721,94 @@ function Add({
       price: p,
       mode,
       vendor: vendorName,
+      category,
+      ...(isWater ? { quantity: safeQty } : {}),
       ...(cleanNotes ? { notes: cleanNotes } : {}),
     };
 
     await db.put("entries", record);
-    if (
-      !vendors.some(
-        (v) => normalizeVendorName(v.name) === normalizeVendorName(vendorName),
-      )
-    ) {
+
+    const existingVendor = vendors.find(
+      (v) => normalizeVendorName(v.name) === normalizeVendorName(vendorName),
+    );
+    if (!existingVendor) {
       await db.put("vendors", {
         name: vendorName,
         phone: "",
         contactType: "whatsapp",
+        supplies: category,
+      });
+    } else if (!vendorSupportsCategory(existingVendor, category)) {
+      await db.put("vendors", {
+        ...existingVendor,
+        supplies: "both",
       });
     }
 
     await refresh();
     setPrice("");
+    setQuantity(1);
     setMode("");
     setVendor("");
     setNotes("");
-    notify("Compra registrada com sucesso.");
+    notify(
+      isWater
+        ? "Compra de água 20L registrada com sucesso."
+        : "Compra registrada com sucesso.",
+    );
   };
 
   return (
     <section className="form-page">
       <h1>Registrar compra</h1>
-      <p>Registre a troca do seu botijão de forma rápida</p>
+      <p>
+        {isWater
+          ? "Registre a reposição de garrafões de água 20L"
+          : "Registre a troca do seu botijão de forma rápida"}
+      </p>
 
       <article className="panel form">
+        {isWater && (
+          <div className="form-qty-row">
+            <div>
+              <span>Quantidade (20L)</span>
+              <small className="optional-tag">
+                {quantity === 1
+                  ? "1 garrafão de 20 litros"
+                  : `${quantity} garrafões (${quantity * 20}L)`}
+              </small>
+            </div>
+            <div className="qty-stepper" role="group" aria-label="Quantidade de garrafões">
+              <button
+                type="button"
+                aria-label="Diminuir quantidade"
+                disabled={quantity <= 1}
+                onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+              >
+                −
+              </button>
+              <b>{quantity}</b>
+              <button
+                type="button"
+                aria-label="Aumentar quantidade"
+                disabled={quantity >= 20}
+                onClick={() => setQuantity((q) => Math.min(20, q + 1))}
+              >
+                +
+              </button>
+            </div>
+          </div>
+        )}
+
         <label>
-          Valor pago (R$)
+          <span>
+            {isWater && quantity > 1 ? "Valor total (R$)" : "Valor pago (R$)"}
+            {unitPricePreview !== null && (
+              <small className="unit-price-hint">
+                {brl(unitPricePreview)} por garrafão
+              </small>
+            )}
+          </span>
           <input
             inputMode="decimal"
             placeholder="0,00"
@@ -1447,11 +1842,15 @@ function Add({
           </datalist>
         </label>
 
-        {vendors.length > 0 && (
+        {quickVendors.length > 0 && (
           <div className="quick-vendors" aria-label="Fornecedores salvos">
-            <span>Fornecedores salvos:</span>
+            <span>
+              {categoryVendors.length > 0
+                ? "Fornecedores salvos:"
+                : "Reutilizar fornecedor salvo:"}
+            </span>
             <div className="quick-vendor-chips">
-              {vendors.map((v) => (
+              {quickVendors.map((v) => (
                 <button
                   key={v.id}
                   type="button"
@@ -1487,14 +1886,18 @@ function Add({
           <textarea
             rows={2}
             maxLength={240}
-            placeholder="Ex.: Entrega rápida, promoção, lacre conferido..."
+            placeholder={
+              isWater
+                ? "Ex.: Marca da água, entrega rápida, validade do galão..."
+                : "Ex.: Entrega rápida, promoção, lacre conferido..."
+            }
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
           />
         </label>
 
         <button type="button" className="primary" onClick={save}>
-          Salvar compra
+          {isWater ? "Salvar água 20L" : "Salvar compra"}
         </button>
       </article>
     </section>
@@ -1502,6 +1905,7 @@ function Add({
 }
 
 function History({
+  category,
   entries,
   vendors,
   refresh,
@@ -1509,6 +1913,7 @@ function History({
   onExportCsv,
   onExportPdf,
 }: {
+  category: SupplyCategory;
   entries: Entry[];
   vendors: Vendor[];
   refresh: () => Promise<void>;
@@ -1520,6 +1925,7 @@ function History({
   const swipeHandlers = usePeriodSwipe(period, setPeriod);
   const [sort, setSort] = useState("Data ↓");
   const [edit, setEdit] = useState<Entry | null>(null);
+  const isWater = category === "water";
 
   const list = useMemo(() => {
     let a = [...entries];
@@ -1534,10 +1940,15 @@ function History({
         : sort === "Data ↑"
           ? x.date.localeCompare(y.date)
           : sort === "Preço ↓"
-            ? y.price - x.price
-            : x.price - y.price,
+            ? getUnitPrice(y) - getUnitPrice(x)
+            : getUnitPrice(x) - getUnitPrice(y),
     );
   }, [entries, period, sort]);
+
+  const totalUnits = useMemo(
+    () => list.reduce((sum, e) => sum + getEntryQuantity(e), 0),
+    [list],
+  );
 
   const remove = async (e: Entry) => {
     if (await iosConfirm("Excluir esta compra?", true)) {
@@ -1555,6 +1966,9 @@ function History({
           <p>
             {list.length}{" "}
             {list.length === 1 ? "compra encontrada" : "compras encontradas"}
+            {isWater && totalUnits > list.length
+              ? ` · ${totalUnits} garrafões 20L`
+              : ""}
           </p>
         </div>
         <div className="filters">
@@ -1574,7 +1988,9 @@ function History({
 
       {list.length > 0 && (
         <div className="report-bar" aria-label="Exportar relatório do período">
-          <span>Exportar ({period}):</span>
+          <span>
+            Exportar {isWater ? "Água 20L" : "Gás"} ({period}):
+          </span>
           <div className="report-bar-actions">
             <button type="button" onClick={() => onExportPdf(period)}>
               Relatório PDF
@@ -1587,34 +2003,49 @@ function History({
       )}
 
       {!list.length ? (
-        <Empty icon="≡" title="Nenhuma compra encontrada." />
+        <Empty
+          icon={isWater ? "💧" : "≡"}
+          title={
+            isWater
+              ? "Nenhuma compra de água 20L encontrada."
+              : "Nenhuma compra encontrada."
+          }
+        />
       ) : (
         <div className="list">
-          {list.map((e) => (
-            <article className="entry" key={e.id}>
-              <div>
-                <small>{brDate(e.date)}</small>
-                <strong>{e.vendor}</strong>
-                {e.mode && <span>{e.mode}</span>}
-                {e.notes && <span className="entry-notes">{e.notes}</span>}
-              </div>
-              <b>{brl(e.price)}</b>
-              <button
-                type="button"
-                aria-label="Editar"
-                onClick={() => setEdit(e)}
-              >
-                ✎
-              </button>
-              <button
-                type="button"
-                aria-label="Excluir"
-                onClick={() => remove(e)}
-              >
-                ×
-              </button>
-            </article>
-          ))}
+          {list.map((e) => {
+            const qty = getEntryQuantity(e);
+            return (
+              <article className="entry" key={e.id}>
+                <div>
+                  <small>{brDate(e.date)}</small>
+                  <strong>{e.vendor}</strong>
+                  {isWater && qty > 1 && (
+                    <span className="entry-qty-meta">
+                      {qty}× 20L · {brl(getUnitPrice(e))}/un.
+                    </span>
+                  )}
+                  {e.mode && <span>{e.mode}</span>}
+                  {e.notes && <span className="entry-notes">{e.notes}</span>}
+                </div>
+                <b>{brl(e.price)}</b>
+                <button
+                  type="button"
+                  aria-label="Editar"
+                  onClick={() => setEdit(e)}
+                >
+                  ✎
+                </button>
+                <button
+                  type="button"
+                  aria-label="Excluir"
+                  onClick={() => remove(e)}
+                >
+                  ×
+                </button>
+              </article>
+            );
+          })}
         </div>
       )}
 
@@ -1648,18 +2079,60 @@ function EditEntry({
   close: () => void;
   done: () => void;
 }) {
+  const [itemCategory, setItemCategory] = useState<SupplyCategory>(
+    getEntryCategory(entry),
+  );
   const [date, setDate] = useState(entry.date);
   const [price, setPrice] = useState(String(entry.price).replace(".", ","));
+  const [quantity, setQuantity] = useState(getEntryQuantity(entry));
   const [mode, setMode] = useState(entry.mode || "");
   const [vendor, setVendor] = useState(entry.vendor);
   const [notes, setNotes] = useState(entry.notes || "");
+  const isWater = itemCategory === "water";
 
   return (
     <div className="modal">
       <article>
         <h2>Editar compra</h2>
+        <fieldset>
+          <legend>Produto</legend>
+          <Chips
+            values={["gas", "water"]}
+            value={itemCategory}
+            onChange={(v) => {
+              const next = v as SupplyCategory;
+              setItemCategory(next);
+              if (next === "gas") setQuantity(1);
+            }}
+            labels={{ gas: "Gás", water: "Água 20L" }}
+          />
+        </fieldset>
+        {isWater && (
+          <div className="modal-qty-row">
+            <span>Quantidade (20L)</span>
+            <div className="qty-stepper" role="group" aria-label="Quantidade de garrafões">
+              <button
+                type="button"
+                aria-label="Diminuir quantidade"
+                disabled={quantity <= 1}
+                onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+              >
+                −
+              </button>
+              <b>{quantity}</b>
+              <button
+                type="button"
+                aria-label="Aumentar quantidade"
+                disabled={quantity >= 20}
+                onClick={() => setQuantity((q) => Math.min(20, q + 1))}
+              >
+                +
+              </button>
+            </div>
+          </div>
+        )}
         <label>
-          Valor pago (R$)
+          {isWater && quantity > 1 ? "Valor total (R$)" : "Valor pago (R$)"}
           <input
             inputMode="decimal"
             value={price}
@@ -1719,6 +2192,9 @@ function EditEntry({
             onClick={async () => {
               const p = Number(price.replace(",", "."));
               const vendorName = vendor.trim();
+              const safeQty = isWater
+                ? Math.max(1, Math.min(20, Math.round(quantity)))
+                : 1;
               if (
                 !isValidIsoDate(date) ||
                 date > today() ||
@@ -1738,24 +2214,36 @@ function EditEntry({
                 price: p,
                 mode,
                 vendor: vendorName,
+                category: itemCategory,
               };
+              if (isWater) {
+                updated.quantity = safeQty;
+              } else {
+                delete updated.quantity;
+              }
               if (cleanNotes) {
                 updated.notes = cleanNotes;
               } else {
                 delete updated.notes;
               }
               await db.put("entries", updated);
-              if (
-                !vendors.some(
-                  (v) =>
-                    normalizeVendorName(v.name) ===
-                    normalizeVendorName(vendorName),
-                )
-              ) {
+
+              const existingVendor = vendors.find(
+                (v) =>
+                  normalizeVendorName(v.name) ===
+                  normalizeVendorName(vendorName),
+              );
+              if (!existingVendor) {
                 await db.put("vendors", {
                   name: vendorName,
                   phone: "",
                   contactType: "whatsapp",
+                  supplies: itemCategory,
+                });
+              } else if (!vendorSupportsCategory(existingVendor, itemCategory)) {
+                await db.put("vendors", {
+                  ...existingVendor,
+                  supplies: "both",
                 });
               }
               done();
@@ -1770,28 +2258,39 @@ function EditEntry({
 }
 
 function Vendors({
+  category,
   entries,
   vendors,
   refresh,
   notify,
 }: {
+  category: SupplyCategory;
   entries: Entry[];
   vendors: Vendor[];
   refresh: () => Promise<void>;
   notify: (s: string, e?: boolean) => void;
 }) {
+  const isWater = category === "water";
   const [period, setPeriod] = useState<PeriodOption>("Tudo");
   const swipeHandlers = usePeriodSwipe(period, setPeriod);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [type, setType] = useState<Vendor["contactType"]>("whatsapp");
+  const [supplies, setSupplies] = useState<VendorSupplies>(category);
   const [edit, setEdit] = useState<Vendor | null>(null);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
 
   const referenceDate = today();
   const comparison = useMemo(
-    () => computeVendorComparison(entries, vendors, period, referenceDate),
-    [entries, vendors, period, referenceDate],
+    () =>
+      computeVendorComparison(
+        entries,
+        vendors,
+        period,
+        referenceDate,
+        category,
+      ),
+    [entries, vendors, period, referenceDate, category],
   );
 
   const periodSubtitle =
@@ -1806,11 +2305,22 @@ function Vendors({
     if (!cleanName) {
       return notify("Informe o nome do fornecedor.", true);
     }
-    if (
-      vendors.some(
-        (v) => normalizeVendorName(v.name) === normalizeVendorName(cleanName),
-      )
-    ) {
+    const existing = vendors.find(
+      (v) => normalizeVendorName(v.name) === normalizeVendorName(cleanName),
+    );
+    if (existing) {
+      if (!vendorSupportsCategory(existing, category)) {
+        await db.put("vendors", {
+          ...existing,
+          phone: phone.trim() || existing.phone,
+          contactType: type,
+          supplies: "both",
+        });
+        setName("");
+        setPhone("");
+        await refresh();
+        return notify("Fornecedor atualizado para Gás e Água 20L.");
+      }
       return notify("Este fornecedor já está cadastrado.", true);
     }
 
@@ -1818,6 +2328,7 @@ function Vendors({
       name: cleanName,
       phone: phone.trim(),
       contactType: type,
+      supplies,
     });
     setName("");
     setPhone("");
@@ -1830,7 +2341,11 @@ function Vendors({
       <div className="title-row">
         <div>
           <h1>Fornecedores</h1>
-          <p>Cadastre contatos e compare seus preços registrados</p>
+          <p>
+            {isWater
+              ? "Compare preços por garrafão 20L e gerencie contatos"
+              : "Cadastre contatos e compare seus preços registrados"}
+          </p>
         </div>
         <div className="period-control">
           <Chips
@@ -1849,13 +2364,18 @@ function Vendors({
         >
           <div>
             <span className="eyebrow">◆ MENOR PREÇO NOS SEUS REGISTROS</span>
-            <strong>{brl(comparison.lowestPrice)}</strong>
+            <strong>
+              {brl(comparison.lowestPrice)}
+              {isWater ? "/un." : ""}
+            </strong>
             <p>
               {comparison.lowestVendorNames.join(", ")} · {periodSubtitle}
             </p>
           </div>
           <small>
-            Comparação baseada exclusivamente nas compras registradas por você neste período.
+            {isWater
+              ? "Comparação do preço unitário por garrafão 20L baseada exclusivamente nas suas compras."
+              : "Comparação baseada exclusivamente nas compras registradas por você neste período."}
           </small>
         </article>
       )}
@@ -1878,6 +2398,12 @@ function Vendors({
           onChange={(v) => setType(v as Vendor["contactType"])}
           labels={{ whatsapp: "WhatsApp", phone: "Telefone", app: "App" }}
         />
+        <Chips
+          values={["gas", "water", "both"]}
+          value={supplies}
+          onChange={(v) => setSupplies(v as VendorSupplies)}
+          labels={{ gas: "Gás", water: "Água 20L", both: "Ambos" }}
+        />
         <button type="button" className="primary" onClick={save}>
           Adicionar
         </button>
@@ -1885,9 +2411,17 @@ function Vendors({
 
       {!comparison.items.length ? (
         <Empty
-          icon="▣"
-          title="Nenhum fornecedor cadastrado."
-          text="Adicione um fornecedor acima ou registre uma compra para começar a comparar preços."
+          icon={isWater ? "💧" : "▣"}
+          title={
+            isWater
+              ? "Nenhum fornecedor de água 20L cadastrado."
+              : "Nenhum fornecedor cadastrado."
+          }
+          text={
+            isWater
+              ? "Adicione um fornecedor acima (ou marque um distribuidor de gás como Ambos)."
+              : "Adicione um fornecedor acima ou registre uma compra para começar a comparar preços."
+          }
         />
       ) : (
         <div className="list">
@@ -1907,6 +2441,9 @@ function Vendors({
                   <div className="vendor-info">
                     <div className="vendor-name-row">
                       <strong>{item.name}</strong>
+                      {v && getVendorSupplies(v) === "both" && (
+                        <span className="vendor-supply-pill">Gás e Água</span>
+                      )}
                       {item.isLowestRegistered && (
                         <span className="vendor-best-pill">
                           Menor preço registrado
@@ -1936,6 +2473,7 @@ function Vendors({
                             name: item.name,
                             phone: "",
                             contactType: "whatsapp",
+                            supplies: category,
                           },
                         )
                       }
@@ -1982,19 +2520,30 @@ function Vendors({
 
                       {isExpanded && (
                         <div className="vendor-history">
-                          {item.history.map((h, idx) => (
-                            <div
-                              className="vendor-history-row"
-                              key={h.id ?? `${h.date}-${idx}`}
-                            >
-                              <div>
-                                <span>{brDate(h.date)}</span>
-                                {h.mode && <small>{h.mode}</small>}
-                                {h.notes && <small>{h.notes}</small>}
+                          {item.history.map((h, idx) => {
+                            const qty = getEntryQuantity(h);
+                            return (
+                              <div
+                                className="vendor-history-row"
+                                key={h.id ?? `${h.date}-${idx}`}
+                              >
+                                <div>
+                                  <span>{brDate(h.date)}</span>
+                                  {isWater && qty > 1 && (
+                                    <small>
+                                      {qty}× 20L ({brl(h.price)} total)
+                                    </small>
+                                  )}
+                                  {h.mode && <small>{h.mode}</small>}
+                                  {h.notes && <small>{h.notes}</small>}
+                                </div>
+                                <b>
+                                  {brl(getUnitPrice(h))}
+                                  {isWater && qty > 1 ? "/un." : ""}
+                                </b>
                               </div>
-                              <b>{brl(h.price)}</b>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
                     </>
@@ -2038,6 +2587,9 @@ function EditVendor({
   const [name, setName] = useState(vendor.name);
   const [phone, setPhone] = useState(vendor.phone);
   const [type, setType] = useState<Vendor["contactType"]>(vendor.contactType);
+  const [supplies, setSupplies] = useState<VendorSupplies>(
+    getVendorSupplies(vendor),
+  );
 
   return (
     <div className="modal">
@@ -2055,12 +2607,24 @@ function EditVendor({
             onChange={(e) => setPhone(e.target.value)}
           />
         </label>
-        <Chips
-          values={["whatsapp", "phone", "app"]}
-          value={type}
-          onChange={(v) => setType(v as Vendor["contactType"])}
-          labels={{ whatsapp: "WhatsApp", phone: "Telefone", app: "App" }}
-        />
+        <fieldset>
+          <legend>Contato</legend>
+          <Chips
+            values={["whatsapp", "phone", "app"]}
+            value={type}
+            onChange={(v) => setType(v as Vendor["contactType"])}
+            labels={{ whatsapp: "WhatsApp", phone: "Telefone", app: "App" }}
+          />
+        </fieldset>
+        <fieldset>
+          <legend>Fornece</legend>
+          <Chips
+            values={["gas", "water", "both"]}
+            value={supplies}
+            onChange={(v) => setSupplies(v as VendorSupplies)}
+            labels={{ gas: "Gás", water: "Água 20L", both: "Ambos" }}
+          />
+        </fieldset>
         <div className="actions">
           {vendor.id && (
             <button
@@ -2093,6 +2657,7 @@ function EditVendor({
                 name: cleanName,
                 phone: phone.trim(),
                 contactType: type,
+                supplies,
               };
               await db.put("vendors", payload);
 
@@ -2117,6 +2682,8 @@ function EditVendor({
 }
 
 function Settings({
+  category,
+  allEntries,
   entries,
   vendors,
   theme,
@@ -2131,6 +2698,8 @@ function Settings({
   notify,
   refresh,
 }: {
+  category: SupplyCategory;
+  allEntries: Entry[];
   entries: Entry[];
   vendors: Vendor[];
   theme: Theme;
@@ -2145,6 +2714,7 @@ function Settings({
   notify: (s: string, e?: boolean) => void;
   refresh: () => Promise<void>;
 }) {
+  const isWater = category === "water";
   const [reportPeriod, setReportPeriod] = useState<PeriodOption>("Tudo");
   const [notifPerm, setNotifPerm] = useState<string>(() =>
     typeof window !== "undefined" && "Notification" in window
@@ -2154,9 +2724,25 @@ function Settings({
 
   const forecast = useMemo(() => computeGasForecast(entries, today()), [entries]);
   const reminderEval = useMemo(
-    () => evaluateReminder(forecast, reminder),
-    [forecast, reminder],
+    () => evaluateReminder(forecast, reminder, category),
+    [forecast, reminder, category],
   );
+
+  const gasCount = useMemo(
+    () => filterEntriesByCategory(allEntries, "gas").length,
+    [allEntries],
+  );
+  const waterCount = useMemo(
+    () => filterEntriesByCategory(allEntries, "water").length,
+    [allEntries],
+  );
+
+  const leadOptions = isWater
+    ? WATER_REMINDER_LEAD_OPTIONS
+    : REMINDER_LEAD_OPTIONS;
+  const leadLabels = isWater
+    ? { "1": "1d", "2": "2d", "3": "3d", "5": "5d", "7": "7d" }
+    : { "3": "3d", "5": "5d", "7": "7d", "10": "10d", "15": "15d" };
 
   const requestNotifications = async () => {
     if (typeof window === "undefined" || !("Notification" in window)) {
@@ -2176,7 +2762,7 @@ function Settings({
 
   const clear = async () => {
     const confirmed = await iosConfirm(
-      "Apagar permanentemente todas as compras e fornecedores deste aparelho?",
+      "Apagar permanentemente todas as compras (gás e água) e fornecedores deste aparelho?",
       true,
     );
     if (!confirmed) return;
@@ -2205,12 +2791,18 @@ function Settings({
         />
       </article>
 
-      <h2 className="section-title">LEMBRETES DE REPOSIÇÃO</h2>
+      <h2 className="section-title">
+        LEMBRETES DE REPOSIÇÃO ({isWater ? "ÁGUA 20L" : "GÁS"})
+      </h2>
       <article className="panel reminder-settings">
         <div className="setting">
           <div>
             <strong>Lembrete antes da previsão</strong>
-            <span>Avisa no aplicativo quando o botijão estiver perto do fim</span>
+            <span>
+              {isWater
+                ? "Avisa no aplicativo quando a água 20L estiver perto do fim"
+                : "Avisa no aplicativo quando o botijão estiver perto do fim"}
+            </span>
           </div>
           <Chips
             values={["on", "off"]}
@@ -2230,18 +2822,12 @@ function Settings({
                 <span>Quantos dias antes da data estimada</span>
               </div>
               <Chips
-                values={REMINDER_LEAD_OPTIONS}
+                values={leadOptions}
                 value={String(reminder.leadDays)}
                 onChange={(v) =>
                   setReminder({ ...reminder, leadDays: Number(v) })
                 }
-                labels={{
-                  "3": "3d",
-                  "5": "5d",
-                  "7": "7d",
-                  "10": "10d",
-                  "15": "15d",
-                }}
+                labels={leadLabels}
               />
             </div>
 
@@ -2278,7 +2864,9 @@ function Settings({
         )}
       </article>
 
-      <h2 className="section-title">RELATÓRIOS</h2>
+      <h2 className="section-title">
+        RELATÓRIOS ({isWater ? "ÁGUA 20L" : "GÁS"})
+      </h2>
       <article className="panel report-settings">
         <div className="setting">
           <div>
@@ -2325,7 +2913,9 @@ function Settings({
           <div>
             <strong>Salvar backup JSON</strong>
             <span>
-              {entries.length} compras e {vendors.length} fornecedores
+              {waterCount > 0
+                ? `${gasCount} gás · ${waterCount} água · ${vendors.length} fornecedores`
+                : `${allEntries.length} compras e ${vendors.length} fornecedores`}
             </span>
           </div>
         </button>
@@ -2345,10 +2935,12 @@ function Settings({
 
       <h2 className="section-title">SOBRE</h2>
       <article className="panel about">
-        <span className="flame">◆</span>
+        <span className="flame">
+          <CategoryIcon category={category} size={18} />
+        </span>
         <div>
           <strong>Controle do Gás</strong>
-          <span>PWA local e offline · Versão 1.0.0</span>
+          <span>Gás & Água 20L · PWA local e offline · Versão 1.1.0</span>
         </div>
       </article>
 
@@ -2363,16 +2955,25 @@ function Empty({
   icon,
   title,
   text,
+  actionLabel,
+  onAction,
 }: {
   icon: string;
   title: string;
   text?: string;
+  actionLabel?: string;
+  onAction?: () => void;
 }) {
   return (
     <div className="empty">
       <span>{icon}</span>
       <strong>{title}</strong>
       {text && <p>{text}</p>}
+      {actionLabel && onAction && (
+        <button type="button" className="primary empty-cta" onClick={onAction}>
+          {actionLabel}
+        </button>
+      )}
     </div>
   );
 }

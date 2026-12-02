@@ -11,7 +11,11 @@ import {
   computeSavingsComparison,
   computeVendorComparison,
   evaluateReminder,
+  filterEntriesByCategory,
   filterEntriesByPeriod,
+  getEntryCategory,
+  getEntryQuantity,
+  getUnitPrice,
   isValidIsoDate,
   sanitizeAndSortEntries,
 } from "../lib/gas-metrics.ts";
@@ -304,4 +308,91 @@ test("builds filtered CSV and printable PDF HTML reports safely", () => {
   assert.match(html, /<svg viewBox=/);
   assert.match(html, /Revenda Central/);
   assert.doesNotMatch(html, /Antiga/);
+});
+
+test("separates gas and water 20L categories and normalizes multi-jug quantities", () => {
+  const mixedEntries = [
+    { id: 1, date: "2026-06-01", price: 110, mode: "Pix", vendor: "Disk Gás" },
+    { id: 2, date: "2026-07-01", price: 30, mode: "Pix", vendor: "Água Boa", category: "water", quantity: 2 },
+    { id: 3, date: "2026-07-15", price: 16, mode: "Pix", vendor: "Água Boa", category: "water", quantity: 1 },
+    { id: 4, date: "2026-07-22", price: 28, mode: "Pix", vendor: "Disk Gás", category: "water", quantity: 2 },
+  ];
+
+  assert.equal(getEntryCategory(mixedEntries[0]), "gas");
+  assert.equal(getEntryCategory(mixedEntries[1]), "water");
+  assert.equal(getEntryQuantity(mixedEntries[0]), 1);
+  assert.equal(getEntryQuantity(mixedEntries[1]), 2);
+  assert.equal(getUnitPrice(mixedEntries[1]), 15);
+
+  const gasOnly = filterEntriesByCategory(mixedEntries, "gas");
+  const waterOnly = filterEntriesByCategory(mixedEntries, "water");
+  assert.equal(gasOnly.length, 1);
+  assert.equal(waterOnly.length, 3);
+
+  // Intervalo por garrafão: 14/2 = 7 dias e 7/1 = 7 dias => média = 7 dias/garrafão.
+  // Última compra (2026-07-22) teve 2 garrafões => ciclo esperado de 14 dias (até 2026-08-05).
+  const waterForecast = computeGasForecast(waterOnly, "2026-07-29");
+  assert.equal(waterForecast.interval.averageDays, 7);
+  assert.equal(waterForecast.lastPurchaseUnits, 2);
+  assert.equal(waterForecast.cycleDays, 14);
+  assert.equal(waterForecast.remainingDays, 7);
+  assert.equal(waterForecast.estimatedLevel, 50);
+  assert.equal(waterForecast.nextEstimatedDate, "2026-08-05");
+
+  // Financeiro por unidade: total R$ 74 em 5 garrafões => R$ 14,80/un.
+  const waterMetrics = computeFinancialMetrics(waterOnly);
+  assert.equal(waterMetrics.count, 3);
+  assert.equal(waterMetrics.totalUnits, 5);
+  assert.equal(waterMetrics.totalSpent, 74);
+  assert.equal(Number(waterMetrics.averagePrice.toFixed(2)), 14.8);
+
+  // Economia unitária: R$ 16 -> R$ 14/un. => redução de R$ 2 (12,5%)
+  const waterSavings = computeSavingsComparison(waterOnly);
+  assert.ok(waterSavings);
+  assert.equal(waterSavings.status, "saved");
+  assert.equal(waterSavings.previousUnitPrice, 16);
+  assert.equal(waterSavings.currentUnitPrice, 14);
+  assert.equal(waterSavings.difference, 2);
+  assert.equal(waterSavings.percent, 12.5);
+
+  // Fornecedores por categoria (Água 20L usa preço unitário e respeita supplies)
+  const vendors = [
+    { id: 1, name: "Disk Gás", phone: "", contactType: "whatsapp", supplies: "both" },
+    { id: 2, name: "Só Gás", phone: "", contactType: "phone", supplies: "gas" },
+    { id: 3, name: "Água Boa", phone: "", contactType: "whatsapp", supplies: "water" },
+  ];
+  const waterVendors = computeVendorComparison(
+    mixedEntries,
+    vendors,
+    "Tudo",
+    "2026-08-01",
+    "water",
+  );
+  assert.equal(waterVendors.lowestPrice, 14);
+  assert.deepEqual(waterVendors.lowestVendorNames, ["Disk Gás"]);
+  assert.equal(
+    waterVendors.items.some((v) => v.name === "Só Gás"),
+    false,
+  );
+
+  // Relatórios e ICS específicos de Água 20L
+  const waterIcs = buildReminderIcs(waterForecast, 2, "water");
+  assert.ok(waterIcs);
+  assert.match(waterIcs, /garrafão de água 20L/i);
+  assert.match(waterIcs, /DTSTART;VALUE=DATE:20260803/);
+
+  const waterCsv = buildReportCsv(mixedEntries, vendors, "Tudo", "2026-08-01", "water");
+  assert.match(waterCsv, /Relatório Água 20L/);
+  assert.match(waterCsv, /Garrafões 20L comprados;5/);
+  assert.match(waterCsv, /Qtd \(20L\)/);
+
+  const waterHtml = buildPrintableReportHtml(
+    mixedEntries,
+    vendors,
+    "Tudo",
+    "2026-08-01",
+    "water",
+  );
+  assert.match(waterHtml, /Relatório — Água 20L/);
+  assert.match(waterHtml, /2× 20L/);
 });

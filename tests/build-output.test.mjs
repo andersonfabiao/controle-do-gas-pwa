@@ -82,3 +82,17 @@ test("implements Phase 4 consumption stats, reminders, and report exports", asyn
   assert.match(page, /Exportar relatório PDF/);
   assert.match(page, /Exportar planilha Excel \(\.csv\)/);
 });
+
+test("supports top Gas / Water 20L switcher, water theme, and quantity controls", async () => {
+  const [page, css] = await Promise.all([
+    readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(page, /Água 20L/);
+  assert.match(page, /SEU GARRAFÃO 20L/);
+  assert.match(page, /category-bar/);
+  assert.match(page, /qty-stepper/);
+  assert.match(css, /:root\[data-category="water"\]/);
+  assert.match(css, /\.tank\.tank-water/);
+});

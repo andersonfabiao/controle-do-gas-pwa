@@ -2740,7 +2740,7 @@ function Settings({
   const leadOptions = isWater
     ? WATER_REMINDER_LEAD_OPTIONS
     : REMINDER_LEAD_OPTIONS;
-  const leadLabels = isWater
+  const leadLabels: Record<string, string> = isWater
     ? { "1": "1d", "2": "2d", "3": "3d", "5": "5d", "7": "7d" }
     : { "3": "3d", "5": "5d", "7": "7d", "10": "10d", "15": "15d" };
 

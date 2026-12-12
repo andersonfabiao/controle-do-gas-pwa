@@ -8,15 +8,21 @@ import {
   type TouchEvent as ReactTouchEvent,
 } from "react";
 import {
+  applyWaterJugRefill,
+  applyWaterJugSwap,
   buildPrintableReportHtml,
   buildReminderIcs,
   buildReportCsv,
+  buildWaterReminderIcs,
   computeConsumptionStats,
   computeFinancialMetrics,
   computeGasForecast,
   computeSavingsComparison,
   computeVendorComparison,
+  computeWaterConsumptionMetrics,
+  createDefaultWaterJugs,
   evaluateReminder,
+  evaluateWaterReminder,
   filterEntriesByCategory,
   filterEntriesByPeriod,
   getEntryCategory,
@@ -26,14 +32,24 @@ import {
   getVendorSupplies,
   isValidIsoDate,
   normalizeVendorName,
+  normalizeWaterJugs,
+  normalizeWaterSwaps,
   parseCivilDate,
+  sanitizeAndSortEntries,
+  summarizeWaterInventory,
   vendorSupportsCategory,
   type GasEntry,
   type GasVendor,
   type PeriodOption,
+  type ReminderEvaluation,
   type ReminderSettings,
   type SupplyCategory,
   type VendorSupplies,
+  type WaterConsumptionMetrics,
+  type WaterInventorySummary,
+  type WaterJug,
+  type WaterJugStatus,
+  type WaterSwapEvent,
 } from "@/lib/gas-metrics";
 
 type Entry = GasEntry;
@@ -111,6 +127,8 @@ const db = {
       theme?: Theme;
       reminder?: ReminderSettings;
       waterReminder?: ReminderSettings;
+      waterJugs?: WaterJug[];
+      waterSwaps?: WaterSwapEvent[];
     },
   ) => {
     const database = await db.open();
@@ -136,6 +154,12 @@ const db = {
       if (settings?.waterReminder) {
         ss.put({ key: "waterReminder", value: settings.waterReminder });
       }
+      if (settings?.waterJugs) {
+        ss.put({ key: "waterJugs", value: settings.waterJugs });
+      }
+      if (settings?.waterSwaps) {
+        ss.put({ key: "waterSwaps", value: settings.waterSwaps });
+      }
 
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
@@ -155,6 +179,12 @@ const shortBrDate = (iso: string) => {
   if (!iso) return "";
   const [y, m, d] = iso.split("-");
   return `${d}/${m}/${y.slice(2)}`;
+};
+
+const brMonth = (ym: string) => {
+  if (!ym || !ym.includes("-")) return "";
+  const [y, m] = ym.split("-");
+  return `${m}/${y}`;
 };
 
 const today = () => getTodayIso();
@@ -193,6 +223,27 @@ const DEFAULT_REMINDER: ReminderSettings = { enabled: true, leadDays: 7 };
 const DEFAULT_WATER_REMINDER: ReminderSettings = { enabled: true, leadDays: 2 };
 const REMINDER_LEAD_OPTIONS = ["3", "5", "7", "10", "15"];
 const WATER_REMINDER_LEAD_OPTIONS = ["1", "2", "3", "5", "7"];
+
+function BrandIcon({ size = 18 }: { size?: number }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <rect x="3" y="3" width="7.5" height="7.5" rx="2.2" />
+      <rect x="13.5" y="3" width="7.5" height="7.5" rx="2.2" />
+      <rect x="3" y="13.5" width="7.5" height="7.5" rx="2.2" />
+      <path d="m14.5 17.5 2 2 4-4" />
+    </svg>
+  );
+}
 
 function CategoryIcon({
   category,
@@ -416,6 +467,13 @@ export default function Home() {
   const [waterReminder, setWaterReminder] = useState<ReminderSettings>(
     DEFAULT_WATER_REMINDER,
   );
+  const [waterJugs, setWaterJugs] = useState<WaterJug[]>(() =>
+    createDefaultWaterJugs(),
+  );
+  const [waterSwaps, setWaterSwaps] = useState<WaterSwapEvent[]>([]);
+  const [preselectedRefillJugIds, setPreselectedRefillJugIds] = useState<
+    string[]
+  >([]);
   const [message, setMessage] = useState("");
   const [error, setError] = useState(false);
   const [ready, setReady] = useState(false);
@@ -470,6 +528,14 @@ export default function Home() {
                 : DEFAULT_WATER_REMINDER.leadDays,
           });
         }
+        const savedWaterJugs = s.find((x) => x.key === "waterJugs")?.value;
+        if (savedWaterJugs !== undefined) {
+          setWaterJugs(normalizeWaterJugs(savedWaterJugs));
+        }
+        const savedWaterSwaps = s.find((x) => x.key === "waterSwaps")?.value;
+        if (savedWaterSwaps !== undefined) {
+          setWaterSwaps(normalizeWaterSwaps(savedWaterSwaps));
+        }
       } catch {
         setMessage("Não foi possível abrir o armazenamento local.");
         setError(true);
@@ -501,45 +567,75 @@ export default function Home() {
     return evaluateReminder(forecast, reminder, "gas").active;
   }, [gasEntries, reminder]);
 
-  const waterReminderAlert = useMemo(() => {
-    const forecast = computeGasForecast(waterEntries, today());
-    return evaluateReminder(forecast, waterReminder, "water").active;
-  }, [waterEntries, waterReminder]);
+  const waterInventory = useMemo(
+    () => summarizeWaterInventory(waterJugs),
+    [waterJugs],
+  );
+
+  const waterMetrics = useMemo(
+    () =>
+      computeWaterConsumptionMetrics(
+        waterJugs,
+        waterSwaps,
+        waterEntries,
+        today(),
+      ),
+    [waterJugs, waterSwaps, waterEntries],
+  );
+
+  const waterReminderEval = useMemo(
+    () => evaluateWaterReminder(waterInventory, waterMetrics, waterReminder),
+    [waterInventory, waterMetrics, waterReminder],
+  );
+
+  const waterReminderAlert = waterReminderEval.active;
 
   useEffect(() => {
     if (!ready) return;
     if (typeof window === "undefined" || !("Notification" in window)) return;
     if (Notification.permission !== "granted") return;
 
-    const checks: Array<{
-      cat: SupplyCategory;
-      list: Entry[];
-      settings: ReminderSettings;
-    }> = [
-      { cat: "gas", list: gasEntries, settings: reminder },
-      { cat: "water", list: waterEntries, settings: waterReminder },
-    ];
-
-    for (const check of checks) {
-      if (!check.settings.enabled) continue;
-      const forecast = computeGasForecast(check.list, today());
-      const evaluated = evaluateReminder(forecast, check.settings, check.cat);
-      if (!evaluated.active || !forecast.nextEstimatedDate) continue;
-
-      const dedupKey = `${check.cat}_notif_${today()}_${forecast.nextEstimatedDate}`;
-      if (sessionStorage.getItem(dedupKey)) continue;
-      sessionStorage.setItem(dedupKey, "1");
-
-      try {
-        new Notification(evaluated.title, {
-          body: evaluated.detail,
-          icon: `${BASE_PATH}/icons/icon-192.png`,
-        });
-      } catch {
-        // Alguns ambientes PWA bloqueiam new Notification() fora de SW; o aviso no app continua ativo.
+    if (reminder.enabled) {
+      const forecast = computeGasForecast(gasEntries, today());
+      const evaluated = evaluateReminder(forecast, reminder, "gas");
+      if (evaluated.active && forecast.nextEstimatedDate) {
+        const dedupKey = `gas_notif_${today()}_${forecast.nextEstimatedDate}`;
+        if (!sessionStorage.getItem(dedupKey)) {
+          sessionStorage.setItem(dedupKey, "1");
+          try {
+            new Notification(evaluated.title, {
+              body: evaluated.detail,
+              icon: `${BASE_PATH}/icons/icon-192.png`,
+            });
+          } catch {
+            // Alguns ambientes PWA bloqueiam new Notification() fora de SW; o aviso no app continua ativo.
+          }
+        }
       }
     }
-  }, [ready, gasEntries, waterEntries, reminder, waterReminder]);
+
+    if (waterReminder.enabled && waterReminderEval.active) {
+      const dedupKey = `water_notif_${today()}_${waterReminderEval.reminderDate ?? waterInventory.emptyReserves.length}`;
+      if (!sessionStorage.getItem(dedupKey)) {
+        sessionStorage.setItem(dedupKey, "1");
+        try {
+          new Notification(waterReminderEval.title, {
+            body: waterReminderEval.detail,
+            icon: `${BASE_PATH}/icons/icon-192.png`,
+          });
+        } catch {
+          // Alguns ambientes PWA bloqueiam new Notification() fora de SW; o aviso no app continua ativo.
+        }
+      }
+    }
+  }, [
+    ready,
+    gasEntries,
+    reminder,
+    waterReminder,
+    waterReminderEval,
+    waterInventory.emptyReserves.length,
+  ]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -620,7 +716,73 @@ export default function Home() {
     notify("Abrindo relatório para salvar em PDF.");
   };
 
+  const saveWaterJugs = async (next: WaterJug[]) => {
+    setWaterJugs(next);
+    await db.put("settings", { key: "waterJugs", value: next });
+  };
+
+  const saveWaterSwaps = async (next: WaterSwapEvent[]) => {
+    setWaterSwaps(next);
+    await db.put("settings", { key: "waterSwaps", value: next });
+  };
+
+  const saveWaterState = async (
+    nextJugs: WaterJug[],
+    nextSwaps: WaterSwapEvent[],
+  ) => {
+    setWaterJugs(nextJugs);
+    setWaterSwaps(nextSwaps);
+    await db.put("settings", { key: "waterJugs", value: nextJugs });
+    await db.put("settings", { key: "waterSwaps", value: nextSwaps });
+  };
+
+  const handleRefillEmptyJugs = async (jugIds: string[]) => {
+    if (jugIds.length === 0) return;
+    const nextJugs = applyWaterJugRefill(waterJugs, jugIds);
+    await saveWaterJugs(nextJugs);
+  };
+
+  const handleResetWaterData = () => {
+    setWaterJugs(createDefaultWaterJugs());
+    setWaterSwaps([]);
+  };
+
+  const openRefillPurchase = (jugIds: string[]) => {
+    setPreselectedRefillJugIds(jugIds);
+    setTab("add");
+  };
+
   const downloadCalendarReminder = () => {
+    if (category === "water") {
+      const ics = buildWaterReminderIcs(waterMetrics, waterReminder.leadDays);
+      if (ics && waterMetrics.nextSwapEstimatedDate) {
+        download(
+          `lembrete_agua_20l_${waterMetrics.nextSwapEstimatedDate}.ics`,
+          ics,
+          "text/calendar;charset=utf-8",
+        );
+        return notify("Lembrete (.ics) pronto para adicionar ao calendário.");
+      }
+      const fallbackForecast = computeGasForecast(waterEntries, today());
+      const fallbackIcs = buildReminderIcs(
+        fallbackForecast,
+        waterReminder.leadDays,
+        "water",
+      );
+      if (!fallbackIcs) {
+        return notify(
+          "Registre trocas ou compras em pelo menos 2 datas para gerar um lembrete.",
+          true,
+        );
+      }
+      download(
+        `lembrete_agua_20l_${fallbackForecast.nextEstimatedDate}.ics`,
+        fallbackIcs,
+        "text/calendar;charset=utf-8",
+      );
+      return notify("Lembrete (.ics) pronto para adicionar ao calendário.");
+    }
+
     const forecast = computeGasForecast(activeEntries, today());
     const ics = buildReminderIcs(forecast, activeReminder.leadDays, category);
     if (!ics) {
@@ -629,9 +791,8 @@ export default function Home() {
         true,
       );
     }
-    const prefix = category === "water" ? "lembrete_agua_20l" : "lembrete_gas";
     download(
-      `${prefix}_${forecast.nextEstimatedDate}.ics`,
+      `lembrete_gas_${forecast.nextEstimatedDate}.ics`,
       ics,
       "text/calendar;charset=utf-8",
     );
@@ -640,15 +801,21 @@ export default function Home() {
 
   const exportJson = () =>
     download(
-      `gastracker_backup_${today()}.json`,
+      `meus_controles_backup_${today()}.json`,
       JSON.stringify(
         {
-          format: "gastracker-backup",
-          version: 1,
+          format: "meus-controles-backup",
+          version: 2,
           exportedAt: new Date().toISOString(),
           entries,
           vendors,
-          settings: { theme, reminder, waterReminder },
+          settings: {
+            theme,
+            reminder,
+            waterReminder,
+            waterJugs,
+            waterSwaps,
+          },
         },
         null,
         2,
@@ -659,9 +826,12 @@ export default function Home() {
   const importJson = async (file: File) => {
     try {
       const data = JSON.parse(await file.text());
+      const isLegacy = data.format === "gastracker-backup" && data.version === 1;
+      const isCurrent =
+        data.format === "meus-controles-backup" &&
+        (data.version === 1 || data.version === 2);
       if (
-        data.format !== "gastracker-backup" ||
-        data.version !== 1 ||
+        (!isLegacy && !isCurrent) ||
         !Array.isArray(data.entries) ||
         !Array.isArray(data.vendors)
       ) {
@@ -674,7 +844,18 @@ export default function Home() {
       );
       if (!confirmed) return;
 
-      await db.replace(data.entries, data.vendors, data.settings);
+      const restoredJugs = data.settings?.waterJugs
+        ? normalizeWaterJugs(data.settings.waterJugs)
+        : createDefaultWaterJugs();
+      const restoredSwaps = data.settings?.waterSwaps
+        ? normalizeWaterSwaps(data.settings.waterSwaps)
+        : [];
+
+      await db.replace(data.entries, data.vendors, {
+        ...data.settings,
+        waterJugs: restoredJugs,
+        waterSwaps: restoredSwaps,
+      });
       if (
         data.settings?.theme === "auto" ||
         data.settings?.theme === "light" ||
@@ -706,6 +887,8 @@ export default function Home() {
               : DEFAULT_WATER_REMINDER.leadDays,
         });
       }
+      setWaterJugs(restoredJugs);
+      setWaterSwaps(restoredSwaps);
       await refresh();
       notify("Backup restaurado com sucesso.");
     } catch {
@@ -714,7 +897,7 @@ export default function Home() {
   };
 
   if (!ready) {
-    return <main className="loading">Abrindo Controle do Gás…</main>;
+    return <main className="loading">Abrindo Meus Controles…</main>;
   }
 
   const navLabels: Record<Tab, { full: string; short: string }> = {
@@ -730,14 +913,14 @@ export default function Home() {
       <header>
         <div className="brand">
           <span className="flame">
-            <CategoryIcon category={category} size={18} />
+            <BrandIcon size={18} />
           </span>
           <div>
-            <strong>Controle do Gás</strong>
+            <strong>Meus Controles</strong>
             <small>
               {category === "water"
-                ? "Água 20L · Seu consumo, sem surpresas"
-                : "Gás & Água 20L · Sem surpresas"}
+                ? "Água 20L · Controle de garrafões"
+                : "Gás · Controle do botijão"}
             </small>
           </div>
         </div>
@@ -748,7 +931,7 @@ export default function Home() {
         <div
           className="category-bar"
           role="tablist"
-          aria-label="Selecionar produto"
+          aria-label="Selecionar controle"
         >
           <button
             type="button"
@@ -787,30 +970,54 @@ export default function Home() {
         </div>
 
         <Message text={message} error={error} />
-        {tab === "dashboard" && (
-          <Dashboard
-            category={category}
-            entries={activeEntries}
-            reminder={activeReminder}
-            onNavigate={setTab}
-            onDownloadCalendar={downloadCalendarReminder}
-          />
-        )}
+        {tab === "dashboard" &&
+          (category === "water" ? (
+            <WaterDashboard
+              jugs={waterJugs}
+              swaps={waterSwaps}
+              entries={waterEntries}
+              inventory={waterInventory}
+              metrics={waterMetrics}
+              reminderEval={waterReminderEval}
+              onSaveWaterState={saveWaterState}
+              onSaveJugs={saveWaterJugs}
+              onSaveSwaps={saveWaterSwaps}
+              onStartRefillPurchase={openRefillPurchase}
+              onNavigate={setTab}
+              onDownloadCalendar={downloadCalendarReminder}
+              notify={notify}
+            />
+          ) : (
+            <Dashboard
+              category={category}
+              entries={activeEntries}
+              reminder={activeReminder}
+              onNavigate={setTab}
+              onDownloadCalendar={downloadCalendarReminder}
+            />
+          ))}
         {tab === "add" && (
           <Add
-            key={`add-${category}`}
+            key={`add-${category}-${preselectedRefillJugIds.join(",")}`}
             category={category}
             entries={activeEntries}
             vendors={vendors}
+            waterJugs={waterJugs}
+            initialSelectedJugIds={preselectedRefillJugIds}
+            onClearPreselectedJugs={() => setPreselectedRefillJugIds([])}
+            onRefillJugs={handleRefillEmptyJugs}
             refresh={refresh}
             notify={notify}
           />
         )}
         {tab === "history" && (
           <History
+            key={`history-${category}`}
             category={category}
             entries={activeEntries}
             vendors={vendors}
+            waterSwaps={waterSwaps}
+            onSaveWaterSwaps={saveWaterSwaps}
             refresh={refresh}
             notify={notify}
             onExportCsv={exportReportCsv}
@@ -833,6 +1040,10 @@ export default function Home() {
             allEntries={entries}
             entries={activeEntries}
             vendors={vendors}
+            waterJugs={waterJugs}
+            waterSwaps={waterSwaps}
+            waterMetrics={waterMetrics}
+            waterReminderEval={waterReminderEval}
             theme={theme}
             setTheme={saveTheme}
             reminder={activeReminder}
@@ -842,6 +1053,7 @@ export default function Home() {
             onExportPdf={exportReportPdf}
             exportJson={exportJson}
             importRef={importRef}
+            onResetWaterData={handleResetWaterData}
             notify={notify}
             refresh={refresh}
           />
@@ -877,6 +1089,813 @@ export default function Home() {
           e.target.value = "";
         }}
       />
+    </div>
+  );
+}
+
+function WaterDashboard({
+  jugs,
+  swaps,
+  entries,
+  inventory,
+  metrics,
+  reminderEval,
+  onSaveWaterState,
+  onSaveJugs,
+  onSaveSwaps,
+  onStartRefillPurchase,
+  onNavigate,
+  onDownloadCalendar,
+  notify,
+}: {
+  jugs: WaterJug[];
+  swaps: WaterSwapEvent[];
+  entries: Entry[];
+  inventory: WaterInventorySummary;
+  metrics: WaterConsumptionMetrics;
+  reminderEval: ReminderEvaluation;
+  onSaveWaterState: (
+    nextJugs: WaterJug[],
+    nextSwaps: WaterSwapEvent[],
+  ) => Promise<void>;
+  onSaveJugs: (nextJugs: WaterJug[]) => Promise<void>;
+  onSaveSwaps: (nextSwaps: WaterSwapEvent[]) => Promise<void>;
+  onStartRefillPurchase: (jugIds: string[]) => void;
+  onNavigate: (tab: Tab) => void;
+  onDownloadCalendar: () => void;
+  notify: (s: string, e?: boolean) => void;
+}) {
+  const [swapOpen, setSwapOpen] = useState(false);
+  const [editingJug, setEditingJug] = useState<WaterJug | "new" | null>(null);
+
+  const sanitizedEntries = useMemo(
+    () => sanitizeAndSortEntries(entries),
+    [entries],
+  );
+  const recentSwaps = useMemo(() => [...swaps].reverse().slice(0, 5), [swaps]);
+
+  const statusLabels: Record<WaterJugStatus, string> = {
+    in_use: "Em uso",
+    full: "Reserva cheio",
+    empty: "Reserva vazio",
+  };
+
+  const handleQuickMarkFull = async (jug: WaterJug) => {
+    const next = applyWaterJugRefill(jugs, [jug.id]);
+    await onSaveJugs(next);
+    notify(`${jug.label} marcado como reserva cheio.`);
+  };
+
+  const handleDeleteSwap = async (swap: WaterSwapEvent) => {
+    if (await iosConfirm("Excluir este registro de troca?", true)) {
+      const next = swaps.filter((s) => s.id !== swap.id);
+      await onSaveSwaps(next);
+      notify("Troca removida do histórico.");
+    }
+  };
+
+  const activeValue = !metrics.activeJug
+    ? "Nenhum"
+    : metrics.activeElapsedDays === null
+      ? "Sem data"
+      : metrics.activeElapsedDays === 0
+        ? "Hoje"
+        : `${metrics.activeElapsedDays} ${metrics.activeElapsedDays === 1 ? "dia" : "dias"}`;
+
+  const activeSub = !metrics.activeJug
+    ? "marque um garrafão em uso"
+    : metrics.nextSwapEstimatedDate
+      ? `próx. troca ~${shortBrDate(metrics.nextSwapEstimatedDate)}`
+      : metrics.activeJug.inUseSince
+        ? `desde ${shortBrDate(metrics.activeJug.inUseSince)}`
+        : "toque em Trocar para marcar";
+
+  const avgDurationValue =
+    metrics.averageJugDays !== null
+      ? `${metrics.averageJugDays} ${metrics.averageJugDays === 1 ? "dia" : "dias"}`
+      : "—";
+
+  const avgDurationSub =
+    metrics.estimatedLitersPerDay !== null
+      ? `~${metrics.estimatedLitersPerDay.toFixed(1).replace(".", ",")} L/dia · ${metrics.averageJugSource === "swaps" ? "pelas trocas" : "pelas compras"}`
+      : "registre trocas para calcular";
+
+  const unitPriceSub =
+    metrics.lastUnitPrice !== null
+      ? `último: ${brl(metrics.lastUnitPrice)} · ${metrics.totalJugsBought} un.`
+      : "sem compras registradas";
+
+  const monthlySpendSub =
+    metrics.totalSpent > 0
+      ? `total pago: ${brl(metrics.totalSpent)}`
+      : "registre compras e trocas";
+
+  return (
+    <section className="dashboard water-dashboard">
+      <div className="title-row">
+        <div>
+          <h1>Água 20L</h1>
+          <p>Seus garrafões, trocas e reservas em um só lugar</p>
+        </div>
+      </div>
+
+      {reminderEval.active && (
+        <article
+          className={`reminder-banner reminder-${reminderEval.level}`}
+          role="status"
+          aria-label="Aviso de garrafões de água 20L"
+        >
+          <div>
+            <strong>{reminderEval.title}</strong>
+            <p>{reminderEval.detail}</p>
+          </div>
+          <div className="reminder-actions">
+            {inventory.emptyReserves.length > 0 && (
+              <button
+                type="button"
+                className="reminder-cta"
+                onClick={() =>
+                  onStartRefillPurchase(
+                    inventory.emptyReserves.map((j) => j.id),
+                  )
+                }
+              >
+                Reabastecer vazios
+              </button>
+            )}
+            <button type="button" onClick={() => onNavigate("vendors")}>
+              Fornecedores
+            </button>
+            {metrics.nextSwapEstimatedDate && (
+              <button type="button" onClick={onDownloadCalendar}>
+                Calendário (.ics)
+              </button>
+            )}
+          </div>
+        </article>
+      )}
+
+      <article
+        className="water-fleet-card"
+        aria-label="Situação dos seus garrafões de água 20L"
+      >
+        <div className="water-fleet-head">
+          <div className="gas-eyebrow-row">
+            <span className="eyebrow">◆ MEUS GARRAFÕES 20L</span>
+            <span className="confidence-pill">
+              {inventory.total}{" "}
+              {inventory.total === 1 ? "garrafão" : "garrafões"}
+            </span>
+          </div>
+        </div>
+
+        <div className="water-status-summary" aria-label="Resumo do estoque">
+          <div className="water-stat-pill pill-in-use">
+            <strong>{inventory.inUse.length}</strong>
+            <span>Em uso</span>
+          </div>
+          <div className="water-stat-pill pill-full">
+            <strong>{inventory.fullReserves.length}</strong>
+            <span>
+              {inventory.fullReserves.length === 1
+                ? "Reserva cheio"
+                : "Reservas cheios"}
+            </span>
+          </div>
+          <div
+            className={
+              inventory.emptyReserves.length > 0
+                ? "water-stat-pill pill-empty active"
+                : "water-stat-pill pill-empty"
+            }
+          >
+            <strong>{inventory.emptyReserves.length}</strong>
+            <span>
+              {inventory.emptyReserves.length === 1
+                ? "Reserva vazio"
+                : "Reservas vazios"}
+            </span>
+          </div>
+        </div>
+
+        <div className="jug-grid">
+          {jugs.map((jug) => {
+            const elapsed =
+              jug.status === "in_use" &&
+              jug.inUseSince &&
+              isValidIsoDate(jug.inUseSince)
+                ? Math.max(
+                    0,
+                    Math.round(
+                      (civil(today()).getTime() -
+                        civil(jug.inUseSince).getTime()) /
+                        86400000,
+                    ),
+                  )
+                : null;
+            const fillHeight =
+              jug.status === "empty"
+                ? 0
+                : jug.status === "full"
+                  ? 92
+                  : metrics.estimatedActiveLevel !== null
+                    ? Math.max(14, metrics.estimatedActiveLevel)
+                    : 78;
+
+            return (
+              <div
+                key={jug.id}
+                className={`jug-card jug-status-${jug.status}${jug.exclusiveBrand ? " jug-exclusive" : ""}`}
+              >
+                <div className="jug-card-top">
+                  <div
+                    className={`mini-jug mini-jug-${jug.status}`}
+                    aria-hidden
+                  >
+                    <i style={{ height: `${fillHeight}%` }} />
+                  </div>
+                  <div className="jug-card-heading">
+                    <strong>{jug.label}</strong>
+                    <span className={`jug-badge jug-badge-${jug.status}`}>
+                      {statusLabels[jug.status]}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="jug-edit-btn"
+                    aria-label={`Editar ${jug.label}`}
+                    onClick={() => setEditingJug(jug)}
+                  >
+                    ✎
+                  </button>
+                </div>
+
+                {jug.exclusiveBrand && (
+                  <div className="jug-exclusive-tag">
+                    <b>★ Exclusivo {jug.exclusiveBrand}</b>
+                    <span>Troca apenas por outro {jug.exclusiveBrand}</span>
+                  </div>
+                )}
+
+                <div className="jug-card-meta">
+                  {jug.status === "in_use" && (
+                    <span>
+                      {jug.inUseSince
+                        ? `Desde ${brDate(jug.inUseSince)} · ${elapsed === 0 ? "hoje" : elapsed === 1 ? "há 1 dia" : `há ${elapsed} dias`}`
+                        : "Em utilização · data da troca não marcada"}
+                    </span>
+                  )}
+                  {jug.status === "full" && (
+                    <span>Pronto para a próxima troca</span>
+                  )}
+                  {jug.status === "empty" && (
+                    <div className="jug-empty-row">
+                      <span>Aguardando reposição</span>
+                      <button
+                        type="button"
+                        className="jug-quick-fill"
+                        onClick={() => handleQuickMarkFull(jug)}
+                      >
+                        Marcar cheio
+                      </button>
+                    </div>
+                  )}
+                  {jug.expiryMonth && (
+                    <small>Validade do casco: {brMonth(jug.expiryMonth)}</small>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {inventory.emptyExclusiveJugs.length > 0 && (
+          <div className="exclusive-callout" role="note">
+            <strong>★ Troca exclusiva pendente:</strong>{" "}
+            {inventory.emptyExclusiveJugs.map((j) => j.label).join(", ")}{" "}
+            {inventory.emptyExclusiveJugs.length === 1
+              ? "está vazio"
+              : "estão vazios"}
+            . Lembre de trocar somente por outro garrafão{" "}
+            {Array.from(
+              new Set(
+                inventory.emptyExclusiveJugs
+                  .map((j) => j.exclusiveBrand)
+                  .filter(Boolean),
+              ),
+            ).join(", ")}
+            .
+          </div>
+        )}
+
+        <div className="water-fleet-actions">
+          <button
+            type="button"
+            className="primary water-swap-btn"
+            disabled={inventory.fullReserves.length === 0}
+            onClick={() => setSwapOpen(true)}
+          >
+            Trocar garrafão
+          </button>
+
+          {inventory.emptyReserves.length > 0 && (
+            <button
+              type="button"
+              className="secondary-btn water-refill-btn"
+              onClick={() =>
+                onStartRefillPurchase(inventory.emptyReserves.map((j) => j.id))
+              }
+            >
+              Reabastecer vazios ({inventory.emptyReserves.length})
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="secondary-btn"
+            onClick={() => setEditingJug("new")}
+          >
+            + Garrafão
+          </button>
+        </div>
+
+        {inventory.fullReserves.length === 0 && (
+          <small className="water-fleet-note">
+            Para registrar uma nova troca, reabasteça ou marque pelo menos um
+            garrafão reserva como cheio.
+          </small>
+        )}
+      </article>
+
+      <div
+        className="metrics water-metrics"
+        aria-label="Indicadores de água 20L"
+      >
+        <Metric
+          label="Garrafão em uso"
+          value={activeValue}
+          sub={activeSub}
+        />
+        <Metric
+          label="Duração média (20L)"
+          value={avgDurationValue}
+          sub={avgDurationSub}
+        />
+        <Metric
+          label="Preço médio (20L)"
+          value={
+            metrics.unitPriceAverage !== null
+              ? brl(metrics.unitPriceAverage)
+              : "—"
+          }
+          sub={unitPriceSub}
+        />
+        <Metric
+          label="Gasto mensal estimado"
+          value={
+            metrics.estimatedMonthlySpend !== null
+              ? brl(metrics.estimatedMonthlySpend)
+              : "—"
+          }
+          sub={monthlySpendSub}
+        />
+      </div>
+
+      <article className="panel water-swaps-card" aria-label="Trocas recentes">
+        <div className="water-swaps-head">
+          <div>
+            <h2>Trocas recentes</h2>
+            <span className="chart-period">
+              {swaps.length === 0
+                ? "Marque cada troca para descobrir quanto dura cada 20L"
+                : `${swaps.length} ${swaps.length === 1 ? "troca registrada" : "trocas registradas"}`}
+            </span>
+          </div>
+          {swaps.length > 5 && (
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={() => onNavigate("history")}
+            >
+              Ver todas
+            </button>
+          )}
+        </div>
+
+        {recentSwaps.length === 0 ? (
+          <p className="chart-empty-note">
+            Nenhuma troca registrada ainda. Quando trocar o garrafão hoje, toque
+            em <b>Trocar garrafão</b> acima para marcar a data e atualizar seus
+            reservas automaticamente.
+          </p>
+        ) : (
+          <div className="swap-list">
+            {recentSwaps.map((swap) => (
+              <div className="swap-row" key={swap.id}>
+                <div className="swap-row-info">
+                  <div className="swap-row-top">
+                    <small>{brDate(swap.date)}</small>
+                    {swap.durationDays != null && swap.durationDays > 0 && (
+                      <span className="swap-duration-pill">
+                        Durou {swap.durationDays}{" "}
+                        {swap.durationDays === 1 ? "dia" : "dias"}
+                      </span>
+                    )}
+                  </div>
+                  <strong>Entrou: {swap.inJugLabel}</strong>
+                  {swap.outJugLabel && (
+                    <span>Saiu (ficou vazio): {swap.outJugLabel}</span>
+                  )}
+                  {swap.notes && (
+                    <span className="entry-notes">{swap.notes}</span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="swap-delete-btn"
+                  aria-label="Excluir troca"
+                  onClick={() => handleDeleteSwap(swap)}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </article>
+
+      {sanitizedEntries.length >= 2 && (
+        <PriceChart
+          key={`chart-water-${sanitizedEntries.length}`}
+          category="water"
+          entries={sanitizedEntries}
+          periodLabel="Histórico de compras (20L)"
+        />
+      )}
+
+      {swapOpen && (
+        <SwapJugModal
+          jugs={jugs}
+          swaps={swaps}
+          inventory={inventory}
+          close={() => setSwapOpen(false)}
+          onConfirm={async (nextJugs, nextSwaps, event) => {
+            await onSaveWaterState(nextJugs, nextSwaps);
+            setSwapOpen(false);
+            notify(
+              `Troca registrada (${brDate(event.date)}): ${event.inJugLabel} em uso.`,
+            );
+          }}
+          notify={notify}
+        />
+      )}
+
+      {editingJug && (
+        <EditJugModal
+          jug={editingJug === "new" ? null : editingJug}
+          totalJugs={jugs.length}
+          close={() => setEditingJug(null)}
+          onSave={async (savedJug) => {
+            const exists = jugs.some((j) => j.id === savedJug.id);
+            const next = exists
+              ? jugs.map((j) => (j.id === savedJug.id ? savedJug : j))
+              : [...jugs, savedJug];
+            await onSaveJugs(next);
+            setEditingJug(null);
+            notify(exists ? "Garrafão atualizado." : "Garrafão adicionado.");
+          }}
+          onDelete={async (jugId) => {
+            const next = jugs.filter((j) => j.id !== jugId);
+            await onSaveJugs(next);
+            setEditingJug(null);
+            notify("Garrafão removido.");
+          }}
+          notify={notify}
+        />
+      )}
+    </section>
+  );
+}
+
+function SwapJugModal({
+  jugs,
+  swaps,
+  inventory,
+  close,
+  onConfirm,
+  notify,
+}: {
+  jugs: WaterJug[];
+  swaps: WaterSwapEvent[];
+  inventory: WaterInventorySummary;
+  close: () => void;
+  onConfirm: (
+    nextJugs: WaterJug[],
+    nextSwaps: WaterSwapEvent[],
+    event: WaterSwapEvent,
+  ) => Promise<void>;
+  notify: (s: string, e?: boolean) => void;
+}) {
+  const [swapDate, setSwapDate] = useState(today());
+  const [incomingId, setIncomingId] = useState(
+    inventory.fullReserves[0]?.id ?? "",
+  );
+  const [notes, setNotes] = useState("");
+
+  const outgoing = inventory.inUse[0] ?? null;
+  const remainingFullAfter = Math.max(0, inventory.fullReserves.length - 1);
+  const emptyAfter = inventory.emptyReserves.length + (outgoing ? 1 : 0);
+
+  return (
+    <div className="modal">
+      <article>
+        <h2>Trocar garrafão 20L</h2>
+
+        <label>
+          Data da troca
+          <input
+            type="date"
+            max={today()}
+            value={swapDate}
+            onChange={(e) => setSwapDate(e.target.value)}
+          />
+        </label>
+
+        {outgoing && (
+          <div className="swap-modal-outgoing">
+            <span>Saindo de uso (passará a reserva vazio):</span>
+            <strong>
+              {outgoing.label}
+              {outgoing.exclusiveBrand
+                ? ` · ★ Exclusivo ${outgoing.exclusiveBrand}`
+                : ""}
+            </strong>
+          </div>
+        )}
+
+        <fieldset>
+          <legend>Qual garrafão cheio entra em uso?</legend>
+          <div className="swap-jug-options">
+            {inventory.fullReserves.map((jug) => (
+              <button
+                key={jug.id}
+                type="button"
+                className={
+                  incomingId === jug.id
+                    ? "swap-jug-option active"
+                    : "swap-jug-option"
+                }
+                onClick={() => setIncomingId(jug.id)}
+              >
+                <strong>{jug.label}</strong>
+                <span>
+                  {jug.exclusiveBrand
+                    ? `★ Exclusivo ${jug.exclusiveBrand}`
+                    : "Vasilhame padrão"}
+                </span>
+              </button>
+            ))}
+          </div>
+        </fieldset>
+
+        <label>
+          <span>
+            Observações <small className="optional-tag">(opcional)</small>
+          </span>
+          <input
+            placeholder="Ex.: Troca pela manhã, lacre conferido..."
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+          />
+        </label>
+
+        <div className="swap-preview-bar">
+          Após a troca: <b>1 em uso</b> ·{" "}
+          <b>
+            {remainingFullAfter}{" "}
+            {remainingFullAfter === 1 ? "reserva cheio" : "reservas cheios"}
+          </b>{" "}
+          ·{" "}
+          <b>
+            {emptyAfter} {emptyAfter === 1 ? "reserva vazio" : "reservas vazios"}
+          </b>
+        </div>
+
+        <div className="actions">
+          <button type="button" onClick={close}>
+            Cancelar
+          </button>
+          <button
+            type="button"
+            className="primary"
+            onClick={async () => {
+              if (!isValidIsoDate(swapDate) || swapDate > today()) {
+                return notify("Informe uma data válida para a troca.", true);
+              }
+              if (!incomingId) {
+                return notify(
+                  "Selecione qual garrafão cheio entra em uso.",
+                  true,
+                );
+              }
+              const result = applyWaterJugSwap(jugs, swaps, {
+                swapDate,
+                incomingJugId: incomingId,
+                notes,
+              });
+              if (!result) {
+                return notify("Não foi possível registrar a troca.", true);
+              }
+              await onConfirm(result.jugs, result.swaps, result.event);
+            }}
+          >
+            Confirmar troca
+          </button>
+        </div>
+      </article>
+    </div>
+  );
+}
+
+function EditJugModal({
+  jug,
+  totalJugs,
+  close,
+  onSave,
+  onDelete,
+  notify,
+}: {
+  jug: WaterJug | null;
+  totalJugs: number;
+  close: () => void;
+  onSave: (jug: WaterJug) => Promise<void>;
+  onDelete: (jugId: string) => Promise<void>;
+  notify: (s: string, e?: boolean) => void;
+}) {
+  const [label, setLabel] = useState(
+    jug?.label ?? `Garrafão ${totalJugs + 1}`,
+  );
+  const [status, setStatus] = useState<WaterJugStatus>(jug?.status ?? "full");
+  const [inUseSince, setInUseSince] = useState(jug?.inUseSince ?? "");
+  const [ruleType, setRuleType] = useState<"standard" | "exclusive">(
+    jug?.exclusiveBrand ? "exclusive" : "standard",
+  );
+  const [exclusiveBrand, setExclusiveBrand] = useState(
+    jug?.exclusiveBrand ?? "Indaiá",
+  );
+  const [expiryMonth, setExpiryMonth] = useState(jug?.expiryMonth ?? "");
+  const [notes, setNotes] = useState(jug?.notes ?? "");
+
+  return (
+    <div className="modal">
+      <article>
+        <h2>{jug ? "Editar garrafão 20L" : "Novo garrafão 20L"}</h2>
+
+        <label>
+          Identificação
+          <input
+            placeholder="Ex.: Garrafão 1, Garrafão Indaiá"
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+          />
+        </label>
+
+        <fieldset>
+          <legend>Situação atual</legend>
+          <Chips
+            values={["in_use", "full", "empty"]}
+            value={status}
+            onChange={(v) => setStatus(v as WaterJugStatus)}
+            labels={{
+              in_use: "Em uso",
+              full: "Reserva cheio",
+              empty: "Reserva vazio",
+            }}
+          />
+        </fieldset>
+
+        {status === "in_use" && (
+          <label>
+            <span>
+              Em uso desde <small className="optional-tag">(opcional)</small>
+            </span>
+            <input
+              type="date"
+              max={today()}
+              value={inUseSince}
+              onChange={(e) => setInUseSince(e.target.value)}
+            />
+          </label>
+        )}
+
+        <fieldset>
+          <legend>Regra de troca do casco</legend>
+          <Chips
+            values={["standard", "exclusive"]}
+            value={ruleType}
+            onChange={(v) => setRuleType(v as "standard" | "exclusive")}
+            labels={{
+              standard: "Padrão (livre)",
+              exclusive: "Exclusivo de marca",
+            }}
+          />
+        </fieldset>
+
+        {ruleType === "exclusive" && (
+          <label>
+            Marca exclusiva (troca apenas por igual)
+            <input
+              placeholder="Ex.: Indaiá"
+              value={exclusiveBrand}
+              onChange={(e) => setExclusiveBrand(e.target.value)}
+            />
+          </label>
+        )}
+
+        <label>
+          <span>
+            Validade do garrafão{" "}
+            <small className="optional-tag">(opcional)</small>
+          </span>
+          <input
+            type="month"
+            value={expiryMonth}
+            onChange={(e) => setExpiryMonth(e.target.value)}
+          />
+        </label>
+
+        <label>
+          <span>
+            Observações <small className="optional-tag">(opcional)</small>
+          </span>
+          <textarea
+            rows={2}
+            maxLength={200}
+            placeholder="Ex.: Casco azul claro, troca apenas no depósito..."
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+          />
+        </label>
+
+        <div className="actions">
+          {jug && totalJugs > 1 && (
+            <button
+              type="button"
+              className="danger"
+              onClick={async () => {
+                if (
+                  await iosConfirm(
+                    `Remover "${jug.label}" da lista de garrafões?`,
+                    true,
+                  )
+                ) {
+                  await onDelete(jug.id);
+                }
+              }}
+            >
+              Excluir
+            </button>
+          )}
+          <button type="button" onClick={close}>
+            Cancelar
+          </button>
+          <button
+            type="button"
+            className="primary"
+            onClick={async () => {
+              const cleanLabel = label.trim();
+              if (!cleanLabel) {
+                return notify("Informe a identificação do garrafão.", true);
+              }
+              const cleanBrand =
+                ruleType === "exclusive" ? exclusiveBrand.trim() : "";
+              if (ruleType === "exclusive" && !cleanBrand) {
+                return notify("Informe o nome da marca exclusiva.", true);
+              }
+              if (
+                status === "in_use" &&
+                inUseSince &&
+                (!isValidIsoDate(inUseSince) || inUseSince > today())
+              ) {
+                return notify("Informe uma data válida de início de uso.", true);
+              }
+              const cleanNotes = notes.trim();
+              const payload: WaterJug = {
+                id: jug?.id ?? `jug-${Date.now().toString(36)}`,
+                label: cleanLabel,
+                status,
+                ...(cleanBrand ? { exclusiveBrand: cleanBrand } : {}),
+                ...(status === "in_use" && inUseSince ? { inUseSince } : {}),
+                ...(expiryMonth ? { expiryMonth } : {}),
+                ...(cleanNotes ? { notes: cleanNotes } : {}),
+              };
+              await onSave(payload);
+            }}
+          >
+            Salvar
+          </button>
+        </div>
+      </article>
     </div>
   );
 }
@@ -1672,19 +2691,55 @@ function PriceChart({
 function Add({
   category,
   vendors,
+  waterJugs,
+  initialSelectedJugIds,
+  onClearPreselectedJugs,
+  onRefillJugs,
   refresh,
   notify,
 }: {
   category: SupplyCategory;
   entries: Entry[];
   vendors: Vendor[];
+  waterJugs: WaterJug[];
+  initialSelectedJugIds: string[];
+  onClearPreselectedJugs: () => void;
+  onRefillJugs: (jugIds: string[]) => Promise<void>;
   refresh: () => Promise<void>;
   notify: (s: string, e?: boolean) => void;
 }) {
   const isWater = category === "water";
+  const emptyJugs = useMemo(
+    () => waterJugs.filter((j) => j.status === "empty"),
+    [waterJugs],
+  );
+  const validInitialIds = useMemo(
+    () =>
+      isWater
+        ? initialSelectedJugIds.filter((id) =>
+            emptyJugs.some((j) => j.id === id),
+          )
+        : [],
+    [isWater, initialSelectedJugIds, emptyJugs],
+  );
+
+  const [selectedJugIds, setSelectedJugIds] =
+    useState<string[]>(validInitialIds);
   const [date, setDate] = useState(today());
   const [price, setPrice] = useState("");
-  const [quantity, setQuantity] = useState(1);
+  const [quantity, setQuantity] = useState(
+    validInitialIds.length > 0 ? validInitialIds.length : 1,
+  );
+  const [jugBrand, setJugBrand] = useState<string>(() => {
+    const selectedJugs = emptyJugs.filter((j) =>
+      validInitialIds.includes(j.id),
+    );
+    const hasExclusive = selectedJugs.some((j) => Boolean(j.exclusiveBrand));
+    const hasStandard = selectedJugs.some((j) => !j.exclusiveBrand);
+    if (hasExclusive && hasStandard) return "Misto (inclui Indaiá)";
+    if (hasExclusive) return selectedJugs[0]?.exclusiveBrand ?? "Indaiá";
+    return "";
+  });
   const [mode, setMode] = useState("");
   const [vendor, setVendor] = useState("");
   const [notes, setNotes] = useState("");
@@ -1694,6 +2749,35 @@ function Add({
     [vendors, category],
   );
   const quickVendors = categoryVendors.length > 0 ? categoryVendors : vendors;
+
+  const selectedJugs = useMemo(
+    () => emptyJugs.filter((j) => selectedJugIds.includes(j.id)),
+    [emptyJugs, selectedJugIds],
+  );
+  const includesExclusiveJug =
+    selectedJugs.some((j) => Boolean(j.exclusiveBrand)) ||
+    jugBrand.toLowerCase().includes("indaiá") ||
+    jugBrand.toLowerCase().includes("indaia");
+
+  const toggleEmptyJug = (jugId: string) => {
+    const nextIds = selectedJugIds.includes(jugId)
+      ? selectedJugIds.filter((id) => id !== jugId)
+      : [...selectedJugIds, jugId];
+    setSelectedJugIds(nextIds);
+    if (nextIds.length > 0) {
+      setQuantity(nextIds.length);
+      const nextSelected = emptyJugs.filter((j) => nextIds.includes(j.id));
+      const hasExclusive = nextSelected.some((j) => Boolean(j.exclusiveBrand));
+      const hasStandard = nextSelected.some((j) => !j.exclusiveBrand);
+      if (hasExclusive && hasStandard) {
+        setJugBrand("Misto (inclui Indaiá)");
+      } else if (hasExclusive) {
+        setJugBrand(nextSelected[0]?.exclusiveBrand ?? "Indaiá");
+      } else {
+        setJugBrand("Padrão");
+      }
+    }
+  };
 
   const parsedPrice = Number(price.replace(",", "."));
   const unitPricePreview =
@@ -1716,6 +2800,8 @@ function Add({
     }
 
     const cleanNotes = notes.trim();
+    const cleanBrand = isWater ? jugBrand.trim() : "";
+    const refillIds = isWater ? selectedJugIds : [];
     const record: Entry = {
       date,
       price: p,
@@ -1723,6 +2809,8 @@ function Add({
       vendor: vendorName,
       category,
       ...(isWater ? { quantity: safeQty } : {}),
+      ...(cleanBrand ? { jugBrand: cleanBrand } : {}),
+      ...(refillIds.length > 0 ? { refilledJugIds: refillIds } : {}),
       ...(cleanNotes ? { notes: cleanNotes } : {}),
     };
 
@@ -1737,24 +2825,35 @@ function Add({
         phone: "",
         contactType: "whatsapp",
         supplies: category,
+        ...(isWater && includesExclusiveJug ? { sellsIndaia: true } : {}),
       });
     } else if (!vendorSupportsCategory(existingVendor, category)) {
       await db.put("vendors", {
         ...existingVendor,
         supplies: "both",
+        ...(isWater && includesExclusiveJug ? { sellsIndaia: true } : {}),
       });
+    }
+
+    if (refillIds.length > 0) {
+      await onRefillJugs(refillIds);
+      onClearPreselectedJugs();
     }
 
     await refresh();
     setPrice("");
     setQuantity(1);
+    setSelectedJugIds([]);
+    setJugBrand("");
     setMode("");
     setVendor("");
     setNotes("");
     notify(
-      isWater
-        ? "Compra de água 20L registrada com sucesso."
-        : "Compra registrada com sucesso.",
+      isWater && refillIds.length > 0
+        ? `Compra registrada e ${refillIds.length} ${refillIds.length === 1 ? "garrafão marcado" : "garrafões marcados"} como reserva cheio.`
+        : isWater
+          ? "Compra de água 20L registrada com sucesso."
+          : "Compra registrada com sucesso.",
     );
   };
 
@@ -1763,11 +2862,59 @@ function Add({
       <h1>Registrar compra</h1>
       <p>
         {isWater
-          ? "Registre a reposição de garrafões de água 20L"
+          ? "Registre o reabastecimento dos seus garrafões de água 20L"
           : "Registre a troca do seu botijão de forma rápida"}
       </p>
 
       <article className="panel form">
+        {isWater && emptyJugs.length > 0 && (
+          <div className="quick-vendors" aria-label="Garrafões vazios para reabastecer">
+            <span>Reabastecer garrafões vazios (marca como cheio ao salvar):</span>
+            <div className="quick-vendor-chips">
+              {emptyJugs.map((jug) => {
+                const active = selectedJugIds.includes(jug.id);
+                return (
+                  <button
+                    key={jug.id}
+                    type="button"
+                    className={
+                      active
+                        ? "quick-chip active"
+                        : jug.exclusiveBrand
+                          ? "quick-chip exclusive-chip"
+                          : "quick-chip"
+                    }
+                    onClick={() => toggleEmptyJug(jug.id)}
+                  >
+                    {jug.label}
+                    {jug.exclusiveBrand ? ` ★ ${jug.exclusiveBrand}` : ""}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {isWater && (
+          <fieldset>
+            <legend>
+              Tipo do garrafão <span className="optional-tag">(opcional)</span>
+            </legend>
+            <Chips
+              values={["Padrão", "Indaiá", "Misto (inclui Indaiá)"]}
+              value={jugBrand}
+              onChange={(v) => setJugBrand(jugBrand === v ? "" : v)}
+            />
+          </fieldset>
+        )}
+
+        {isWater && includesExclusiveJug && (
+          <div className="exclusive-form-alert" role="note">
+            <strong>★ Troca exclusiva Indaiá:</strong> entregue e receba apenas
+            outro garrafão da marca Indaiá.
+          </div>
+        )}
+
         {isWater && (
           <div className="form-qty-row">
             <div>
@@ -1908,6 +3055,8 @@ function History({
   category,
   entries,
   vendors,
+  waterSwaps,
+  onSaveWaterSwaps,
   refresh,
   notify,
   onExportCsv,
@@ -1916,6 +3065,8 @@ function History({
   category: SupplyCategory;
   entries: Entry[];
   vendors: Vendor[];
+  waterSwaps: WaterSwapEvent[];
+  onSaveWaterSwaps: (next: WaterSwapEvent[]) => Promise<void>;
   refresh: () => Promise<void>;
   notify: (s: string, e?: boolean) => void;
   onExportCsv: (period: PeriodOption) => void;
@@ -1925,6 +3076,9 @@ function History({
   const swipeHandlers = usePeriodSwipe(period, setPeriod);
   const [sort, setSort] = useState("Data ↓");
   const [edit, setEdit] = useState<Entry | null>(null);
+  const [waterView, setWaterView] = useState<"swaps" | "purchases">(
+    entries.length === 0 && waterSwaps.length > 0 ? "swaps" : "purchases",
+  );
   const isWater = category === "water";
 
   const list = useMemo(() => {
@@ -1945,6 +3099,8 @@ function History({
     );
   }, [entries, period, sort]);
 
+  const sortedSwaps = useMemo(() => [...waterSwaps].reverse(), [waterSwaps]);
+
   const totalUnits = useMemo(
     () => list.reduce((sum, e) => sum + getEntryQuantity(e), 0),
     [list],
@@ -1958,95 +3114,167 @@ function History({
     }
   };
 
+  const removeSwap = async (swap: WaterSwapEvent) => {
+    if (await iosConfirm("Excluir este registro de troca?", true)) {
+      await onSaveWaterSwaps(waterSwaps.filter((s) => s.id !== swap.id));
+      notify("Troca excluída.");
+    }
+  };
+
+  const showSwapsTab = isWater && waterView === "swaps";
+
   return (
     <section className="history-page" {...swipeHandlers}>
       <div className="title-row">
         <div>
           <h1>Histórico</h1>
           <p>
-            {list.length}{" "}
-            {list.length === 1 ? "compra encontrada" : "compras encontradas"}
-            {isWater && totalUnits > list.length
-              ? ` · ${totalUnits} garrafões 20L`
-              : ""}
+            {showSwapsTab
+              ? `${sortedSwaps.length} ${sortedSwaps.length === 1 ? "troca registrada" : "trocas registradas"}`
+              : `${list.length} ${list.length === 1 ? "compra encontrada" : "compras encontradas"}${isWater && totalUnits > list.length ? ` · ${totalUnits} garrafões 20L` : ""}`}
           </p>
         </div>
-        <div className="filters">
-          <Chips
-            values={["6 meses", "1 ano", "Tudo"]}
-            value={period}
-            onChange={(v) => setPeriod(v as PeriodOption)}
-          />
-          <select value={sort} onChange={(e) => setSort(e.target.value)}>
-            {["Data ↓", "Data ↑", "Preço ↓", "Preço ↑"].map((x) => (
-              <option key={x}>{x}</option>
-            ))}
-          </select>
-          <span className="swipe-hint">Deslize para trocar o período</span>
-        </div>
+        {!showSwapsTab && (
+          <div className="filters">
+            <Chips
+              values={["6 meses", "1 ano", "Tudo"]}
+              value={period}
+              onChange={(v) => setPeriod(v as PeriodOption)}
+            />
+            <select value={sort} onChange={(e) => setSort(e.target.value)}>
+              {["Data ↓", "Data ↑", "Preço ↓", "Preço ↑"].map((x) => (
+                <option key={x}>{x}</option>
+              ))}
+            </select>
+            <span className="swipe-hint">Deslize para trocar o período</span>
+          </div>
+        )}
       </div>
 
-      {list.length > 0 && (
-        <div className="report-bar" aria-label="Exportar relatório do período">
-          <span>
-            Exportar {isWater ? "Água 20L" : "Gás"} ({period}):
-          </span>
-          <div className="report-bar-actions">
-            <button type="button" onClick={() => onExportPdf(period)}>
-              Relatório PDF
-            </button>
-            <button type="button" onClick={() => onExportCsv(period)}>
-              Planilha Excel (.csv)
-            </button>
-          </div>
+      {isWater && (
+        <div className="history-subtabs">
+          <Chips
+            values={["swaps", "purchases"]}
+            value={waterView}
+            onChange={(v) => setWaterView(v as "swaps" | "purchases")}
+            labels={{
+              swaps: `Trocas (${waterSwaps.length})`,
+              purchases: `Compras (${entries.length})`,
+            }}
+          />
         </div>
       )}
 
-      {!list.length ? (
-        <Empty
-          icon={isWater ? "💧" : "≡"}
-          title={
-            isWater
-              ? "Nenhuma compra de água 20L encontrada."
-              : "Nenhuma compra encontrada."
-          }
-        />
-      ) : (
-        <div className="list">
-          {list.map((e) => {
-            const qty = getEntryQuantity(e);
-            return (
-              <article className="entry" key={e.id}>
+      {showSwapsTab ? (
+        !sortedSwaps.length ? (
+          <Empty
+            icon="🔄"
+            title="Nenhuma troca de garrafão registrada."
+            text="Use o botão Trocar garrafão na aba Início para marcar cada troca."
+          />
+        ) : (
+          <div className="list">
+            {sortedSwaps.map((swap) => (
+              <article className="entry" key={swap.id}>
                 <div>
-                  <small>{brDate(e.date)}</small>
-                  <strong>{e.vendor}</strong>
-                  {isWater && qty > 1 && (
+                  <small>{brDate(swap.date)}</small>
+                  <strong>Entrou: {swap.inJugLabel}</strong>
+                  {swap.outJugLabel && (
+                    <span>Saiu (vazio): {swap.outJugLabel}</span>
+                  )}
+                  {swap.durationDays != null && swap.durationDays > 0 && (
                     <span className="entry-qty-meta">
-                      {qty}× 20L · {brl(getUnitPrice(e))}/un.
+                      Durou {swap.durationDays}{" "}
+                      {swap.durationDays === 1 ? "dia" : "dias"}
                     </span>
                   )}
-                  {e.mode && <span>{e.mode}</span>}
-                  {e.notes && <span className="entry-notes">{e.notes}</span>}
+                  {swap.notes && (
+                    <span className="entry-notes">{swap.notes}</span>
+                  )}
                 </div>
-                <b>{brl(e.price)}</b>
                 <button
                   type="button"
-                  aria-label="Editar"
-                  onClick={() => setEdit(e)}
-                >
-                  ✎
-                </button>
-                <button
-                  type="button"
-                  aria-label="Excluir"
-                  onClick={() => remove(e)}
+                  aria-label="Excluir troca"
+                  onClick={() => removeSwap(swap)}
                 >
                   ×
                 </button>
               </article>
-            );
-          })}
-        </div>
+            ))}
+          </div>
+        )
+      ) : (
+        <>
+          {list.length > 0 && (
+            <div className="report-bar" aria-label="Exportar relatório do período">
+              <span>
+                Exportar {isWater ? "Água 20L" : "Gás"} ({period}):
+              </span>
+              <div className="report-bar-actions">
+                <button type="button" onClick={() => onExportPdf(period)}>
+                  Relatório PDF
+                </button>
+                <button type="button" onClick={() => onExportCsv(period)}>
+                  Planilha Excel (.csv)
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!list.length ? (
+            <Empty
+              icon={isWater ? "💧" : "≡"}
+              title={
+                isWater
+                  ? "Nenhuma compra de água 20L encontrada."
+                  : "Nenhuma compra encontrada."
+              }
+            />
+          ) : (
+            <div className="list">
+              {list.map((e) => {
+                const qty = getEntryQuantity(e);
+                return (
+                  <article className="entry" key={e.id}>
+                    <div>
+                      <small>{brDate(e.date)}</small>
+                      <strong>{e.vendor}</strong>
+                      {isWater && qty > 1 && (
+                        <span className="entry-qty-meta">
+                          {qty}× 20L · {brl(getUnitPrice(e))}/un.
+                        </span>
+                      )}
+                      {isWater && e.jugBrand && (
+                        <span className="entry-brand-tag">
+                          {e.jugBrand.toLowerCase().includes("indai")
+                            ? `★ ${e.jugBrand}`
+                            : e.jugBrand}
+                        </span>
+                      )}
+                      {e.mode && <span>{e.mode}</span>}
+                      {e.notes && <span className="entry-notes">{e.notes}</span>}
+                    </div>
+                    <b>{brl(e.price)}</b>
+                    <button
+                      type="button"
+                      aria-label="Editar"
+                      onClick={() => setEdit(e)}
+                    >
+                      ✎
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Excluir"
+                      onClick={() => remove(e)}
+                    >
+                      ×
+                    </button>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </>
       )}
 
       {edit && (
@@ -2085,6 +3313,7 @@ function EditEntry({
   const [date, setDate] = useState(entry.date);
   const [price, setPrice] = useState(String(entry.price).replace(".", ","));
   const [quantity, setQuantity] = useState(getEntryQuantity(entry));
+  const [jugBrand, setJugBrand] = useState(entry.jugBrand || "");
   const [mode, setMode] = useState(entry.mode || "");
   const [vendor, setVendor] = useState(entry.vendor);
   const [notes, setNotes] = useState(entry.notes || "");
@@ -2130,6 +3359,18 @@ function EditEntry({
               </button>
             </div>
           </div>
+        )}
+        {isWater && (
+          <fieldset>
+            <legend>
+              Tipo do garrafão <span className="optional-tag">(opcional)</span>
+            </legend>
+            <Chips
+              values={["Padrão", "Indaiá", "Misto (inclui Indaiá)"]}
+              value={jugBrand}
+              onChange={(v) => setJugBrand(jugBrand === v ? "" : v)}
+            />
+          </fieldset>
         )}
         <label>
           {isWater && quantity > 1 ? "Valor total (R$)" : "Valor pago (R$)"}
@@ -2218,8 +3459,14 @@ function EditEntry({
               };
               if (isWater) {
                 updated.quantity = safeQty;
+                if (jugBrand.trim()) {
+                  updated.jugBrand = jugBrand.trim();
+                } else {
+                  delete updated.jugBrand;
+                }
               } else {
                 delete updated.quantity;
+                delete updated.jugBrand;
               }
               if (cleanNotes) {
                 updated.notes = cleanNotes;
@@ -2277,6 +3524,7 @@ function Vendors({
   const [phone, setPhone] = useState("");
   const [type, setType] = useState<Vendor["contactType"]>("whatsapp");
   const [supplies, setSupplies] = useState<VendorSupplies>(category);
+  const [sellsIndaia, setSellsIndaia] = useState(false);
   const [edit, setEdit] = useState<Vendor | null>(null);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
 
@@ -2315,9 +3563,11 @@ function Vendors({
           phone: phone.trim() || existing.phone,
           contactType: type,
           supplies: "both",
+          ...(sellsIndaia ? { sellsIndaia: true } : {}),
         });
         setName("");
         setPhone("");
+        setSellsIndaia(false);
         await refresh();
         return notify("Fornecedor atualizado para Gás e Água 20L.");
       }
@@ -2329,9 +3579,11 @@ function Vendors({
       phone: phone.trim(),
       contactType: type,
       supplies,
+      ...(supplies !== "gas" && sellsIndaia ? { sellsIndaia: true } : {}),
     });
     setName("");
     setPhone("");
+    setSellsIndaia(false);
     await refresh();
     notify("Fornecedor adicionado.");
   };
@@ -2404,6 +3656,19 @@ function Vendors({
           onChange={(v) => setSupplies(v as VendorSupplies)}
           labels={{ gas: "Gás", water: "Água 20L", both: "Ambos" }}
         />
+        {supplies !== "gas" && (
+          <button
+            type="button"
+            className={
+              sellsIndaia
+                ? "vendor-indaia-toggle active"
+                : "vendor-indaia-toggle"
+            }
+            onClick={() => setSellsIndaia((prev) => !prev)}
+          >
+            {sellsIndaia ? "★ Trabalha com Indaiá" : "Trabalha com Indaiá?"}
+          </button>
+        )}
         <button type="button" className="primary" onClick={save}>
           Adicionar
         </button>
@@ -2443,6 +3708,11 @@ function Vendors({
                       <strong>{item.name}</strong>
                       {v && getVendorSupplies(v) === "both" && (
                         <span className="vendor-supply-pill">Gás e Água</span>
+                      )}
+                      {isWater && v?.sellsIndaia && (
+                        <span className="vendor-indaia-pill">
+                          ★ Troca Indaiá
+                        </span>
                       )}
                       {item.isLowestRegistered && (
                         <span className="vendor-best-pill">
@@ -2590,6 +3860,7 @@ function EditVendor({
   const [supplies, setSupplies] = useState<VendorSupplies>(
     getVendorSupplies(vendor),
   );
+  const [sellsIndaia, setSellsIndaia] = useState(Boolean(vendor.sellsIndaia));
 
   return (
     <div className="modal">
@@ -2625,6 +3896,17 @@ function EditVendor({
             labels={{ gas: "Gás", water: "Água 20L", both: "Ambos" }}
           />
         </fieldset>
+        {supplies !== "gas" && (
+          <fieldset>
+            <legend>Troca garrafão Indaiá?</legend>
+            <Chips
+              values={["yes", "no"]}
+              value={sellsIndaia ? "yes" : "no"}
+              onChange={(v) => setSellsIndaia(v === "yes")}
+              labels={{ yes: "★ Sim, Indaiá", no: "Não" }}
+            />
+          </fieldset>
+        )}
         <div className="actions">
           {vendor.id && (
             <button
@@ -2658,6 +3940,9 @@ function EditVendor({
                 phone: phone.trim(),
                 contactType: type,
                 supplies,
+                ...(supplies !== "gas" && sellsIndaia
+                  ? { sellsIndaia: true }
+                  : {}),
               };
               await db.put("vendors", payload);
 
@@ -2686,6 +3971,10 @@ function Settings({
   allEntries,
   entries,
   vendors,
+  waterJugs,
+  waterSwaps,
+  waterMetrics,
+  waterReminderEval,
   theme,
   setTheme,
   reminder,
@@ -2695,6 +3984,7 @@ function Settings({
   onExportPdf,
   exportJson,
   importRef,
+  onResetWaterData,
   notify,
   refresh,
 }: {
@@ -2702,6 +3992,10 @@ function Settings({
   allEntries: Entry[];
   entries: Entry[];
   vendors: Vendor[];
+  waterJugs: WaterJug[];
+  waterSwaps: WaterSwapEvent[];
+  waterMetrics: WaterConsumptionMetrics;
+  waterReminderEval: ReminderEvaluation;
   theme: Theme;
   setTheme: (t: Theme) => void;
   reminder: ReminderSettings;
@@ -2711,6 +4005,7 @@ function Settings({
   onExportPdf: (period: PeriodOption) => void;
   exportJson: () => void;
   importRef: React.RefObject<HTMLInputElement | null>;
+  onResetWaterData: () => void;
   notify: (s: string, e?: boolean) => void;
   refresh: () => Promise<void>;
 }) {
@@ -2723,10 +4018,16 @@ function Settings({
   );
 
   const forecast = useMemo(() => computeGasForecast(entries, today()), [entries]);
-  const reminderEval = useMemo(
+  const gasReminderEval = useMemo(
     () => evaluateReminder(forecast, reminder, category),
     [forecast, reminder, category],
   );
+  const nextEstimatedDate = isWater
+    ? (waterMetrics.nextSwapEstimatedDate ?? forecast.nextEstimatedDate)
+    : forecast.nextEstimatedDate;
+  const activeReminderDate = isWater
+    ? (waterReminderEval.reminderDate ?? gasReminderEval.reminderDate)
+    : gasReminderEval.reminderDate;
 
   const gasCount = useMemo(
     () => filterEntriesByCategory(allEntries, "gas").length,
@@ -2762,12 +4063,16 @@ function Settings({
 
   const clear = async () => {
     const confirmed = await iosConfirm(
-      "Apagar permanentemente todas as compras (gás e água) e fornecedores deste aparelho?",
+      "Apagar permanentemente todas as compras, trocas de garrafões e fornecedores deste aparelho?",
       true,
     );
     if (!confirmed) return;
 
-    await db.replace([], []);
+    await db.replace([], [], {
+      waterJugs: createDefaultWaterJugs(),
+      waterSwaps: [],
+    });
+    onResetWaterData();
     await refresh();
     notify("Todos os dados foram removidos.");
   };
@@ -2836,7 +4141,7 @@ function Settings({
                 <button
                   type="button"
                   className="secondary-btn"
-                  disabled={!forecast.nextEstimatedDate}
+                  disabled={!nextEstimatedDate}
                   onClick={onDownloadCalendar}
                 >
                   Adicionar ao calendário (.ics)
@@ -2852,9 +4157,11 @@ function Settings({
                 )}
               </div>
               <small>
-                {forecast.nextEstimatedDate && reminderEval.reminderDate
-                  ? `Próximo lembrete previsto: ${brDate(reminderEval.reminderDate)} (previsão de reposição em ${brDate(forecast.nextEstimatedDate)}). `
-                  : "Registre compras em pelo menos 2 datas para calcular o próximo lembrete. "}
+                {nextEstimatedDate && activeReminderDate
+                  ? `Próximo lembrete previsto: ${brDate(activeReminderDate)} (previsão em ${brDate(nextEstimatedDate)}). `
+                  : isWater
+                    ? "Registre trocas ou compras em pelo menos 2 datas para calcular o próximo lembrete. "
+                    : "Registre compras em pelo menos 2 datas para calcular o próximo lembrete. "}
                 Em PWAs locais sem servidor, alertas com o app fechado funcionam adicionando o evento (.ics) ao calendário do celular.
                 {notifPerm === "granted" &&
                   " Notificações do navegador estão autorizadas ao abrir o app."}
@@ -2913,9 +4220,9 @@ function Settings({
           <div>
             <strong>Salvar backup JSON</strong>
             <span>
-              {waterCount > 0
-                ? `${gasCount} gás · ${waterCount} água · ${vendors.length} fornecedores`
-                : `${allEntries.length} compras e ${vendors.length} fornecedores`}
+              {waterCount > 0 || waterSwaps.length > 0
+                ? `${gasCount} gás · ${waterCount} água · ${waterJugs.length} garrafões · ${waterSwaps.length} trocas`
+                : `${allEntries.length} compras · ${waterJugs.length} garrafões · ${vendors.length} fornecedores`}
             </span>
           </div>
         </button>
@@ -2936,11 +4243,11 @@ function Settings({
       <h2 className="section-title">SOBRE</h2>
       <article className="panel about">
         <span className="flame">
-          <CategoryIcon category={category} size={18} />
+          <BrandIcon size={18} />
         </span>
         <div>
-          <strong>Controle do Gás</strong>
-          <span>Gás & Água 20L · PWA local e offline · Versão 1.1.0</span>
+          <strong>Meus Controles</strong>
+          <span>Gás & Água 20L · PWA local e offline · Versão 1.2.0</span>
         </div>
       </article>
 

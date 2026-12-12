@@ -2,8 +2,8 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Controle do Gás",
-  description: "Acompanhe compras, consumo e duração do seu botijão.",
+  title: "Meus Controles",
+  description: "Acompanhe seus controles domésticos: gás, água 20L e mais.",
   manifest: "/controle-do-gas-pwa/manifest.json",
   icons: {
     icon: "/controle-do-gas-pwa/icons/icon-192.png",

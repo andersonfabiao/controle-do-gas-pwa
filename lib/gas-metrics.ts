@@ -10,6 +10,10 @@ export type GasEntry = {
   notes?: string;
   category?: SupplyCategory;
   quantity?: number;
+  /** Marca/regra do vasilhame na compra de água (ex.: "Indaiá"). */
+  jugBrand?: string;
+  /** IDs dos garrafões vazios reabastecidos nesta compra. */
+  refilledJugIds?: string[];
 };
 
 export type GasVendor = {
@@ -18,6 +22,66 @@ export type GasVendor = {
   phone: string;
   contactType: "whatsapp" | "phone" | "app";
   supplies?: VendorSupplies;
+  /** Indica se o fornecedor realiza troca de garrafão exclusivo Indaiá. */
+  sellsIndaia?: boolean;
+};
+
+export type WaterJugStatus = "in_use" | "full" | "empty";
+
+export type WaterJug = {
+  id: string;
+  label: string;
+  status: WaterJugStatus;
+  /** Marca exclusiva para troca (ex.: "Indaiá"). Vazio/undefined = troca padrão livre. */
+  exclusiveBrand?: string;
+  /** Data (YYYY-MM-DD) em que este garrafão entrou em utilização. */
+  inUseSince?: string;
+  /** Validade opcional do vasilhame no formato YYYY-MM (ex.: "2028-09"). */
+  expiryMonth?: string;
+  notes?: string;
+};
+
+export type WaterSwapEvent = {
+  id: string;
+  /** Data da troca (YYYY-MM-DD). */
+  date: string;
+  /** Garrafão que saiu de uso (passou a reserva vazio). */
+  outJugId?: string;
+  outJugLabel?: string;
+  /** Garrafão cheio que entrou em uso. */
+  inJugId: string;
+  inJugLabel: string;
+  /** Duração em dias do garrafão que saiu, quando a data de início era conhecida. */
+  durationDays?: number | null;
+  notes?: string;
+};
+
+export type WaterInventorySummary = {
+  total: number;
+  inUse: WaterJug[];
+  fullReserves: WaterJug[];
+  emptyReserves: WaterJug[];
+  emptyExclusiveJugs: WaterJug[];
+  exclusiveJugs: WaterJug[];
+};
+
+export type WaterConsumptionMetrics = {
+  activeJug: WaterJug | null;
+  activeElapsedDays: number | null;
+  averageJugDays: number | null;
+  averageJugSource: "swaps" | "purchases" | "none";
+  swapCount: number;
+  estimatedLitersPerDay: number | null;
+  nextSwapEstimatedDate: string | null;
+  remainingDays: number | null;
+  overdueDays: number;
+  estimatedActiveLevel: number | null;
+  tone: LevelTone;
+  unitPriceAverage: number | null;
+  lastUnitPrice: number | null;
+  totalSpent: number;
+  totalJugsBought: number;
+  estimatedMonthlySpend: number | null;
 };
 
 export type PeriodOption = "6 meses" | "1 ano" | "Tudo";
@@ -856,7 +920,7 @@ export function buildReminderIcs(
   return [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
-    "PRODID:-//Controle do Gas PWA//Lembrete//PT-BR",
+    "PRODID:-//Meus Controles PWA//Lembrete//PT-BR",
     "CALSCALE:GREGORIAN",
     "BEGIN:VEVENT",
     `UID:${uidPrefix}-${forecast.nextEstimatedDate}@local`,
@@ -900,7 +964,11 @@ export function buildReportCsv(
   const unitName = isWater ? "garrafão 20L" : "botijão";
   const lines: string[] = [];
 
-  lines.push(isWater ? "Relatório Água 20L" : "Relatório Controle do Gás");
+  lines.push(
+    isWater
+      ? "Relatório Meus Controles — Água 20L"
+      : "Relatório Meus Controles — Gás",
+  );
   lines.push(`Período;${escapeCsvCell(period)}`);
   lines.push(`Gerado em;${formatBrDate(referenceDate)}`);
   lines.push("");
@@ -1008,7 +1076,9 @@ export function buildPrintableReportHtml(
   );
   const accentHex = isWater ? "#0284c7" : "#129969";
   const headingHex = isWater ? "#0369a1" : "#0f6e56";
-  const reportTitle = isWater ? "Água 20L" : "Controle do Gás";
+  const reportTitle = isWater
+    ? "Meus Controles — Água 20L"
+    : "Meus Controles — Gás";
   const currentTitle = isWater
     ? "Situação estimada do garrafão 20L"
     : "Situação estimada do botijão atual";
@@ -1145,4 +1215,543 @@ export function buildPrintableReportHtml(
   }
 </body>
 </html>`;
+}
+
+const VALID_JUG_STATUSES = new Set<WaterJugStatus>(["in_use", "full", "empty"]);
+const EXPIRY_MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+/**
+ * Cria a configuração inicial padrão dos 3 garrafões de água 20L:
+ * - 1 em utilização (padrão)
+ * - 1 reserva cheio (padrão)
+ * - 1 reserva cheio exclusivo Indaiá (troca apenas por outro Indaiá)
+ */
+export function createDefaultWaterJugs(): WaterJug[] {
+  return [
+    {
+      id: "jug-1",
+      label: "Garrafão 1",
+      status: "in_use",
+    },
+    {
+      id: "jug-2",
+      label: "Garrafão 2",
+      status: "full",
+    },
+    {
+      id: "jug-indaia",
+      label: "Garrafão Indaiá",
+      status: "full",
+      exclusiveBrand: "Indaiá",
+      notes: "Exclusivo para troca apenas com outro garrafão Indaiá",
+    },
+  ];
+}
+
+export function normalizeWaterJugs(raw: unknown): WaterJug[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return createDefaultWaterJugs();
+  }
+
+  const seen = new Set<string>();
+  const cleaned: WaterJug[] = [];
+
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i] as Partial<WaterJug> | null | undefined;
+    if (!item || typeof item !== "object") continue;
+
+    const id =
+      typeof item.id === "string" && item.id.trim()
+        ? item.id.trim()
+        : `jug-${i + 1}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+
+    const label =
+      typeof item.label === "string" && item.label.trim()
+        ? item.label.trim()
+        : `Garrafão ${cleaned.length + 1}`;
+    const status: WaterJugStatus =
+      typeof item.status === "string" &&
+      VALID_JUG_STATUSES.has(item.status as WaterJugStatus)
+        ? (item.status as WaterJugStatus)
+        : "full";
+    const exclusiveBrand =
+      typeof item.exclusiveBrand === "string" && item.exclusiveBrand.trim()
+        ? item.exclusiveBrand.trim()
+        : undefined;
+    const inUseSince =
+      status === "in_use" &&
+      typeof item.inUseSince === "string" &&
+      isValidIsoDate(item.inUseSince)
+        ? item.inUseSince
+        : undefined;
+    const expiryMonth =
+      typeof item.expiryMonth === "string" &&
+      EXPIRY_MONTH_RE.test(item.expiryMonth)
+        ? item.expiryMonth
+        : undefined;
+    const notes =
+      typeof item.notes === "string" && item.notes.trim()
+        ? item.notes.trim()
+        : undefined;
+
+    cleaned.push({
+      id,
+      label,
+      status,
+      ...(exclusiveBrand ? { exclusiveBrand } : {}),
+      ...(inUseSince ? { inUseSince } : {}),
+      ...(expiryMonth ? { expiryMonth } : {}),
+      ...(notes ? { notes } : {}),
+    });
+  }
+
+  return cleaned.length > 0 ? cleaned : createDefaultWaterJugs();
+}
+
+export function normalizeWaterSwaps(raw: unknown): WaterSwapEvent[] {
+  if (!Array.isArray(raw)) return [];
+
+  const seen = new Set<string>();
+  const cleaned: WaterSwapEvent[] = [];
+
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i] as Partial<WaterSwapEvent> | null | undefined;
+    if (!item || typeof item !== "object") continue;
+    if (typeof item.date !== "string" || !isValidIsoDate(item.date)) continue;
+    if (typeof item.inJugId !== "string" || !item.inJugId.trim()) continue;
+
+    const id =
+      typeof item.id === "string" && item.id.trim()
+        ? item.id.trim()
+        : `swap-${item.date}-${i}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+
+    const durationDays =
+      typeof item.durationDays === "number" &&
+      Number.isFinite(item.durationDays) &&
+      item.durationDays > 0
+        ? Math.round(item.durationDays)
+        : null;
+
+    cleaned.push({
+      id,
+      date: item.date,
+      ...(typeof item.outJugId === "string" && item.outJugId.trim()
+        ? { outJugId: item.outJugId.trim() }
+        : {}),
+      ...(typeof item.outJugLabel === "string" && item.outJugLabel.trim()
+        ? { outJugLabel: item.outJugLabel.trim() }
+        : {}),
+      inJugId: item.inJugId.trim(),
+      inJugLabel:
+        typeof item.inJugLabel === "string" && item.inJugLabel.trim()
+          ? item.inJugLabel.trim()
+          : item.inJugId.trim(),
+      durationDays,
+      ...(typeof item.notes === "string" && item.notes.trim()
+        ? { notes: item.notes.trim() }
+        : {}),
+    });
+  }
+
+  return cleaned.sort((a, b) => {
+    const diff = a.date.localeCompare(b.date);
+    if (diff !== 0) return diff;
+    return a.id.localeCompare(b.id);
+  });
+}
+
+export function summarizeWaterInventory(
+  jugs: WaterJug[],
+): WaterInventorySummary {
+  const inUse = jugs.filter((j) => j.status === "in_use");
+  const fullReserves = jugs.filter((j) => j.status === "full");
+  const emptyReserves = jugs.filter((j) => j.status === "empty");
+  const exclusiveJugs = jugs.filter((j) => Boolean(j.exclusiveBrand?.trim()));
+  const emptyExclusiveJugs = emptyReserves.filter((j) =>
+    Boolean(j.exclusiveBrand?.trim()),
+  );
+
+  return {
+    total: jugs.length,
+    inUse,
+    fullReserves,
+    emptyReserves,
+    emptyExclusiveJugs,
+    exclusiveJugs,
+  };
+}
+
+/**
+ * Registra a troca do garrafão de água 20L:
+ * - O garrafão que estava em uso passa para "empty" (reserva vazio).
+ * - O garrafão reserva cheio escolhido passa para "in_use" (em uso) com a data da troca.
+ * - Salva o evento de troca no histórico (calculando quantos dias durou o anterior, se conhecido).
+ */
+export function applyWaterJugSwap(
+  jugs: WaterJug[],
+  swaps: WaterSwapEvent[],
+  params: {
+    swapDate: string;
+    incomingJugId: string;
+    notes?: string;
+    eventId?: string;
+  },
+): { jugs: WaterJug[]; swaps: WaterSwapEvent[]; event: WaterSwapEvent } | null {
+  if (!isValidIsoDate(params.swapDate)) return null;
+
+  const incoming = jugs.find((j) => j.id === params.incomingJugId);
+  if (!incoming || incoming.status !== "full") return null;
+
+  const outgoing = jugs.find((j) => j.status === "in_use") ?? null;
+
+  let durationDays: number | null = null;
+  if (outgoing?.inUseSince && isValidIsoDate(outgoing.inUseSince)) {
+    const diff = daysBetween(outgoing.inUseSince, params.swapDate);
+    if (diff > 0) {
+      durationDays = diff;
+    }
+  }
+
+  const nextJugs: WaterJug[] = jugs.map((jug) => {
+    if (outgoing && jug.id === outgoing.id) {
+      const rest: WaterJug = { ...jug, status: "empty" };
+      delete rest.inUseSince;
+      return rest;
+    }
+    if (jug.id === incoming.id) {
+      return {
+        ...jug,
+        status: "in_use",
+        inUseSince: params.swapDate,
+      };
+    }
+    return jug;
+  });
+
+  const cleanNotes = params.notes?.trim();
+  const event: WaterSwapEvent = {
+    id:
+      params.eventId?.trim() ||
+      `swap-${params.swapDate}-${Date.now().toString(36)}`,
+    date: params.swapDate,
+    ...(outgoing ? { outJugId: outgoing.id, outJugLabel: outgoing.label } : {}),
+    inJugId: incoming.id,
+    inJugLabel: incoming.label,
+    durationDays,
+    ...(cleanNotes ? { notes: cleanNotes } : {}),
+  };
+
+  const nextSwaps = normalizeWaterSwaps([...swaps, event]);
+  return { jugs: nextJugs, swaps: nextSwaps, event };
+}
+
+/**
+ * Marca garrafões vazios selecionados como "full" (reserva cheio) após reabastecimento/compra.
+ */
+export function applyWaterJugRefill(
+  jugs: WaterJug[],
+  jugIds: string[],
+): WaterJug[] {
+  const idSet = new Set(jugIds);
+  if (idSet.size === 0) return jugs;
+
+  return jugs.map((jug) => {
+    if (idSet.has(jug.id) && jug.status === "empty") {
+      return { ...jug, status: "full" };
+    }
+    return jug;
+  });
+}
+
+/**
+ * Calcula a duração média ponderada de cada garrafão 20L com base no histórico de trocas.
+ */
+export function computeWaterSwapInterval(
+  swaps: WaterSwapEvent[],
+): IntervalSummary {
+  const sorted = normalizeWaterSwaps(swaps);
+  const intervals: number[] = [];
+
+  for (let i = 0; i < sorted.length; i++) {
+    const current = sorted[i];
+    if (
+      typeof current.durationDays === "number" &&
+      Number.isFinite(current.durationDays) &&
+      current.durationDays > 0
+    ) {
+      intervals.push(Math.round(current.durationDays));
+      continue;
+    }
+    if (i > 0) {
+      const diff = daysBetween(sorted[i - 1].date, current.date);
+      if (diff > 0) {
+        intervals.push(diff);
+      }
+    }
+  }
+
+  if (intervals.length === 0) {
+    return {
+      averageDays: null,
+      rawAverageDays: null,
+      intervalCount: 0,
+      intervals: [],
+      confidence: "insufficient",
+    };
+  }
+
+  let weightedSum = 0;
+  let totalWeight = 0;
+  for (let i = 0; i < intervals.length; i++) {
+    const weight = i + 1;
+    weightedSum += intervals[i] * weight;
+    totalWeight += weight;
+  }
+
+  const rawAverageDays = weightedSum / totalWeight;
+  const averageDays = Math.max(1, Math.round(rawAverageDays));
+  const confidence: ForecastConfidence =
+    intervals.length === 1 ? "initial" : "reliable";
+
+  return {
+    averageDays,
+    rawAverageDays,
+    intervalCount: intervals.length,
+    intervals,
+    confidence,
+  };
+}
+
+/**
+ * Consolida métricas específicas dos garrafões de água 20L:
+ * - Garrafão em uso e dias decorridos desde a troca.
+ * - Duração média por garrafão (priorizando trocas reais; fallback para histórico de compras).
+ * - Consumo médio em litros/dia (20L ÷ duração média).
+ * - Preço médio por garrafão e gasto mensal estimado.
+ */
+export function computeWaterConsumptionMetrics(
+  jugs: WaterJug[],
+  swaps: WaterSwapEvent[],
+  waterEntries: GasEntry[],
+  referenceDate: string = getTodayIso(),
+): WaterConsumptionMetrics {
+  const sortedEntries = sanitizeAndSortEntries(
+    filterEntriesByCategory(waterEntries, "water"),
+  );
+  const financial = computeFinancialMetrics(sortedEntries);
+  const swapInterval = computeWaterSwapInterval(swaps);
+  const purchaseInterval = computeAverageInterval(sortedEntries);
+
+  const activeJug = jugs.find((j) => j.status === "in_use") ?? null;
+  const activeElapsedDays =
+    activeJug?.inUseSince && isValidIsoDate(activeJug.inUseSince)
+      ? Math.max(0, daysBetween(activeJug.inUseSince, referenceDate))
+      : null;
+
+  let averageJugDays: number | null = null;
+  let rawAverageDays: number | null = null;
+  let averageJugSource: "swaps" | "purchases" | "none" = "none";
+
+  if (swapInterval.averageDays !== null && swapInterval.rawAverageDays !== null) {
+    averageJugDays = swapInterval.averageDays;
+    rawAverageDays = swapInterval.rawAverageDays;
+    averageJugSource = "swaps";
+  } else if (
+    purchaseInterval.averageDays !== null &&
+    purchaseInterval.rawAverageDays !== null
+  ) {
+    averageJugDays = purchaseInterval.averageDays;
+    rawAverageDays = purchaseInterval.rawAverageDays;
+    averageJugSource = "purchases";
+  }
+
+  const estimatedLitersPerDay =
+    rawAverageDays !== null && rawAverageDays > 0 ? 20 / rawAverageDays : null;
+
+  let nextSwapEstimatedDate: string | null = null;
+  let remainingDays: number | null = null;
+  let overdueDays = 0;
+  let estimatedActiveLevel: number | null = null;
+  let tone: LevelTone = "neutral";
+
+  if (
+    activeJug?.inUseSince &&
+    isValidIsoDate(activeJug.inUseSince) &&
+    activeElapsedDays !== null &&
+    averageJugDays !== null
+  ) {
+    nextSwapEstimatedDate = addDays(activeJug.inUseSince, averageJugDays);
+    const delta = averageJugDays - activeElapsedDays;
+    remainingDays = Math.max(0, delta);
+    overdueDays = Math.max(0, -delta);
+    const rawLevel = (1 - activeElapsedDays / averageJugDays) * 100;
+    estimatedActiveLevel = Math.round(Math.max(0, Math.min(100, rawLevel)));
+    tone =
+      estimatedActiveLevel > 50
+        ? "green"
+        : estimatedActiveLevel > 25
+          ? "amber"
+          : "red";
+  }
+
+  const lastUnitPrice = financial.lastPurchase
+    ? getUnitPrice(financial.lastPurchase)
+    : null;
+  const estimatedMonthlySpend =
+    financial.averagePrice !== null &&
+    rawAverageDays !== null &&
+    rawAverageDays > 0
+      ? (financial.averagePrice / rawAverageDays) * 30
+      : null;
+
+  return {
+    activeJug,
+    activeElapsedDays,
+    averageJugDays,
+    averageJugSource,
+    swapCount: normalizeWaterSwaps(swaps).length,
+    estimatedLitersPerDay,
+    nextSwapEstimatedDate,
+    remainingDays,
+    overdueDays,
+    estimatedActiveLevel,
+    tone,
+    unitPriceAverage: financial.averagePrice,
+    lastUnitPrice,
+    totalSpent: financial.totalSpent,
+    totalJugsBought: financial.totalUnits,
+    estimatedMonthlySpend,
+  };
+}
+
+/**
+ * Avalia alertas práticos para água 20L:
+ * 1) Prioriza alerta de estoque quando não há nenhum garrafão reserva cheio.
+ * 2) Caso haja reservas cheios, avalia a proximidade da próxima troca estimada.
+ */
+export function evaluateWaterReminder(
+  inventory: WaterInventorySummary,
+  metrics: WaterConsumptionMetrics,
+  settings: ReminderSettings,
+): ReminderEvaluation {
+  if (!settings.enabled) {
+    return {
+      active: false,
+      level: "none",
+      reminderDate: null,
+      title: "",
+      detail: "",
+    };
+  }
+
+  if (inventory.fullReserves.length === 0 && inventory.emptyReserves.length > 0) {
+    const emptyCount = inventory.emptyReserves.length;
+    const exclusiveNote =
+      inventory.emptyExclusiveJugs.length > 0
+        ? ` Inclui ${inventory.emptyExclusiveJugs.map((j) => j.exclusiveBrand).join(", ")} (troca exclusiva).`
+        : "";
+    return {
+      active: true,
+      level: metrics.overdueDays > 0 ? "overdue" : "due",
+      reminderDate: metrics.nextSwapEstimatedDate,
+      title: "Sem garrafão reserva cheio",
+      detail: `Você tem ${emptyCount} ${emptyCount === 1 ? "garrafão vazio" : "garrafões vazios"} aguardando reposição.${exclusiveNote}`,
+    };
+  }
+
+  if (
+    !metrics.nextSwapEstimatedDate ||
+    metrics.remainingDays === null
+  ) {
+    return {
+      active: false,
+      level: "none",
+      reminderDate: null,
+      title: "",
+      detail: "",
+    };
+  }
+
+  const safeLeadDays = Math.max(1, Math.min(30, Math.round(settings.leadDays)));
+  const reminderDate = addDays(metrics.nextSwapEstimatedDate, -safeLeadDays);
+
+  if (metrics.overdueDays > 0) {
+    return {
+      active: true,
+      level: "overdue",
+      reminderDate,
+      title: "Garrafão em uso passou da duração média",
+      detail: `A duração média estimada foi superada há ${metrics.overdueDays} ${metrics.overdueDays === 1 ? "dia" : "dias"} (previsão era ${formatBrDate(metrics.nextSwapEstimatedDate)}).`,
+    };
+  }
+
+  if (metrics.remainingDays === 0) {
+    return {
+      active: true,
+      level: "due",
+      reminderDate,
+      title: "Troca do garrafão prevista para hoje",
+      detail: `Pelo seu histórico, hoje (${formatBrDate(metrics.nextSwapEstimatedDate)}) é a data estimada para a próxima troca.`,
+    };
+  }
+
+  if (metrics.remainingDays <= safeLeadDays) {
+    return {
+      active: true,
+      level: "soon",
+      reminderDate,
+      title: `Troca de água prevista em ~${metrics.remainingDays} ${metrics.remainingDays === 1 ? "dia" : "dias"}`,
+      detail: `Previsão para ${formatBrDate(metrics.nextSwapEstimatedDate)} (aviso configurado para ${safeLeadDays} ${safeLeadDays === 1 ? "dia" : "dias"} antes).`,
+    };
+  }
+
+  return {
+    active: false,
+    level: "none",
+    reminderDate,
+    title: "",
+    detail: "",
+  };
+}
+
+/**
+ * Gera evento de calendário (.ics) para a próxima troca estimada de garrafão 20L.
+ */
+export function buildWaterReminderIcs(
+  metrics: WaterConsumptionMetrics,
+  leadDays: number,
+): string | null {
+  if (!metrics.nextSwapEstimatedDate) return null;
+
+  const safeLead = Math.max(1, Math.min(30, Math.round(leadDays)));
+  const reminderDate = addDays(metrics.nextSwapEstimatedDate, -safeLead);
+  const startStamp = reminderDate.replace(/-/g, "");
+  const endStamp = addDays(reminderDate, 1).replace(/-/g, "");
+  const dtStamp =
+    new Date().toISOString().replace(/[-:]/g, "").split(".")[0] + "Z";
+
+  return [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Meus Controles PWA//Lembrete//PT-BR",
+    "CALSCALE:GREGORIAN",
+    "BEGIN:VEVENT",
+    `UID:meus-controles-agua-20l-${metrics.nextSwapEstimatedDate}@local`,
+    `DTSTAMP:${dtStamp}`,
+    `DTSTART;VALUE=DATE:${startStamp}`,
+    `DTEND;VALUE=DATE:${endStamp}`,
+    "SUMMARY:Verificar garrafões de água 20L (previsão de troca)",
+    `DESCRIPTION:Previsão estimada de troca do garrafão de água 20L em ${formatBrDate(metrics.nextSwapEstimatedDate)}.`,
+    "BEGIN:VALARM",
+    "ACTION:DISPLAY",
+    "DESCRIPTION:Verificar estoque de garrafões de água 20L",
+    "TRIGGER:-PT0M",
+    "END:VALARM",
+    "END:VEVENT",
+    "END:VCALENDAR",
+  ].join("\r\n");
 }

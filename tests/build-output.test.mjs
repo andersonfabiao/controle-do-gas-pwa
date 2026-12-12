@@ -4,13 +4,13 @@ import test from "node:test";
 
 const outRoot = new URL("../out/", import.meta.url);
 
-test("exports static HTML with Controle do Gás PWA metadata", async () => {
+test("exports static HTML with Meus Controles PWA metadata", async () => {
   const html = await readFile(new URL("index.html", outRoot), "utf8");
 
   assert.match(html, /<html lang="pt-BR">/i);
-  assert.match(html, /<title>Controle do Gás<\/title>/);
+  assert.match(html, /<title>Meus Controles<\/title>/);
   assert.match(html, /href="\/controle-do-gas-pwa\/manifest\.json"/);
-  assert.match(html, /Abrindo Controle do Gás/);
+  assert.match(html, /Abrindo Meus Controles/);
   assert.doesNotMatch(html, /COMPATIBILIDADE ANDROID/i);
 });
 
@@ -83,16 +83,21 @@ test("implements Phase 4 consumption stats, reminders, and report exports", asyn
   assert.match(page, /Exportar planilha Excel \(\.csv\)/);
 });
 
-test("supports top Gas / Water 20L switcher, water theme, and quantity controls", async () => {
-  const [page, css] = await Promise.all([
+test("supports top Gas / Water 20L switcher, water theme, 3-jug inventory, Indaiá exclusivity, and swaps", async () => {
+  const [page, css, manifest] = await Promise.all([
     readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
+    readFile(new URL("../public/manifest.json", import.meta.url), "utf8"),
   ]);
 
+  assert.match(manifest, /"name":"Meus Controles"/);
   assert.match(page, /Água 20L/);
-  assert.match(page, /SEU GARRAFÃO 20L/);
+  assert.match(page, /MEUS GARRAFÕES 20L/);
+  assert.match(page, /Trocar garrafão/);
+  assert.match(page, /Indaiá/);
   assert.match(page, /category-bar/);
   assert.match(page, /qty-stepper/);
   assert.match(css, /:root\[data-category="water"\]/);
-  assert.match(css, /\.tank\.tank-water/);
+  assert.match(css, /\.water-fleet-card/);
+  assert.match(css, /\.mini-jug/);
 });

@@ -1,6 +1,6 @@
-# Controle do Gás — PWA
+# Meus Controles — PWA
 
-Aplicativo web instalável (PWA) e offline para acompanhar compras, consumo e duração estimada do botijão de gás.
+Aplicativo web instalável (PWA) e offline para acompanhar seus controles domésticos: botijão de gás, garrafões de água 20L (estoque, trocas, reservas e garrafão exclusivo Indaiá) e futuros controles.
 
 ## Desenvolvimento
 
@@ -24,4 +24,4 @@ O push na branch `main` gera a exportação estática (`./out`) e publica automa
 
 ## Dados e backup
 
-Os dados ficam armazenados localmente no dispositivo (IndexedDB). Use o backup JSON em **Configurações** para salvar ou restaurar suas compras, vendedores e preferências.
+Os dados ficam armazenados localmente no dispositivo (IndexedDB). Use o backup JSON em **Ajustes** para salvar ou restaurar suas compras, garrafões, trocas, fornecedores e preferências.

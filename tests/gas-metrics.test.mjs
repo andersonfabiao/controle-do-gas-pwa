@@ -1,16 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  applyWaterJugRefill,
+  applyWaterJugSwap,
   buildPrintableReportHtml,
   buildReminderIcs,
   buildReportCsv,
+  buildWaterReminderIcs,
   computeAverageInterval,
   computeConsumptionStats,
   computeFinancialMetrics,
   computeGasForecast,
   computeSavingsComparison,
   computeVendorComparison,
+  computeWaterConsumptionMetrics,
+  createDefaultWaterJugs,
   evaluateReminder,
+  evaluateWaterReminder,
   filterEntriesByCategory,
   filterEntriesByPeriod,
   getEntryCategory,
@@ -18,6 +24,7 @@ import {
   getUnitPrice,
   isValidIsoDate,
   sanitizeAndSortEntries,
+  summarizeWaterInventory,
 } from "../lib/gas-metrics.ts";
 
 test("validates calendar ISO dates and ignores invalid records safely", () => {
@@ -304,7 +311,7 @@ test("builds filtered CSV and printable PDF HTML reports safely", () => {
   assert.doesNotMatch(csv, /Antiga/);
 
   const html = buildPrintableReportHtml(entries, vendors, "6 meses", "2026-09-01");
-  assert.match(html, /Relatório — Controle do Gás/);
+  assert.match(html, /Relatório — Meus Controles — Gás/);
   assert.match(html, /<svg viewBox=/);
   assert.match(html, /Revenda Central/);
   assert.doesNotMatch(html, /Antiga/);
@@ -382,7 +389,7 @@ test("separates gas and water 20L categories and normalizes multi-jug quantities
   assert.match(waterIcs, /DTSTART;VALUE=DATE:20260803/);
 
   const waterCsv = buildReportCsv(mixedEntries, vendors, "Tudo", "2026-08-01", "water");
-  assert.match(waterCsv, /Relatório Água 20L/);
+  assert.match(waterCsv, /Relatório Meus Controles — Água 20L/);
   assert.match(waterCsv, /Garrafões 20L comprados;5/);
   assert.match(waterCsv, /Qtd \(20L\)/);
 
@@ -393,6 +400,85 @@ test("separates gas and water 20L categories and normalizes multi-jug quantities
     "2026-08-01",
     "water",
   );
-  assert.match(waterHtml, /Relatório — Água 20L/);
+  assert.match(waterHtml, /Relatório — Meus Controles — Água 20L/);
   assert.match(waterHtml, /2× 20L/);
+});
+
+test("manages 3 water 20L jugs (1 in use, 2 reserves, 1 exclusive Indaiá), swaps, refills, and alerts", () => {
+  const initialJugs = createDefaultWaterJugs();
+  const initialSummary = summarizeWaterInventory(initialJugs);
+
+  assert.equal(initialSummary.total, 3);
+  assert.equal(initialSummary.inUse.length, 1);
+  assert.equal(initialSummary.fullReserves.length, 2);
+  assert.equal(initialSummary.emptyReserves.length, 0);
+  assert.equal(initialSummary.exclusiveJugs.length, 1);
+  assert.equal(initialSummary.exclusiveJugs[0].exclusiveBrand, "Indaiá");
+
+  // Troca feita hoje: entra Garrafão 2, sai Garrafão 1 (vira reserva vazio)
+  const swap1 = applyWaterJugSwap(initialJugs, [], {
+    swapDate: "2026-12-12",
+    incomingJugId: "jug-2",
+    eventId: "swap-1",
+  });
+  assert.ok(swap1);
+  const afterSwap1 = summarizeWaterInventory(swap1.jugs);
+  assert.equal(afterSwap1.inUse.length, 1);
+  assert.equal(afterSwap1.inUse[0].id, "jug-2");
+  assert.equal(afterSwap1.inUse[0].inUseSince, "2026-12-12");
+  assert.equal(afterSwap1.fullReserves.length, 1);
+  assert.equal(afterSwap1.fullReserves[0].id, "jug-indaia");
+  assert.equal(afterSwap1.emptyReserves.length, 1);
+  assert.equal(afterSwap1.emptyReserves[0].id, "jug-1");
+
+  // Próxima troca 5 dias depois: entra Garrafão Indaiá, sai Garrafão 2 -> 0 reservas cheios, 2 vazios
+  const swap2 = applyWaterJugSwap(swap1.jugs, swap1.swaps, {
+    swapDate: "2026-12-17",
+    incomingJugId: "jug-indaia",
+    eventId: "swap-2",
+  });
+  assert.ok(swap2);
+  assert.equal(swap2.event.durationDays, 5);
+  const afterSwap2 = summarizeWaterInventory(swap2.jugs);
+  assert.equal(afterSwap2.inUse[0].id, "jug-indaia");
+  assert.equal(afterSwap2.fullReserves.length, 0);
+  assert.equal(afterSwap2.emptyReserves.length, 2);
+
+  // Métricas baseadas nas trocas: 5 dias/garrafão => 4,0 L/dia e próxima troca em 2026-12-22
+  const waterEntries = [
+    { id: 1, date: "2026-12-01", price: 30, mode: "Pix", vendor: "Depósito", category: "water", quantity: 2 },
+  ];
+  const metrics = computeWaterConsumptionMetrics(
+    swap2.jugs,
+    swap2.swaps,
+    waterEntries,
+    "2026-12-19",
+  );
+  assert.equal(metrics.averageJugDays, 5);
+  assert.equal(metrics.averageJugSource, "swaps");
+  assert.equal(metrics.estimatedLitersPerDay, 4);
+  assert.equal(metrics.activeElapsedDays, 2);
+  assert.equal(metrics.nextSwapEstimatedDate, "2026-12-22");
+  assert.equal(metrics.unitPriceAverage, 15);
+  assert.equal(metrics.estimatedMonthlySpend, 90);
+
+  // Alerta de estoque zerado de reservas cheios
+  const lowReserveAlert = evaluateWaterReminder(afterSwap2, metrics, {
+    enabled: true,
+    leadDays: 2,
+  });
+  assert.equal(lowReserveAlert.active, true);
+  assert.match(lowReserveAlert.title, /Sem garrafão reserva cheio/);
+
+  // Reabastecimento dos 2 garrafões vazios -> voltam a ficar cheios
+  const refilledJugs = applyWaterJugRefill(swap2.jugs, ["jug-1", "jug-2"]);
+  const afterRefill = summarizeWaterInventory(refilledJugs);
+  assert.equal(afterRefill.fullReserves.length, 2);
+  assert.equal(afterRefill.emptyReserves.length, 0);
+
+  // Calendário .ics para próxima troca estimada (2026-12-22 menos 2 dias => 2026-12-20)
+  const ics = buildWaterReminderIcs(metrics, 2);
+  assert.ok(ics);
+  assert.match(ics, /DTSTART;VALUE=DATE:20261220/);
+  assert.match(ics, /Meus Controles PWA/);
 });

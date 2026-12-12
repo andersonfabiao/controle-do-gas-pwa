@@ -1,8 +1,9 @@
 const BASE = "/controle-do-gas-pwa";
-const CACHE = "gastracker-v10";
+const CACHE = "meus-controles-v11";
 const ASSETS = [
   `${BASE}/`,
   `${BASE}/manifest.json`,
+  `${BASE}/icons/apple-touch-icon.png`,
   `${BASE}/icons/icon-192.png`,
   `${BASE}/icons/icon-512.png`,
 ];

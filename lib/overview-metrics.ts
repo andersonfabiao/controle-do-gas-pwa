@@ -1,0 +1,585 @@
+import type { GasEntry } from "./gas-metrics";
+import type { EnergyBill } from "./energy-metrics";
+import type { CarFuelEntry, CarMaintenanceEntry } from "./car-metrics";
+
+export type OverviewPeriodOption = "6 meses" | "1 ano" | "Tudo";
+
+export type ExpenseGroup = "casa" | "carro";
+
+export type ConsolidatedCategory =
+  | "gas"
+  | "water"
+  | "energy"
+  | "car_fuel"
+  | "car_maintenance";
+
+export type ConsolidatedExpenseItem = {
+  id: string;
+  date: string;
+  month: string;
+  group: ExpenseGroup;
+  category: ConsolidatedCategory;
+  title: string;
+  subtitle: string;
+  amount: number;
+  mode?: string;
+};
+
+export type MonthlyConsolidatedPoint = {
+  month: string;
+  label: string;
+  gas: number;
+  water: number;
+  energy: number;
+  carFuel: number;
+  carMaintenance: number;
+  casaTotal: number;
+  carroTotal: number;
+  total: number;
+};
+
+export type CategoryBreakdownItem = {
+  category: ConsolidatedCategory;
+  group: ExpenseGroup;
+  label: string;
+  total: number;
+  count: number;
+  percent: number;
+  lastDate: string | null;
+};
+
+export type ConsolidatedMetrics = {
+  period: OverviewPeriodOption;
+  count: number;
+  totalSpent: number;
+  casaTotal: number;
+  carroTotal: number;
+  casaPercent: number;
+  carroPercent: number;
+  currentMonthKey: string;
+  currentMonthTotal: number;
+  currentMonthCasa: number;
+  currentMonthCarro: number;
+  previousMonthTotal: number;
+  momDelta: number | null;
+  momPercent: number | null;
+  averageMonthlySpend: number | null;
+  activeMonthCount: number;
+  byCategory: Record<ConsolidatedCategory, CategoryBreakdownItem>;
+  categoryList: CategoryBreakdownItem[];
+  monthlySeries: MonthlyConsolidatedPoint[];
+};
+
+export const CONSOLIDATED_CATEGORY_LABELS: Record<ConsolidatedCategory, string> = {
+  gas: "Gás",
+  water: "Água 20L",
+  energy: "Energia",
+  car_fuel: "Combustível",
+  car_maintenance: "Manutenção",
+};
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const YEAR_MONTH_RE = /^\d{4}-\d{2}$/;
+const MONTH_NAMES = [
+  "Jan",
+  "Fev",
+  "Mar",
+  "Abr",
+  "Mai",
+  "Jun",
+  "Jul",
+  "Ago",
+  "Set",
+  "Out",
+  "Nov",
+  "Dez",
+];
+
+function isValidIsoDate(value: string): boolean {
+  if (!ISO_DATE_RE.test(value)) return false;
+  const [y, m, d] = value.split("-").map(Number);
+  const date = new Date(y, m - 1, d);
+  return (
+    date.getFullYear() === y &&
+    date.getMonth() === m - 1 &&
+    date.getDate() === d
+  );
+}
+
+function parseCivilDate(iso: string): Date {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+
+function formatIsoDate(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function getTodayIso(now: Date = new Date()): string {
+  return formatIsoDate(now);
+}
+
+function formatBrDate(iso: string): string {
+  return iso ? iso.split("-").reverse().join("/") : "";
+}
+
+function shortMonthLabel(ym: string): string {
+  const [y, m] = ym.split("-");
+  const idx = Number(m) - 1;
+  return `${MONTH_NAMES[idx] ?? m}/${y.slice(2)}`;
+}
+
+function formatBrl(value: number): string {
+  return new Intl.NumberFormat("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  }).format(value);
+}
+
+function escapeCsvCell(value: string): string {
+  const clean = value.replace(/\r?\n/g, " ");
+  const formulaSafe = /^[=+\-@]/.test(clean) ? `'${clean}` : clean;
+  if (/[;"]/.test(formulaSafe)) {
+    return `"${formulaSafe.replace(/"/g, '""')}"`;
+  }
+  return formulaSafe;
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function getPreviousMonthKey(ym: string): string {
+  const [y, m] = ym.split("-").map(Number);
+  const d = new Date(y, m - 2, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+export function buildConsolidatedExpenses(params: {
+  gasEntries: GasEntry[];
+  waterEntries: GasEntry[];
+  energyBills: EnergyBill[];
+  carFuels: CarFuelEntry[];
+  carMaintenances: CarMaintenanceEntry[];
+}): ConsolidatedExpenseItem[] {
+  const items: ConsolidatedExpenseItem[] = [];
+
+  for (const g of params.gasEntries) {
+    if (!g?.date || !isValidIsoDate(g.date) || !(g.price > 0)) continue;
+    items.push({
+      id: `gas-${g.id ?? g.date}-${g.price}`,
+      date: g.date,
+      month: g.date.slice(0, 7),
+      group: "casa",
+      category: "gas",
+      title: g.vendor?.trim() || "Compra de gás",
+      subtitle: g.mode || "Botijão de gás",
+      amount: g.price,
+      mode: g.mode,
+    });
+  }
+
+  for (const w of params.waterEntries) {
+    if (!w?.date || !isValidIsoDate(w.date) || !(w.price > 0)) continue;
+    const qty =
+      typeof w.quantity === "number" && w.quantity >= 1
+        ? Math.round(w.quantity)
+        : 1;
+    items.push({
+      id: `water-${w.id ?? w.date}-${w.price}`,
+      date: w.date,
+      month: w.date.slice(0, 7),
+      group: "casa",
+      category: "water",
+      title: w.vendor?.trim() || "Água 20L",
+      subtitle: `${qty}× garrafão 20L${w.mode ? ` · ${w.mode}` : ""}`,
+      amount: w.price,
+      mode: w.mode,
+    });
+  }
+
+  for (const e of params.energyBills) {
+    if (!e?.month || !YEAR_MONTH_RE.test(e.month) || !(e.amount > 0)) continue;
+    const refDate =
+      e.paidDate && isValidIsoDate(e.paidDate)
+        ? e.paidDate
+        : e.dueDate && isValidIsoDate(e.dueDate)
+          ? e.dueDate
+          : `${e.month}-10`;
+    items.push({
+      id: `energy-${e.id ?? e.month}-${e.amount}`,
+      date: refDate,
+      month: e.month,
+      group: "casa",
+      category: "energy",
+      title: e.provider?.trim()
+        ? `Energia · ${e.provider.trim()}`
+        : `Conta de energia (${shortMonthLabel(e.month)})`,
+      subtitle: `${e.kwh} kWh · ${e.paid ? "Paga" : "Em aberto"}`,
+      amount: e.amount,
+    });
+  }
+
+  for (const f of params.carFuels) {
+    if (!f?.date || !isValidIsoDate(f.date) || !(f.totalPrice > 0)) continue;
+    items.push({
+      id: `fuel-${f.id ?? f.date}-${f.totalPrice}`,
+      date: f.date,
+      month: f.date.slice(0, 7),
+      group: "carro",
+      category: "car_fuel",
+      title: f.station?.trim() || "Abastecimento",
+      subtitle: `${f.liters.toFixed(1).replace(".", ",")} L${f.odometer ? ` · ${f.odometer.toLocaleString("pt-BR")} km` : ""}`,
+      amount: f.totalPrice,
+      mode: f.mode,
+    });
+  }
+
+  for (const m of params.carMaintenances) {
+    if (!m?.date || !isValidIsoDate(m.date) || !(m.cost > 0)) continue;
+    items.push({
+      id: `maint-${m.id ?? m.date}-${m.cost}`,
+      date: m.date,
+      month: m.date.slice(0, 7),
+      group: "carro",
+      category: "car_maintenance",
+      title: m.title?.trim() || "Manutenção do carro",
+      subtitle: m.provider?.trim() || "Automóvel",
+      amount: m.cost,
+      mode: m.mode,
+    });
+  }
+
+  return items.sort((a, b) => {
+    const dDiff = a.date.localeCompare(b.date);
+    if (dDiff !== 0) return dDiff;
+    return a.id.localeCompare(b.id);
+  });
+}
+
+export function filterConsolidatedByPeriod(
+  items: ConsolidatedExpenseItem[],
+  period: OverviewPeriodOption,
+  referenceDate: string = getTodayIso(),
+): ConsolidatedExpenseItem[] {
+  if (period === "Tudo") return items;
+  const months = period === "6 meses" ? 6 : 12;
+  const cutoff = parseCivilDate(referenceDate);
+  cutoff.setMonth(cutoff.getMonth() - months + 1);
+  const cutoffYm = `${cutoff.getFullYear()}-${String(cutoff.getMonth() + 1).padStart(2, "0")}`;
+  return items.filter((item) => item.month >= cutoffYm);
+}
+
+export function computeConsolidatedMetrics(
+  allItems: ConsolidatedExpenseItem[],
+  period: OverviewPeriodOption,
+  referenceDate: string = getTodayIso(),
+): ConsolidatedMetrics {
+  const filtered = filterConsolidatedByPeriod(allItems, period, referenceDate);
+  const currentMonthKey = referenceDate.slice(0, 7);
+  const prevMonthKey = getPreviousMonthKey(currentMonthKey);
+
+  const byCategory: Record<ConsolidatedCategory, CategoryBreakdownItem> = {
+    gas: {
+      category: "gas",
+      group: "casa",
+      label: "Gás",
+      total: 0,
+      count: 0,
+      percent: 0,
+      lastDate: null,
+    },
+    water: {
+      category: "water",
+      group: "casa",
+      label: "Água 20L",
+      total: 0,
+      count: 0,
+      percent: 0,
+      lastDate: null,
+    },
+    energy: {
+      category: "energy",
+      group: "casa",
+      label: "Energia",
+      total: 0,
+      count: 0,
+      percent: 0,
+      lastDate: null,
+    },
+    car_fuel: {
+      category: "car_fuel",
+      group: "carro",
+      label: "Combustível",
+      total: 0,
+      count: 0,
+      percent: 0,
+      lastDate: null,
+    },
+    car_maintenance: {
+      category: "car_maintenance",
+      group: "carro",
+      label: "Manutenção",
+      total: 0,
+      count: 0,
+      percent: 0,
+      lastDate: null,
+    },
+  };
+
+  let totalSpent = 0;
+  let casaTotal = 0;
+  let carroTotal = 0;
+
+  const monthMap = new Map<string, MonthlyConsolidatedPoint>();
+
+  for (const item of filtered) {
+    totalSpent += item.amount;
+    if (item.group === "casa") casaTotal += item.amount;
+    else carroTotal += item.amount;
+
+    const bucket = byCategory[item.category];
+    bucket.total += item.amount;
+    bucket.count += 1;
+    if (!bucket.lastDate || item.date > bucket.lastDate) {
+      bucket.lastDate = item.date;
+    }
+
+    const mp = monthMap.get(item.month) ?? {
+      month: item.month,
+      label: shortMonthLabel(item.month),
+      gas: 0,
+      water: 0,
+      energy: 0,
+      carFuel: 0,
+      carMaintenance: 0,
+      casaTotal: 0,
+      carroTotal: 0,
+      total: 0,
+    };
+    if (item.category === "gas") mp.gas += item.amount;
+    else if (item.category === "water") mp.water += item.amount;
+    else if (item.category === "energy") mp.energy += item.amount;
+    else if (item.category === "car_fuel") mp.carFuel += item.amount;
+    else mp.carMaintenance += item.amount;
+
+    if (item.group === "casa") mp.casaTotal += item.amount;
+    else mp.carroTotal += item.amount;
+    mp.total += item.amount;
+    monthMap.set(item.month, mp);
+  }
+
+  for (const cat of Object.keys(byCategory) as ConsolidatedCategory[]) {
+    byCategory[cat].percent =
+      totalSpent > 0 ? (byCategory[cat].total / totalSpent) * 100 : 0;
+  }
+
+  // Mês atual e mês anterior sempre calculados sobre allItems
+  let currentMonthTotal = 0;
+  let currentMonthCasa = 0;
+  let currentMonthCarro = 0;
+  let previousMonthTotal = 0;
+  for (const item of allItems) {
+    if (item.month === currentMonthKey) {
+      currentMonthTotal += item.amount;
+      if (item.group === "casa") currentMonthCasa += item.amount;
+      else currentMonthCarro += item.amount;
+    } else if (item.month === prevMonthKey) {
+      previousMonthTotal += item.amount;
+    }
+  }
+
+  const momDelta =
+    previousMonthTotal > 0 ? currentMonthTotal - previousMonthTotal : null;
+  const momPercent =
+    previousMonthTotal > 0
+      ? ((currentMonthTotal - previousMonthTotal) / previousMonthTotal) * 100
+      : null;
+
+  const monthlySeries = Array.from(monthMap.values()).sort((a, b) =>
+    a.month.localeCompare(b.month),
+  );
+  const activeMonthCount = monthlySeries.length;
+  const averageMonthlySpend =
+    activeMonthCount > 0 ? totalSpent / activeMonthCount : null;
+
+  const categoryList = (
+    [
+      "gas",
+      "water",
+      "energy",
+      "car_fuel",
+      "car_maintenance",
+    ] as ConsolidatedCategory[]
+  ).map((c) => byCategory[c]);
+
+  return {
+    period,
+    count: filtered.length,
+    totalSpent,
+    casaTotal,
+    carroTotal,
+    casaPercent: totalSpent > 0 ? (casaTotal / totalSpent) * 100 : 0,
+    carroPercent: totalSpent > 0 ? (carroTotal / totalSpent) * 100 : 0,
+    currentMonthKey,
+    currentMonthTotal,
+    currentMonthCasa,
+    currentMonthCarro,
+    previousMonthTotal,
+    momDelta,
+    momPercent,
+    averageMonthlySpend,
+    activeMonthCount,
+    byCategory,
+    categoryList,
+    monthlySeries,
+  };
+}
+
+export function buildConsolidatedReportCsv(
+  allItems: ConsolidatedExpenseItem[],
+  period: OverviewPeriodOption,
+  referenceDate: string = getTodayIso(),
+): string {
+  const filtered = filterConsolidatedByPeriod(allItems, period, referenceDate);
+  const metrics = computeConsolidatedMetrics(allItems, period, referenceDate);
+  const lines: string[] = [];
+
+  lines.push("Relatório Consolidado Casa + Carro — Meus Controles");
+  lines.push(`Período;${escapeCsvCell(period)}`);
+  lines.push(`Gerado em;${formatBrDate(referenceDate)}`);
+  lines.push("");
+
+  lines.push("RESUMO CONSOLIDADO");
+  lines.push("Indicador;Valor");
+  lines.push(`Lançamentos no período;${metrics.count}`);
+  lines.push(
+    `Total geral (R$);${metrics.totalSpent.toFixed(2).replace(".", ",")}`,
+  );
+  lines.push(
+    `Total Casa (R$);${metrics.casaTotal.toFixed(2).replace(".", ",")}`,
+  );
+  lines.push(
+    `Total Carro (R$);${metrics.carroTotal.toFixed(2).replace(".", ",")}`,
+  );
+  lines.push(
+    `Média mensal (R$);${metrics.averageMonthlySpend !== null ? metrics.averageMonthlySpend.toFixed(2).replace(".", ",") : "-"}`,
+  );
+  lines.push("");
+
+  lines.push("RESUMO POR CATEGORIA");
+  lines.push("Grupo;Categoria;Registros;Total (R$);Participação (%)");
+  for (const c of metrics.categoryList) {
+    lines.push(
+      [
+        c.group === "casa" ? "Casa" : "Carro",
+        c.label,
+        String(c.count),
+        c.total.toFixed(2).replace(".", ","),
+        c.percent.toFixed(1).replace(".", ","),
+      ].join(";"),
+    );
+  }
+  lines.push("");
+
+  lines.push("EXTRATO UNIFICADO");
+  lines.push("Data;Mês;Grupo;Categoria;Descrição;Detalhe;Valor (R$)");
+  for (const item of [...filtered].reverse()) {
+    lines.push(
+      [
+        formatBrDate(item.date),
+        item.month,
+        item.group === "casa" ? "Casa" : "Carro",
+        CONSOLIDATED_CATEGORY_LABELS[item.category],
+        escapeCsvCell(item.title),
+        escapeCsvCell(item.subtitle),
+        item.amount.toFixed(2).replace(".", ","),
+      ].join(";"),
+    );
+  }
+
+  return `\uFEFF${lines.join("\r\n")}`;
+}
+
+export function buildConsolidatedPrintableReportHtml(
+  allItems: ConsolidatedExpenseItem[],
+  period: OverviewPeriodOption,
+  referenceDate: string = getTodayIso(),
+): string {
+  const filtered = filterConsolidatedByPeriod(allItems, period, referenceDate);
+  const metrics = computeConsolidatedMetrics(allItems, period, referenceDate);
+
+  const catRows = metrics.categoryList
+    .map(
+      (c) => `<tr>
+        <td>${c.group === "casa" ? "Casa" : "Carro"}</td>
+        <td>${escapeHtml(c.label)}</td>
+        <td>${c.count}</td>
+        <td>${escapeHtml(formatBrl(c.total))}</td>
+        <td>${c.percent.toFixed(1).replace(".", ",")}%</td>
+      </tr>`,
+    )
+    .join("");
+
+  const itemRows = [...filtered]
+    .reverse()
+    .slice(0, 120)
+    .map(
+      (i) => `<tr>
+        <td>${escapeHtml(formatBrDate(i.date))}</td>
+        <td>${i.group === "casa" ? "Casa" : "Carro"}</td>
+        <td>${escapeHtml(CONSOLIDATED_CATEGORY_LABELS[i.category])}</td>
+        <td>${escapeHtml(i.title)}</td>
+        <td>${escapeHtml(formatBrl(i.amount))}</td>
+      </tr>`,
+    )
+    .join("");
+
+  return `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <title>Relatório Consolidado Casa + Carro — ${escapeHtml(period)}</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #18181b; margin: 28px; line-height: 1.45; }
+    h1 { margin: 0 0 4px; font-size: 22px; color: #4338ca; }
+    h2 { margin: 22px 0 8px; font-size: 15px; }
+    .meta { color: #52525b; font-size: 13px; margin-bottom: 20px; }
+    .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 18px; }
+    .card { border: 1px solid #e4e4e7; border-radius: 10px; padding: 10px 12px; }
+    .card span { display: block; font-size: 11px; color: #71717a; text-transform: uppercase; }
+    .card strong { font-size: 16px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 16px; }
+    th, td { border-bottom: 1px solid #e4e4e7; padding: 6px; text-align: left; }
+    th { background: #e0e7ff; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <h1>Relatório Consolidado — Casa + Carro</h1>
+  <div class="meta">Meus Controles · Período: ${escapeHtml(period)} · Gerado em ${escapeHtml(formatBrDate(referenceDate))}</div>
+  <div class="grid">
+    <div class="card"><span>Total geral</span><strong>${escapeHtml(formatBrl(metrics.totalSpent))}</strong></div>
+    <div class="card"><span>Casa</span><strong>${escapeHtml(formatBrl(metrics.casaTotal))}</strong></div>
+    <div class="card"><span>Carro</span><strong>${escapeHtml(formatBrl(metrics.carroTotal))}</strong></div>
+    <div class="card"><span>Média mensal</span><strong>${metrics.averageMonthlySpend !== null ? escapeHtml(formatBrl(metrics.averageMonthlySpend)) : "—"}</strong></div>
+  </div>
+  <h2>Por categoria</h2>
+  <table>
+    <thead><tr><th>Grupo</th><th>Categoria</th><th>Registros</th><th>Total</th><th>%</th></tr></thead>
+    <tbody>${catRows}</tbody>
+  </table>
+  <h2>Últimos lançamentos (${filtered.length})</h2>
+  <table>
+    <thead><tr><th>Data</th><th>Grupo</th><th>Categoria</th><th>Descrição</th><th>Valor</th></tr></thead>
+    <tbody>${itemRows || '<tr><td colspan="5">Nenhum lançamento neste período.</td></tr>'}</tbody>
+  </table>
+</body>
+</html>`;
+}

@@ -1,0 +1,192 @@
+import type {
+  GasEntry,
+  GasVendor,
+  ReminderSettings,
+  WaterJug,
+  WaterSwapEvent,
+} from "@/lib/gas-metrics";
+import type { EnergyBill, EnergyProfile } from "@/lib/energy-metrics";
+import type {
+  CarFuelEntry,
+  CarMaintenanceEntry,
+  CarProfile,
+  CarReminderSettings,
+} from "@/lib/car-metrics";
+
+export type AppCategory = "overview" | "gas" | "water" | "energy" | "car";
+export type Theme = "auto" | "light" | "dark";
+
+export type AppBackupSettings = {
+  theme?: Theme;
+  category?: AppCategory;
+  reminder?: ReminderSettings;
+  waterReminder?: ReminderSettings;
+  waterJugs?: WaterJug[];
+  waterSwaps?: WaterSwapEvent[];
+  energyReminder?: ReminderSettings;
+  energyProfile?: EnergyProfile;
+  carReminder?: CarReminderSettings;
+  carProfile?: CarProfile;
+};
+
+export const STORE_NAMES = [
+  "entries",
+  "vendors",
+  "settings",
+  "energyBills",
+  "carFuels",
+  "carMaintenances",
+] as const;
+
+export const db = {
+  open: () =>
+    new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open("gastracker", 2);
+      request.onupgradeneeded = () => {
+        const database = request.result;
+        if (!database.objectStoreNames.contains("entries")) {
+          database.createObjectStore("entries", {
+            keyPath: "id",
+            autoIncrement: true,
+          });
+        }
+        if (!database.objectStoreNames.contains("vendors")) {
+          database.createObjectStore("vendors", {
+            keyPath: "id",
+            autoIncrement: true,
+          });
+        }
+        if (!database.objectStoreNames.contains("settings")) {
+          database.createObjectStore("settings", { keyPath: "key" });
+        }
+        if (!database.objectStoreNames.contains("energyBills")) {
+          database.createObjectStore("energyBills", {
+            keyPath: "id",
+            autoIncrement: true,
+          });
+        }
+        if (!database.objectStoreNames.contains("carFuels")) {
+          database.createObjectStore("carFuels", {
+            keyPath: "id",
+            autoIncrement: true,
+          });
+        }
+        if (!database.objectStoreNames.contains("carMaintenances")) {
+          database.createObjectStore("carMaintenances", {
+            keyPath: "id",
+            autoIncrement: true,
+          });
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    }),
+
+  all: async <T,>(store: string) => {
+    const database = await db.open();
+    return new Promise<T[]>((resolve, reject) => {
+      const request = database.transaction(store).objectStore(store).getAll();
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  },
+
+  put: async (store: string, value: object) => {
+    const database = await db.open();
+    return new Promise<void>((resolve, reject) => {
+      const request = database
+        .transaction(store, "readwrite")
+        .objectStore(store)
+        .put(value);
+      request.onsuccess = () => resolve();
+      request.onerror = () => reject(request.error);
+    });
+  },
+
+  delete: async (store: string, id: IDBValidKey) => {
+    const database = await db.open();
+    return new Promise<void>((resolve, reject) => {
+      const request = database
+        .transaction(store, "readwrite")
+        .objectStore(store)
+        .delete(id);
+      request.onsuccess = () => resolve();
+      request.onerror = () => reject(request.error);
+    });
+  },
+
+  replace: async (
+    entries: GasEntry[],
+    vendors: GasVendor[],
+    settings?: AppBackupSettings,
+    extra?: {
+      energyBills?: EnergyBill[];
+      carFuels?: CarFuelEntry[];
+      carMaintenances?: CarMaintenanceEntry[];
+    },
+  ) => {
+    const database = await db.open();
+    return new Promise<void>((resolve, reject) => {
+      const tx = database.transaction(
+        [
+          "entries",
+          "vendors",
+          "settings",
+          "energyBills",
+          "carFuels",
+          "carMaintenances",
+        ],
+        "readwrite",
+      );
+      const es = tx.objectStore("entries");
+      const vs = tx.objectStore("vendors");
+      const ss = tx.objectStore("settings");
+      const eb = tx.objectStore("energyBills");
+      const cf = tx.objectStore("carFuels");
+      const cm = tx.objectStore("carMaintenances");
+
+      es.clear();
+      vs.clear();
+      eb.clear();
+      cf.clear();
+      cm.clear();
+
+      entries.forEach((e) => es.put(e));
+      vendors.forEach((v) => vs.put(v));
+      (extra?.energyBills ?? []).forEach((b) => eb.put(b));
+      (extra?.carFuels ?? []).forEach((f) => cf.put(f));
+      (extra?.carMaintenances ?? []).forEach((m) => cm.put(m));
+
+      if (settings?.theme) {
+        ss.put({ key: "theme", value: settings.theme });
+      }
+      if (settings?.reminder) {
+        ss.put({ key: "reminder", value: settings.reminder });
+      }
+      if (settings?.waterReminder) {
+        ss.put({ key: "waterReminder", value: settings.waterReminder });
+      }
+      if (settings?.waterJugs) {
+        ss.put({ key: "waterJugs", value: settings.waterJugs });
+      }
+      if (settings?.waterSwaps) {
+        ss.put({ key: "waterSwaps", value: settings.waterSwaps });
+      }
+      if (settings?.energyReminder) {
+        ss.put({ key: "energyReminder", value: settings.energyReminder });
+      }
+      if (settings?.energyProfile) {
+        ss.put({ key: "energyProfile", value: settings.energyProfile });
+      }
+      if (settings?.carReminder) {
+        ss.put({ key: "carReminder", value: settings.carReminder });
+      }
+      if (settings?.carProfile) {
+        ss.put({ key: "carProfile", value: settings.carProfile });
+      }
+
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  },
+};

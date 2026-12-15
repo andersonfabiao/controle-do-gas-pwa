@@ -3,7 +3,8 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Meus Controles",
-  description: "Acompanhe seus controles domésticos: gás, água 20L e mais.",
+  description:
+    "Acompanhe gastos e consumos da casa e do carro: gás, água 20L, energia elétrica e automóvel.",
   manifest: "/controle-do-gas-pwa/manifest.json",
   icons: {
     icon: "/controle-do-gas-pwa/icons/icon-192.png",

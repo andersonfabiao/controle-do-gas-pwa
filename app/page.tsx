@@ -51,178 +51,87 @@ import {
   type WaterJugStatus,
   type WaterSwapEvent,
 } from "@/lib/gas-metrics";
+import {
+  buildEnergyPrintableReportHtml,
+  buildEnergyReminderIcs,
+  buildEnergyReportCsv,
+  DEFAULT_ENERGY_PROFILE,
+  DEFAULT_ENERGY_REMINDER,
+  estimateNextEnergyDueDate,
+  evaluateEnergyReminder,
+  normalizeEnergyProfile,
+  type EnergyBill,
+  type EnergyProfile,
+  type EnergyReminderSettings,
+} from "@/lib/energy-metrics";
+import {
+  buildCarPrintableReportHtml,
+  buildCarReminderIcs,
+  buildCarReportCsv,
+  computeCurrentOdometer,
+  DEFAULT_CAR_PROFILE,
+  DEFAULT_CAR_REMINDER,
+  evaluateCarMaintenanceReminders,
+  normalizeCarProfile,
+  type CarFuelEntry,
+  type CarMaintenanceEntry,
+  type CarProfile,
+  type CarReminderSettings,
+} from "@/lib/car-metrics";
+import {
+  buildConsolidatedExpenses,
+  buildConsolidatedPrintableReportHtml,
+  buildConsolidatedReportCsv,
+} from "@/lib/overview-metrics";
+import { db, type AppCategory, type Theme } from "@/lib/storage";
+import {
+  BASE_PATH,
+  brDate,
+  brl,
+  brMonth,
+  download,
+  iosConfirm,
+  MODES,
+  printHtmlReport,
+  shortBrDate,
+} from "@/lib/format";
+import {
+  EnergyAdd,
+  EnergyDashboard,
+  EnergyHistory,
+  EnergyProviderView,
+} from "@/components/energy-module";
+import {
+  CarAdd,
+  CarDashboard,
+  CarHistory,
+  CarPlacesView,
+  type CarAddMode,
+} from "@/components/car-module";
+import {
+  OverviewDashboard,
+  OverviewHistory,
+  OverviewPlaces,
+  OverviewQuickAdd,
+  type OverviewAlert,
+} from "@/components/overview-module";
 
 type Entry = GasEntry;
 type Vendor = GasVendor;
 
 type Tab = "dashboard" | "add" | "history" | "vendors" | "settings";
-type Theme = "auto" | "light" | "dark";
-
-const MODES = ["Pix", "Dinheiro", "Cartão de crédito", "Cartão de débito"];
-const BASE_PATH = "/controle-do-gas-pwa";
-
-const db = {
-  open: () =>
-    new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open("gastracker", 1);
-      request.onupgradeneeded = () => {
-        const database = request.result;
-        if (!database.objectStoreNames.contains("entries")) {
-          database.createObjectStore("entries", {
-            keyPath: "id",
-            autoIncrement: true,
-          });
-        }
-        if (!database.objectStoreNames.contains("vendors")) {
-          database.createObjectStore("vendors", {
-            keyPath: "id",
-            autoIncrement: true,
-          });
-        }
-        if (!database.objectStoreNames.contains("settings")) {
-          database.createObjectStore("settings", { keyPath: "key" });
-        }
-      };
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    }),
-
-  all: async <T,>(store: string) => {
-    const database = await db.open();
-    return new Promise<T[]>((resolve, reject) => {
-      const request = database.transaction(store).objectStore(store).getAll();
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-  },
-
-  put: async (store: string, value: object) => {
-    const database = await db.open();
-    return new Promise<void>((resolve, reject) => {
-      const request = database
-        .transaction(store, "readwrite")
-        .objectStore(store)
-        .put(value);
-      request.onsuccess = () => resolve();
-      request.onerror = () => reject(request.error);
-    });
-  },
-
-  delete: async (store: string, id: IDBValidKey) => {
-    const database = await db.open();
-    return new Promise<void>((resolve, reject) => {
-      const request = database
-        .transaction(store, "readwrite")
-        .objectStore(store)
-        .delete(id);
-      request.onsuccess = () => resolve();
-      request.onerror = () => reject(request.error);
-    });
-  },
-
-  replace: async (
-    entries: Entry[],
-    vendors: Vendor[],
-    settings?: {
-      theme?: Theme;
-      reminder?: ReminderSettings;
-      waterReminder?: ReminderSettings;
-      waterJugs?: WaterJug[];
-      waterSwaps?: WaterSwapEvent[];
-    },
-  ) => {
-    const database = await db.open();
-    return new Promise<void>((resolve, reject) => {
-      const tx = database.transaction(
-        ["entries", "vendors", "settings"],
-        "readwrite",
-      );
-      const es = tx.objectStore("entries");
-      const vs = tx.objectStore("vendors");
-      const ss = tx.objectStore("settings");
-
-      es.clear();
-      vs.clear();
-      entries.forEach((e) => es.put(e));
-      vendors.forEach((v) => vs.put(v));
-      if (settings?.theme) {
-        ss.put({ key: "theme", value: settings.theme });
-      }
-      if (settings?.reminder) {
-        ss.put({ key: "reminder", value: settings.reminder });
-      }
-      if (settings?.waterReminder) {
-        ss.put({ key: "waterReminder", value: settings.waterReminder });
-      }
-      if (settings?.waterJugs) {
-        ss.put({ key: "waterJugs", value: settings.waterJugs });
-      }
-      if (settings?.waterSwaps) {
-        ss.put({ key: "waterSwaps", value: settings.waterSwaps });
-      }
-
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-  },
-};
-
-const brl = (n: number) =>
-  new Intl.NumberFormat("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-  }).format(n);
-
-const brDate = (iso: string) => (iso ? iso.split("-").reverse().join("/") : "");
-
-const shortBrDate = (iso: string) => {
-  if (!iso) return "";
-  const [y, m, d] = iso.split("-");
-  return `${d}/${m}/${y.slice(2)}`;
-};
-
-const brMonth = (ym: string) => {
-  if (!ym || !ym.includes("-")) return "";
-  const [y, m] = ym.split("-");
-  return `${m}/${y}`;
-};
 
 const today = () => getTodayIso();
 
 const civil = (s: string) => parseCivilDate(s);
 
-const download = (name: string, text: string, type: string) => {
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([text], { type }));
-  a.download = name;
-  a.click();
-  URL.revokeObjectURL(a.href);
-};
-
-const printHtmlReport = (html: string) => {
-  const iframe = document.createElement("iframe");
-  iframe.style.position = "fixed";
-  iframe.style.right = "0";
-  iframe.style.bottom = "0";
-  iframe.style.width = "0";
-  iframe.style.height = "0";
-  iframe.style.border = "0";
-  iframe.srcdoc = html;
-  iframe.onload = () => {
-    try {
-      iframe.contentWindow?.focus();
-      iframe.contentWindow?.print();
-    } finally {
-      window.setTimeout(() => iframe.remove(), 1500);
-    }
-  };
-  document.body.appendChild(iframe);
-};
-
 const DEFAULT_REMINDER: ReminderSettings = { enabled: true, leadDays: 7 };
 const DEFAULT_WATER_REMINDER: ReminderSettings = { enabled: true, leadDays: 2 };
 const REMINDER_LEAD_OPTIONS = ["3", "5", "7", "10", "15"];
 const WATER_REMINDER_LEAD_OPTIONS = ["1", "2", "3", "5", "7"];
+const ENERGY_REMINDER_LEAD_OPTIONS = ["1", "3", "5", "7", "10"];
+const CAR_REMINDER_DAY_OPTIONS = ["7", "15", "30", "60"];
+const CAR_REMINDER_KM_OPTIONS = ["300", "500", "1000", "2000"];
 
 function BrandIcon({ size = 18 }: { size?: number }) {
   return (
@@ -249,79 +158,65 @@ function CategoryIcon({
   category,
   size = 16,
 }: {
-  category: SupplyCategory;
+  category: AppCategory;
   size?: number;
 }) {
+  const common = {
+    viewBox: "0 0 24 24",
+    width: size,
+    height: size,
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 2,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    "aria-hidden": true,
+  };
+
+  if (category === "overview") {
+    return (
+      <svg {...common}>
+        <rect x="3" y="3" width="7" height="7" rx="1.8" />
+        <rect x="14" y="3" width="7" height="7" rx="1.8" />
+        <rect x="3" y="14" width="7" height="7" rx="1.8" />
+        <rect x="14" y="14" width="7" height="7" rx="1.8" />
+      </svg>
+    );
+  }
+
   if (category === "water") {
     return (
-      <svg
-        viewBox="0 0 24 24"
-        width={size}
-        height={size}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth={2}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden
-      >
+      <svg {...common}>
         <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z" />
       </svg>
     );
   }
 
+  if (category === "energy") {
+    return (
+      <svg {...common}>
+        <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z" />
+      </svg>
+    );
+  }
+
+  if (category === "car") {
+    return (
+      <svg {...common}>
+        <path d="M5 12 6.8 7.5A2 2 0 0 1 8.65 6.2h6.7a2 2 0 0 1 1.85 1.3L19 12" />
+        <rect x="3" y="12" width="18" height="5.5" rx="2" />
+        <circle cx="7.5" cy="17.5" r="1.5" />
+        <circle cx="16.5" cy="17.5" r="1.5" />
+      </svg>
+    );
+  }
+
   return (
-    <svg
-      viewBox="0 0 24 24"
-      width={size}
-      height={size}
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
+    <svg {...common}>
       <path d="M12 2c.5 3.5-2.5 5.5-2.5 8.5a2.5 2.5 0 0 0 5 0c0-1-.3-2-1-3 2.5 1.5 4.5 4.3 4.5 7.5a6 6 0 1 1-12 0c0-3.8 2.6-6.8 6-13Z" />
     </svg>
   );
 }
-
-const iosConfirm = (message: string, destructive = false) =>
-  new Promise<boolean>((resolve) => {
-    const sheet = document.createElement("div");
-    sheet.className = "modal confirm-sheet";
-
-    const card = document.createElement("article");
-    const title = document.createElement("h2");
-    const actions = document.createElement("div");
-
-    title.textContent = message;
-    actions.className = "actions";
-
-    const cancel = document.createElement("button");
-    const confirmButton = document.createElement("button");
-    cancel.textContent = "Cancelar";
-    confirmButton.textContent = "Confirmar";
-    if (destructive) confirmButton.className = "danger";
-
-    const finish = (result: boolean) => {
-      sheet.remove();
-      resolve(result);
-    };
-
-    cancel.onclick = () => finish(false);
-    confirmButton.onclick = () => finish(true);
-    sheet.onclick = (e) => {
-      if (e.target === sheet) finish(false);
-    };
-
-    actions.append(cancel, confirmButton);
-    card.append(title, actions);
-    sheet.append(card);
-    document.body.append(sheet);
-    confirmButton.focus();
-  });
 
 function Icon({ name }: { name: Tab }) {
   const common = {
@@ -459,14 +354,29 @@ function Chips({
 
 export default function Home() {
   const [tab, setTab] = useState<Tab>("dashboard");
-  const [category, setCategory] = useState<SupplyCategory>("gas");
+  const [category, setCategory] = useState<AppCategory>("overview");
   const [entries, setEntries] = useState<Entry[]>([]);
   const [vendors, setVendors] = useState<Vendor[]>([]);
+  const [energyBills, setEnergyBills] = useState<EnergyBill[]>([]);
+  const [carFuels, setCarFuels] = useState<CarFuelEntry[]>([]);
+  const [carMaintenances, setCarMaintenances] = useState<CarMaintenanceEntry[]>(
+    [],
+  );
   const [theme, setTheme] = useState<Theme>("auto");
   const [reminder, setReminder] = useState<ReminderSettings>(DEFAULT_REMINDER);
   const [waterReminder, setWaterReminder] = useState<ReminderSettings>(
     DEFAULT_WATER_REMINDER,
   );
+  const [energyReminder, setEnergyReminder] = useState<EnergyReminderSettings>(
+    DEFAULT_ENERGY_REMINDER,
+  );
+  const [carReminder, setCarReminder] =
+    useState<CarReminderSettings>(DEFAULT_CAR_REMINDER);
+  const [energyProfile, setEnergyProfile] = useState<EnergyProfile>(
+    DEFAULT_ENERGY_PROFILE,
+  );
+  const [carProfile, setCarProfile] = useState<CarProfile>(DEFAULT_CAR_PROFILE);
+  const [carAddMode, setCarAddMode] = useState<CarAddMode>("fuel");
   const [waterJugs, setWaterJugs] = useState<WaterJug[]>(() =>
     createDefaultWaterJugs(),
   );
@@ -480,8 +390,18 @@ export default function Home() {
   const importRef = useRef<HTMLInputElement>(null);
 
   const refresh = async () => {
-    setEntries(await db.all<Entry>("entries"));
-    setVendors(await db.all<Vendor>("vendors"));
+    const [eList, vList, ebList, cfList, cmList] = await Promise.all([
+      db.all<Entry>("entries"),
+      db.all<Vendor>("vendors"),
+      db.all<EnergyBill>("energyBills"),
+      db.all<CarFuelEntry>("carFuels"),
+      db.all<CarMaintenanceEntry>("carMaintenances"),
+    ]);
+    setEntries(eList);
+    setVendors(vList);
+    setEnergyBills(ebList);
+    setCarFuels(cfList);
+    setCarMaintenances(cmList);
   };
 
   useEffect(() => {
@@ -498,7 +418,13 @@ export default function Home() {
           setTheme(savedTheme);
         }
         const savedCategory = s.find((x) => x.key === "category")?.value;
-        if (savedCategory === "gas" || savedCategory === "water") {
+        if (
+          savedCategory === "overview" ||
+          savedCategory === "gas" ||
+          savedCategory === "water" ||
+          savedCategory === "energy" ||
+          savedCategory === "car"
+        ) {
           setCategory(savedCategory);
         }
         const savedReminder = s.find((x) => x.key === "reminder")
@@ -527,6 +453,48 @@ export default function Home() {
                 ? savedWaterReminder.leadDays
                 : DEFAULT_WATER_REMINDER.leadDays,
           });
+        }
+        const savedEnergyReminder = s.find((x) => x.key === "energyReminder")
+          ?.value as Partial<EnergyReminderSettings> | undefined;
+        if (
+          savedEnergyReminder &&
+          typeof savedEnergyReminder.enabled === "boolean"
+        ) {
+          setEnergyReminder({
+            enabled: savedEnergyReminder.enabled,
+            leadDays:
+              typeof savedEnergyReminder.leadDays === "number" &&
+              savedEnergyReminder.leadDays >= 1
+                ? savedEnergyReminder.leadDays
+                : DEFAULT_ENERGY_REMINDER.leadDays,
+          });
+        }
+        const savedCarReminder = s.find((x) => x.key === "carReminder")
+          ?.value as Partial<CarReminderSettings> | undefined;
+        if (savedCarReminder && typeof savedCarReminder.enabled === "boolean") {
+          setCarReminder({
+            enabled: savedCarReminder.enabled,
+            leadDays:
+              typeof savedCarReminder.leadDays === "number" &&
+              savedCarReminder.leadDays >= 1
+                ? savedCarReminder.leadDays
+                : DEFAULT_CAR_REMINDER.leadDays,
+            leadKm:
+              typeof savedCarReminder.leadKm === "number" &&
+              savedCarReminder.leadKm >= 100
+                ? savedCarReminder.leadKm
+                : DEFAULT_CAR_REMINDER.leadKm,
+          });
+        }
+        const savedEnergyProfile = s.find(
+          (x) => x.key === "energyProfile",
+        )?.value;
+        if (savedEnergyProfile !== undefined) {
+          setEnergyProfile(normalizeEnergyProfile(savedEnergyProfile));
+        }
+        const savedCarProfile = s.find((x) => x.key === "carProfile")?.value;
+        if (savedCarProfile !== undefined) {
+          setCarProfile(normalizeCarProfile(savedCarProfile));
         }
         const savedWaterJugs = s.find((x) => x.key === "waterJugs")?.value;
         if (savedWaterJugs !== undefined) {
@@ -559,13 +527,20 @@ export default function Home() {
     () => filterEntriesByCategory(entries, "water"),
     [entries],
   );
-  const activeEntries = category === "water" ? waterEntries : gasEntries;
-  const activeReminder = category === "water" ? waterReminder : reminder;
+  const supplyCategory: SupplyCategory = category === "water" ? "water" : "gas";
+  const activeEntries = supplyCategory === "water" ? waterEntries : gasEntries;
+  const activeReminder =
+    supplyCategory === "water" ? waterReminder : reminder;
 
-  const gasReminderAlert = useMemo(() => {
-    const forecast = computeGasForecast(gasEntries, today());
-    return evaluateReminder(forecast, reminder, "gas").active;
-  }, [gasEntries, reminder]);
+  const gasForecast = useMemo(
+    () => computeGasForecast(gasEntries, today()),
+    [gasEntries],
+  );
+  const gasReminderEval = useMemo(
+    () => evaluateReminder(gasForecast, reminder, "gas"),
+    [gasForecast, reminder],
+  );
+  const gasReminderAlert = gasReminderEval.active;
 
   const waterInventory = useMemo(
     () => summarizeWaterInventory(waterJugs),
@@ -590,51 +565,152 @@ export default function Home() {
 
   const waterReminderAlert = waterReminderEval.active;
 
+  const energyReminderEval = useMemo(
+    () =>
+      evaluateEnergyReminder(energyBills, energyProfile, energyReminder, today()),
+    [energyBills, energyProfile, energyReminder],
+  );
+  const energyReminderAlert = energyReminderEval.active;
+
+  const carOdometer = useMemo(
+    () => computeCurrentOdometer(carFuels, carMaintenances),
+    [carFuels, carMaintenances],
+  );
+  const carReminderSummary = useMemo(
+    () =>
+      evaluateCarMaintenanceReminders(
+        carMaintenances,
+        carOdometer,
+        carReminder,
+        today(),
+      ),
+    [carMaintenances, carOdometer, carReminder],
+  );
+  const carReminderAlert = carReminderSummary.active;
+
+  const consolidatedExpenses = useMemo(
+    () =>
+      buildConsolidatedExpenses({
+        gasEntries,
+        waterEntries,
+        energyBills,
+        carFuels,
+        carMaintenances,
+      }),
+    [gasEntries, waterEntries, energyBills, carFuels, carMaintenances],
+  );
+
+  const overviewAlerts = useMemo<OverviewAlert[]>(() => {
+    const list: OverviewAlert[] = [];
+    if (gasReminderEval.active && gasReminderEval.level !== "none") {
+      list.push({
+        id: "alert-gas",
+        category: "gas",
+        level: gasReminderEval.level,
+        badge: "Gás",
+        title: gasReminderEval.title,
+        detail: gasReminderEval.detail,
+      });
+    }
+    if (waterReminderEval.active && waterReminderEval.level !== "none") {
+      list.push({
+        id: "alert-water",
+        category: "water",
+        level: waterReminderEval.level,
+        badge: "Água 20L",
+        title: waterReminderEval.title,
+        detail: waterReminderEval.detail,
+      });
+    }
+    if (energyReminderEval.active && energyReminderEval.level !== "none") {
+      list.push({
+        id: "alert-energy",
+        category: "energy",
+        level: energyReminderEval.level,
+        badge: "Energia",
+        title: energyReminderEval.title,
+        detail: energyReminderEval.detail,
+      });
+    }
+    if (carReminderSummary.active && carReminderSummary.level !== "none") {
+      list.push({
+        id: "alert-car",
+        category: "car",
+        level: carReminderSummary.level,
+        badge: "Carro",
+        title: carReminderSummary.title,
+        detail: carReminderSummary.detail,
+      });
+    }
+    return list;
+  }, [
+    gasReminderEval,
+    waterReminderEval,
+    energyReminderEval,
+    carReminderSummary,
+  ]);
+
   useEffect(() => {
     if (!ready) return;
     if (typeof window === "undefined" || !("Notification" in window)) return;
     if (Notification.permission !== "granted") return;
 
-    if (reminder.enabled) {
-      const forecast = computeGasForecast(gasEntries, today());
-      const evaluated = evaluateReminder(forecast, reminder, "gas");
-      if (evaluated.active && forecast.nextEstimatedDate) {
-        const dedupKey = `gas_notif_${today()}_${forecast.nextEstimatedDate}`;
-        if (!sessionStorage.getItem(dedupKey)) {
-          sessionStorage.setItem(dedupKey, "1");
-          try {
-            new Notification(evaluated.title, {
-              body: evaluated.detail,
-              icon: `${BASE_PATH}/icons/icon-192.png`,
-            });
-          } catch {
-            // Alguns ambientes PWA bloqueiam new Notification() fora de SW; o aviso no app continua ativo.
-          }
-        }
+    const sendOnce = (key: string, title: string, body: string) => {
+      if (sessionStorage.getItem(key)) return;
+      sessionStorage.setItem(key, "1");
+      try {
+        new Notification(title, {
+          body,
+          icon: `${BASE_PATH}/icons/icon-192.png`,
+        });
+      } catch {
+        // Alguns ambientes PWA bloqueiam new Notification() fora de SW; o aviso no app continua ativo.
       }
+    };
+
+    if (reminder.enabled && gasReminderEval.active && gasForecast.nextEstimatedDate) {
+      sendOnce(
+        `gas_notif_${today()}_${gasForecast.nextEstimatedDate}`,
+        gasReminderEval.title,
+        gasReminderEval.detail,
+      );
     }
 
     if (waterReminder.enabled && waterReminderEval.active) {
-      const dedupKey = `water_notif_${today()}_${waterReminderEval.reminderDate ?? waterInventory.emptyReserves.length}`;
-      if (!sessionStorage.getItem(dedupKey)) {
-        sessionStorage.setItem(dedupKey, "1");
-        try {
-          new Notification(waterReminderEval.title, {
-            body: waterReminderEval.detail,
-            icon: `${BASE_PATH}/icons/icon-192.png`,
-          });
-        } catch {
-          // Alguns ambientes PWA bloqueiam new Notification() fora de SW; o aviso no app continua ativo.
-        }
-      }
+      sendOnce(
+        `water_notif_${today()}_${waterReminderEval.reminderDate ?? waterInventory.emptyReserves.length}`,
+        waterReminderEval.title,
+        waterReminderEval.detail,
+      );
+    }
+
+    if (energyReminder.enabled && energyReminderEval.active) {
+      sendOnce(
+        `energy_notif_${today()}_${energyReminderEval.targetDueDate ?? "due"}`,
+        energyReminderEval.title,
+        energyReminderEval.detail,
+      );
+    }
+
+    if (carReminder.enabled && carReminderSummary.active) {
+      sendOnce(
+        `car_notif_${today()}_${carReminderSummary.alerts.length}`,
+        carReminderSummary.title,
+        carReminderSummary.detail,
+      );
     }
   }, [
     ready,
-    gasEntries,
-    reminder,
-    waterReminder,
+    gasForecast.nextEstimatedDate,
+    gasReminderEval,
+    reminder.enabled,
+    waterReminder.enabled,
     waterReminderEval,
     waterInventory.emptyReserves.length,
+    energyReminder.enabled,
+    energyReminderEval,
+    carReminder.enabled,
+    carReminderSummary,
   ]);
 
   useEffect(() => {
@@ -645,15 +721,17 @@ export default function Home() {
       const isLight = theme === "light" || (theme === "auto" && media.matches);
       const meta = document.querySelector('meta[name="theme-color"]');
       if (meta) {
-        const bgColor =
-          category === "water"
-            ? isLight
-              ? "#edf4fa"
-              : "#091017"
-            : isLight
-              ? "#eef4f1"
-              : "#0a0f0d";
-        meta.setAttribute("content", bgColor);
+        const bgMap: Record<AppCategory, { light: string; dark: string }> = {
+          overview: { light: "#eef0fa", dark: "#0b0d17" },
+          gas: { light: "#eef4f1", dark: "#0a0f0d" },
+          water: { light: "#edf4fa", dark: "#091017" },
+          energy: { light: "#fbf5e8", dark: "#141008" },
+          car: { light: "#faf0f2", dark: "#150b0e" },
+        };
+        meta.setAttribute(
+          "content",
+          isLight ? bgMap[category].light : bgMap[category].dark,
+        );
       }
     };
     syncThemeColor();
@@ -668,7 +746,7 @@ export default function Home() {
     window.setTimeout(() => setMessage(""), 1800);
   };
 
-  const selectCategory = async (next: SupplyCategory) => {
+  const selectCategory = async (next: AppCategory) => {
     setCategory(next);
     try {
       await db.put("settings", { key: "category", value: next });
@@ -686,16 +764,93 @@ export default function Home() {
     if (category === "water") {
       setWaterReminder(next);
       await db.put("settings", { key: "waterReminder", value: next });
+    } else if (category === "energy") {
+      setEnergyReminder(next);
+      await db.put("settings", { key: "energyReminder", value: next });
     } else {
       setReminder(next);
       await db.put("settings", { key: "reminder", value: next });
     }
   };
 
+  const saveCarReminder = async (next: CarReminderSettings) => {
+    setCarReminder(next);
+    await db.put("settings", { key: "carReminder", value: next });
+  };
+
+  const saveEnergyProfile = async (next: EnergyProfile) => {
+    setEnergyProfile(next);
+    await db.put("settings", { key: "energyProfile", value: next });
+  };
+
+  const saveCarProfile = async (next: CarProfile) => {
+    setCarProfile(next);
+    await db.put("settings", { key: "carProfile", value: next });
+  };
+
+  const toggleEnergyBillPaid = async (bill: EnergyBill) => {
+    const nextPaid = !bill.paid;
+    await db.put("energyBills", {
+      ...bill,
+      paid: nextPaid,
+      paidDate: nextPaid ? today() : undefined,
+    });
+    await refresh();
+    notify(
+      nextPaid
+        ? `Fatura ${brMonth(bill.month)} marcada como paga.`
+        : `Fatura ${brMonth(bill.month)} marcada como em aberto.`,
+    );
+  };
+
   const exportReportCsv = (period: PeriodOption) => {
-    const csv = buildReportCsv(activeEntries, vendors, period, today(), category);
     const slug = period.toLowerCase().replace(/\s+/g, "-");
-    const prefix = category === "water" ? "relatorio_agua_20l" : "relatorio_controle_gas";
+    if (category === "overview") {
+      const csv = buildConsolidatedReportCsv(
+        consolidatedExpenses,
+        period,
+        today(),
+      );
+      download(
+        `relatorio_consolidado_${slug}_${today()}.csv`,
+        csv,
+        "text/csv;charset=utf-8",
+      );
+      return notify("Planilha Excel (.csv) exportada.");
+    }
+    if (category === "energy") {
+      const csv = buildEnergyReportCsv(energyBills, period, today());
+      download(
+        `relatorio_energia_${slug}_${today()}.csv`,
+        csv,
+        "text/csv;charset=utf-8",
+      );
+      return notify("Planilha Excel (.csv) exportada.");
+    }
+    if (category === "car") {
+      const csv = buildCarReportCsv(
+        carFuels,
+        carMaintenances,
+        period,
+        carProfile,
+        today(),
+      );
+      download(
+        `relatorio_automovel_${slug}_${today()}.csv`,
+        csv,
+        "text/csv;charset=utf-8",
+      );
+      return notify("Planilha Excel (.csv) exportada.");
+    }
+    const csv = buildReportCsv(
+      activeEntries,
+      vendors,
+      period,
+      today(),
+      supplyCategory,
+    );
+    const prefix =
+      supplyCategory === "water" ? "relatorio_agua_20l" : "relatorio_controle_gas";
     download(
       `${prefix}_${slug}_${today()}.csv`,
       csv,
@@ -705,12 +860,37 @@ export default function Home() {
   };
 
   const exportReportPdf = (period: PeriodOption) => {
+    if (category === "overview") {
+      const html = buildConsolidatedPrintableReportHtml(
+        consolidatedExpenses,
+        period,
+        today(),
+      );
+      printHtmlReport(html);
+      return notify("Abrindo relatório para salvar em PDF.");
+    }
+    if (category === "energy") {
+      const html = buildEnergyPrintableReportHtml(energyBills, period, today());
+      printHtmlReport(html);
+      return notify("Abrindo relatório para salvar em PDF.");
+    }
+    if (category === "car") {
+      const html = buildCarPrintableReportHtml(
+        carFuels,
+        carMaintenances,
+        period,
+        carProfile,
+        today(),
+      );
+      printHtmlReport(html);
+      return notify("Abrindo relatório para salvar em PDF.");
+    }
     const html = buildPrintableReportHtml(
       activeEntries,
       vendors,
       period,
       today(),
-      category,
+      supplyCategory,
     );
     printHtmlReport(html);
     notify("Abrindo relatório para salvar em PDF.");
@@ -742,9 +922,13 @@ export default function Home() {
     await saveWaterJugs(nextJugs);
   };
 
-  const handleResetWaterData = () => {
+  const handleResetAllState = () => {
     setWaterJugs(createDefaultWaterJugs());
     setWaterSwaps([]);
+    setEnergyProfile({ ...DEFAULT_ENERGY_PROFILE });
+    setCarProfile({ ...DEFAULT_CAR_PROFILE });
+    setEnergyReminder({ ...DEFAULT_ENERGY_REMINDER });
+    setCarReminder({ ...DEFAULT_CAR_REMINDER });
   };
 
   const openRefillPurchase = (jugIds: string[]) => {
@@ -752,7 +936,72 @@ export default function Home() {
     setTab("add");
   };
 
+  const openQuickAdd = (
+    targetCat: Exclude<AppCategory, "overview">,
+    mode?: CarAddMode,
+  ) => {
+    if (targetCat === "car" && mode) {
+      setCarAddMode(mode);
+    }
+    selectCategory(targetCat);
+    setTab("add");
+  };
+
+  const openCarAdd = (mode: CarAddMode) => {
+    setCarAddMode(mode);
+    setTab("add");
+  };
+
+  const openModuleVendors = (targetCat: Exclude<AppCategory, "overview">) => {
+    selectCategory(targetCat);
+    setTab("vendors");
+  };
+
   const downloadCalendarReminder = () => {
+    if (category === "energy") {
+      const ics = buildEnergyReminderIcs(
+        energyBills,
+        energyProfile,
+        energyReminder.leadDays,
+        today(),
+      );
+      if (!ics) {
+        return notify(
+          "Configure o vencimento ou registre uma conta para gerar o lembrete.",
+          true,
+        );
+      }
+      const nextDue =
+        estimateNextEnergyDueDate(energyBills, energyProfile, today()) ??
+        today();
+      download(
+        `lembrete_energia_${nextDue}.ics`,
+        ics,
+        "text/calendar;charset=utf-8",
+      );
+      return notify("Lembrete (.ics) pronto para adicionar ao calendário.");
+    }
+
+    if (category === "car") {
+      const ics = buildCarReminderIcs(
+        carMaintenances,
+        carReminder.leadDays,
+        today(),
+      );
+      if (!ics) {
+        return notify(
+          "Cadastre uma manutenção com próxima data prevista para gerar o lembrete.",
+          true,
+        );
+      }
+      download(
+        `lembrete_carro_${carReminderSummary.nextAlertDate ?? today()}.ics`,
+        ics,
+        "text/calendar;charset=utf-8",
+      );
+      return notify("Lembrete (.ics) pronto para adicionar ao calendário.");
+    }
+
     if (category === "water") {
       const ics = buildWaterReminderIcs(waterMetrics, waterReminder.leadDays);
       if (ics && waterMetrics.nextSwapEstimatedDate) {
@@ -783,8 +1032,8 @@ export default function Home() {
       return notify("Lembrete (.ics) pronto para adicionar ao calendário.");
     }
 
-    const forecast = computeGasForecast(activeEntries, today());
-    const ics = buildReminderIcs(forecast, activeReminder.leadDays, category);
+    const forecast = computeGasForecast(gasEntries, today());
+    const ics = buildReminderIcs(forecast, reminder.leadDays, "gas");
     if (!ics) {
       return notify(
         "Registre compras em pelo menos 2 datas para gerar um lembrete.",
@@ -805,16 +1054,23 @@ export default function Home() {
       JSON.stringify(
         {
           format: "meus-controles-backup",
-          version: 2,
+          version: 3,
           exportedAt: new Date().toISOString(),
           entries,
           vendors,
+          energyBills,
+          carFuels,
+          carMaintenances,
           settings: {
             theme,
             reminder,
             waterReminder,
             waterJugs,
             waterSwaps,
+            energyReminder,
+            energyProfile,
+            carReminder,
+            carProfile,
           },
         },
         null,
@@ -829,7 +1085,7 @@ export default function Home() {
       const isLegacy = data.format === "gastracker-backup" && data.version === 1;
       const isCurrent =
         data.format === "meus-controles-backup" &&
-        (data.version === 1 || data.version === 2);
+        (data.version === 1 || data.version === 2 || data.version === 3);
       if (
         (!isLegacy && !isCurrent) ||
         !Array.isArray(data.entries) ||
@@ -838,8 +1094,25 @@ export default function Home() {
         throw new Error();
       }
 
+      const importedEnergy: EnergyBill[] = Array.isArray(data.energyBills)
+        ? data.energyBills
+        : [];
+      const importedFuels: CarFuelEntry[] = Array.isArray(data.carFuels)
+        ? data.carFuels
+        : [];
+      const importedMaint: CarMaintenanceEntry[] = Array.isArray(
+        data.carMaintenances,
+      )
+        ? data.carMaintenances
+        : [];
+
+      const extraSummary =
+        importedEnergy.length + importedFuels.length + importedMaint.length > 0
+          ? `, ${importedEnergy.length} contas de energia, ${importedFuels.length} abastecimentos e ${importedMaint.length} manutenções`
+          : "";
+
       const confirmed = await iosConfirm(
-        `Restaurar ${data.entries.length} compras e ${data.vendors.length} fornecedores? Os dados atuais serão substituídos.`,
+        `Restaurar ${data.entries.length} compras, ${data.vendors.length} fornecedores${extraSummary}? Os dados atuais serão substituídos.`,
         true,
       );
       if (!confirmed) return;
@@ -850,12 +1123,55 @@ export default function Home() {
       const restoredSwaps = data.settings?.waterSwaps
         ? normalizeWaterSwaps(data.settings.waterSwaps)
         : [];
+      const restoredEnergyProfile = normalizeEnergyProfile(
+        data.settings?.energyProfile,
+      );
+      const restoredCarProfile = normalizeCarProfile(data.settings?.carProfile);
+      const restoredEnergyReminder: EnergyReminderSettings =
+        data.settings?.energyReminder &&
+        typeof data.settings.energyReminder.enabled === "boolean"
+          ? {
+              enabled: data.settings.energyReminder.enabled,
+              leadDays:
+                typeof data.settings.energyReminder.leadDays === "number"
+                  ? data.settings.energyReminder.leadDays
+                  : DEFAULT_ENERGY_REMINDER.leadDays,
+            }
+          : { ...DEFAULT_ENERGY_REMINDER };
+      const restoredCarReminder: CarReminderSettings =
+        data.settings?.carReminder &&
+        typeof data.settings.carReminder.enabled === "boolean"
+          ? {
+              enabled: data.settings.carReminder.enabled,
+              leadDays:
+                typeof data.settings.carReminder.leadDays === "number"
+                  ? data.settings.carReminder.leadDays
+                  : DEFAULT_CAR_REMINDER.leadDays,
+              leadKm:
+                typeof data.settings.carReminder.leadKm === "number"
+                  ? data.settings.carReminder.leadKm
+                  : DEFAULT_CAR_REMINDER.leadKm,
+            }
+          : { ...DEFAULT_CAR_REMINDER };
 
-      await db.replace(data.entries, data.vendors, {
-        ...data.settings,
-        waterJugs: restoredJugs,
-        waterSwaps: restoredSwaps,
-      });
+      await db.replace(
+        data.entries,
+        data.vendors,
+        {
+          ...data.settings,
+          waterJugs: restoredJugs,
+          waterSwaps: restoredSwaps,
+          energyProfile: restoredEnergyProfile,
+          carProfile: restoredCarProfile,
+          energyReminder: restoredEnergyReminder,
+          carReminder: restoredCarReminder,
+        },
+        {
+          energyBills: importedEnergy,
+          carFuels: importedFuels,
+          carMaintenances: importedMaint,
+        },
+      );
       if (
         data.settings?.theme === "auto" ||
         data.settings?.theme === "light" ||
@@ -889,6 +1205,10 @@ export default function Home() {
       }
       setWaterJugs(restoredJugs);
       setWaterSwaps(restoredSwaps);
+      setEnergyProfile(restoredEnergyProfile);
+      setCarProfile(restoredCarProfile);
+      setEnergyReminder(restoredEnergyReminder);
+      setCarReminder(restoredCarReminder);
       await refresh();
       notify("Backup restaurado com sucesso.");
     } catch {
@@ -908,6 +1228,24 @@ export default function Home() {
     settings: { full: "Ajustes", short: "Ajustes" },
   };
 
+  const tabAriaLabel = (t: Tab): string => {
+    if (category === "energy" && t === "vendors") return "Concessionária e Metas";
+    if (category === "car" && t === "vendors") return "Veículo, Postos e Oficinas";
+    if (category === "overview" && t === "vendors") return "Contatos e Locais";
+    if (category === "energy" && t === "add") return "Registrar conta de energia";
+    if (category === "car" && t === "add") return "Registrar no automóvel";
+    if (category === "overview" && t === "add") return "Novo registro";
+    return navLabels[t].full;
+  };
+
+  const headerSubtitle: Record<AppCategory, string> = {
+    overview: "Casa & Carro · Visão consolidada",
+    gas: "Gás · Controle do botijão",
+    water: "Água 20L · Controle de garrafões",
+    energy: "Energia · Contas e consumo kWh",
+    car: `${carProfile.name || "Automóvel"} · Combustível e manutenções`,
+  };
+
   return (
     <div className="app-shell" data-category={category}>
       <header>
@@ -917,11 +1255,7 @@ export default function Home() {
           </span>
           <div>
             <strong>Meus Controles</strong>
-            <small>
-              {category === "water"
-                ? "Água 20L · Controle de garrafões"
-                : "Gás · Controle do botijão"}
-            </small>
+            <small>{headerSubtitle[category]}</small>
           </div>
         </div>
         <span className="local-pill">● Dados neste aparelho</span>
@@ -933,6 +1267,23 @@ export default function Home() {
           role="tablist"
           aria-label="Selecionar controle"
         >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={category === "overview"}
+            className={
+              category === "overview"
+                ? "category-pill category-pill-overview active"
+                : "category-pill category-pill-overview"
+            }
+            onClick={() => selectCategory("overview")}
+          >
+            <CategoryIcon category="overview" size={16} />
+            <span>Geral</span>
+            {overviewAlerts.length > 0 && category !== "overview" && (
+              <i className="category-alert-dot" aria-label="Alertas ativos" />
+            )}
+          </button>
           <button
             type="button"
             role="tab"
@@ -962,8 +1313,42 @@ export default function Home() {
             onClick={() => selectCategory("water")}
           >
             <CategoryIcon category="water" size={16} />
-            <span>Água 20L</span>
+            <span>Água</span>
             {waterReminderAlert && category !== "water" && (
+              <i className="category-alert-dot" aria-label="Lembrete ativo" />
+            )}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={category === "energy"}
+            className={
+              category === "energy"
+                ? "category-pill category-pill-energy active"
+                : "category-pill category-pill-energy"
+            }
+            onClick={() => selectCategory("energy")}
+          >
+            <CategoryIcon category="energy" size={16} />
+            <span>Energia</span>
+            {energyReminderAlert && category !== "energy" && (
+              <i className="category-alert-dot" aria-label="Lembrete ativo" />
+            )}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={category === "car"}
+            className={
+              category === "car"
+                ? "category-pill category-pill-car active"
+                : "category-pill category-pill-car"
+            }
+            onClick={() => selectCategory("car")}
+          >
+            <CategoryIcon category="car" size={16} />
+            <span>Carro</span>
+            {carReminderAlert && category !== "car" && (
               <i className="category-alert-dot" aria-label="Lembrete ativo" />
             )}
           </button>
@@ -971,7 +1356,32 @@ export default function Home() {
 
         <Message text={message} error={error} />
         {tab === "dashboard" &&
-          (category === "water" ? (
+          (category === "overview" ? (
+            <OverviewDashboard
+              expenses={consolidatedExpenses}
+              alerts={overviewAlerts}
+              onSelectCategory={selectCategory}
+              onQuickAdd={openQuickAdd}
+            />
+          ) : category === "energy" ? (
+            <EnergyDashboard
+              bills={energyBills}
+              profile={energyProfile}
+              reminder={energyReminder}
+              onTogglePaid={toggleEnergyBillPaid}
+              onNavigate={setTab}
+              onDownloadCalendar={downloadCalendarReminder}
+            />
+          ) : category === "car" ? (
+            <CarDashboard
+              fuels={carFuels}
+              maintenances={carMaintenances}
+              profile={carProfile}
+              reminder={carReminder}
+              onStartAdd={openCarAdd}
+              onDownloadCalendar={downloadCalendarReminder}
+            />
+          ) : category === "water" ? (
             <WaterDashboard
               jugs={waterJugs}
               swaps={waterSwaps}
@@ -989,71 +1399,143 @@ export default function Home() {
             />
           ) : (
             <Dashboard
-              category={category}
+              category={supplyCategory}
               entries={activeEntries}
               reminder={activeReminder}
               onNavigate={setTab}
               onDownloadCalendar={downloadCalendarReminder}
             />
           ))}
-        {tab === "add" && (
-          <Add
-            key={`add-${category}-${preselectedRefillJugIds.join(",")}`}
-            category={category}
-            entries={activeEntries}
-            vendors={vendors}
-            waterJugs={waterJugs}
-            initialSelectedJugIds={preselectedRefillJugIds}
-            onClearPreselectedJugs={() => setPreselectedRefillJugIds([])}
-            onRefillJugs={handleRefillEmptyJugs}
-            refresh={refresh}
-            notify={notify}
-          />
-        )}
-        {tab === "history" && (
-          <History
-            key={`history-${category}`}
-            category={category}
-            entries={activeEntries}
-            vendors={vendors}
-            waterSwaps={waterSwaps}
-            onSaveWaterSwaps={saveWaterSwaps}
-            refresh={refresh}
-            notify={notify}
-            onExportCsv={exportReportCsv}
-            onExportPdf={exportReportPdf}
-          />
-        )}
-        {tab === "vendors" && (
-          <Vendors
-            key={`vendors-${category}`}
-            category={category}
-            entries={entries}
-            vendors={vendors}
-            refresh={refresh}
-            notify={notify}
-          />
-        )}
+        {tab === "add" &&
+          (category === "overview" ? (
+            <OverviewQuickAdd onQuickAdd={openQuickAdd} />
+          ) : category === "energy" ? (
+            <EnergyAdd
+              bills={energyBills}
+              profile={energyProfile}
+              refresh={refresh}
+              notify={notify}
+            />
+          ) : category === "car" ? (
+            <CarAdd
+              key={`car-add-${carAddMode}`}
+              initialMode={carAddMode}
+              fuels={carFuels}
+              maintenances={carMaintenances}
+              profile={carProfile}
+              refresh={refresh}
+              notify={notify}
+            />
+          ) : (
+            <Add
+              key={`add-${supplyCategory}-${preselectedRefillJugIds.join(",")}`}
+              category={supplyCategory}
+              entries={activeEntries}
+              vendors={vendors}
+              waterJugs={waterJugs}
+              initialSelectedJugIds={preselectedRefillJugIds}
+              onClearPreselectedJugs={() => setPreselectedRefillJugIds([])}
+              onRefillJugs={handleRefillEmptyJugs}
+              refresh={refresh}
+              notify={notify}
+            />
+          ))}
+        {tab === "history" &&
+          (category === "overview" ? (
+            <OverviewHistory
+              expenses={consolidatedExpenses}
+              onExportCsv={exportReportCsv}
+              onExportPdf={exportReportPdf}
+            />
+          ) : category === "energy" ? (
+            <EnergyHistory
+              bills={energyBills}
+              onTogglePaid={toggleEnergyBillPaid}
+              refresh={refresh}
+              notify={notify}
+              onExportCsv={exportReportCsv}
+              onExportPdf={exportReportPdf}
+            />
+          ) : category === "car" ? (
+            <CarHistory
+              fuels={carFuels}
+              maintenances={carMaintenances}
+              refresh={refresh}
+              notify={notify}
+              onExportCsv={exportReportCsv}
+              onExportPdf={exportReportPdf}
+            />
+          ) : (
+            <History
+              key={`history-${supplyCategory}`}
+              category={supplyCategory}
+              entries={activeEntries}
+              vendors={vendors}
+              waterSwaps={waterSwaps}
+              onSaveWaterSwaps={saveWaterSwaps}
+              refresh={refresh}
+              notify={notify}
+              onExportCsv={exportReportCsv}
+              onExportPdf={exportReportPdf}
+            />
+          ))}
+        {tab === "vendors" &&
+          (category === "overview" ? (
+            <OverviewPlaces
+              vendorCount={vendors.length}
+              energyProfile={energyProfile}
+              carProfile={carProfile}
+              onOpenModuleVendors={openModuleVendors}
+            />
+          ) : category === "energy" ? (
+            <EnergyProviderView
+              bills={energyBills}
+              profile={energyProfile}
+              onSaveProfile={saveEnergyProfile}
+              notify={notify}
+            />
+          ) : category === "car" ? (
+            <CarPlacesView
+              fuels={carFuels}
+              maintenances={carMaintenances}
+              profile={carProfile}
+              onSaveProfile={saveCarProfile}
+              notify={notify}
+            />
+          ) : (
+            <Vendors
+              key={`vendors-${supplyCategory}`}
+              category={supplyCategory}
+              entries={entries}
+              vendors={vendors}
+              refresh={refresh}
+              notify={notify}
+            />
+          ))}
         {tab === "settings" && (
           <Settings
             category={category}
             allEntries={entries}
             entries={activeEntries}
-            vendors={vendors}
-            waterJugs={waterJugs}
-            waterSwaps={waterSwaps}
+            energyBills={energyBills}
+            energyProfile={energyProfile}
+            energyReminder={energyReminder}
+            carFuels={carFuels}
+            carMaintenances={carMaintenances}
+            carReminder={carReminder}
+            setCarReminder={saveCarReminder}
             waterMetrics={waterMetrics}
             waterReminderEval={waterReminderEval}
             theme={theme}
             setTheme={saveTheme}
-            reminder={activeReminder}
+            reminder={category === "energy" ? energyReminder : activeReminder}
             setReminder={saveReminder}
             onDownloadCalendar={downloadCalendarReminder}
             onExportCsv={exportReportCsv}
             onExportPdf={exportReportPdf}
             exportJson={exportJson}
             importRef={importRef}
-            onResetWaterData={handleResetWaterData}
+            onResetAllState={handleResetAllState}
             notify={notify}
             refresh={refresh}
           />
@@ -1066,9 +1548,9 @@ export default function Home() {
             <button
               key={t}
               type="button"
-              aria-label={navLabels[t].full}
+              aria-label={tabAriaLabel(t)}
               aria-current={tab === t ? "page" : undefined}
-              title={navLabels[t].full}
+              title={tabAriaLabel(t)}
               className={tab === t ? "selected" : ""}
               onClick={() => setTab(t)}
             >
@@ -3970,9 +4452,13 @@ function Settings({
   category,
   allEntries,
   entries,
-  vendors,
-  waterJugs,
-  waterSwaps,
+  energyBills,
+  energyProfile,
+  energyReminder,
+  carFuels,
+  carMaintenances,
+  carReminder,
+  setCarReminder,
   waterMetrics,
   waterReminderEval,
   theme,
@@ -3984,16 +4470,20 @@ function Settings({
   onExportPdf,
   exportJson,
   importRef,
-  onResetWaterData,
+  onResetAllState,
   notify,
   refresh,
 }: {
-  category: SupplyCategory;
+  category: AppCategory;
   allEntries: Entry[];
   entries: Entry[];
-  vendors: Vendor[];
-  waterJugs: WaterJug[];
-  waterSwaps: WaterSwapEvent[];
+  energyBills: EnergyBill[];
+  energyProfile: EnergyProfile;
+  energyReminder: EnergyReminderSettings;
+  carFuels: CarFuelEntry[];
+  carMaintenances: CarMaintenanceEntry[];
+  carReminder: CarReminderSettings;
+  setCarReminder: (r: CarReminderSettings) => Promise<void>;
   waterMetrics: WaterConsumptionMetrics;
   waterReminderEval: ReminderEvaluation;
   theme: Theme;
@@ -4005,11 +4495,15 @@ function Settings({
   onExportPdf: (period: PeriodOption) => void;
   exportJson: () => void;
   importRef: React.RefObject<HTMLInputElement | null>;
-  onResetWaterData: () => void;
+  onResetAllState: () => void;
   notify: (s: string, e?: boolean) => void;
   refresh: () => Promise<void>;
 }) {
   const isWater = category === "water";
+  const isEnergy = category === "energy";
+  const isCar = category === "car";
+  const isOverview = category === "overview";
+  const supplyCategory: SupplyCategory = isWater ? "water" : "gas";
   const [reportPeriod, setReportPeriod] = useState<PeriodOption>("Tudo");
   const [notifPerm, setNotifPerm] = useState<string>(() =>
     typeof window !== "undefined" && "Notification" in window
@@ -4019,15 +4513,47 @@ function Settings({
 
   const forecast = useMemo(() => computeGasForecast(entries, today()), [entries]);
   const gasReminderEval = useMemo(
-    () => evaluateReminder(forecast, reminder, category),
-    [forecast, reminder, category],
+    () => evaluateReminder(forecast, reminder, supplyCategory),
+    [forecast, reminder, supplyCategory],
   );
-  const nextEstimatedDate = isWater
-    ? (waterMetrics.nextSwapEstimatedDate ?? forecast.nextEstimatedDate)
-    : forecast.nextEstimatedDate;
-  const activeReminderDate = isWater
-    ? (waterReminderEval.reminderDate ?? gasReminderEval.reminderDate)
-    : gasReminderEval.reminderDate;
+  const energyNextDue = useMemo(
+    () => estimateNextEnergyDueDate(energyBills, energyProfile, today()),
+    [energyBills, energyProfile],
+  );
+  const energyEval = useMemo(
+    () =>
+      evaluateEnergyReminder(energyBills, energyProfile, energyReminder, today()),
+    [energyBills, energyProfile, energyReminder],
+  );
+  const carOdo = useMemo(
+    () => computeCurrentOdometer(carFuels, carMaintenances),
+    [carFuels, carMaintenances],
+  );
+  const carEval = useMemo(
+    () =>
+      evaluateCarMaintenanceReminders(
+        carMaintenances,
+        carOdo,
+        carReminder,
+        today(),
+      ),
+    [carMaintenances, carOdo, carReminder],
+  );
+
+  const nextEstimatedDate = isEnergy
+    ? energyNextDue
+    : isCar
+      ? carEval.nextAlertDate
+      : isWater
+        ? (waterMetrics.nextSwapEstimatedDate ?? forecast.nextEstimatedDate)
+        : forecast.nextEstimatedDate;
+  const activeReminderDate = isEnergy
+    ? energyEval.reminderDate
+    : isCar
+      ? carEval.nextAlertDate
+      : isWater
+        ? (waterReminderEval.reminderDate ?? gasReminderEval.reminderDate)
+        : gasReminderEval.reminderDate;
 
   const gasCount = useMemo(
     () => filterEntriesByCategory(allEntries, "gas").length,
@@ -4038,12 +4564,24 @@ function Settings({
     [allEntries],
   );
 
-  const leadOptions = isWater
-    ? WATER_REMINDER_LEAD_OPTIONS
-    : REMINDER_LEAD_OPTIONS;
-  const leadLabels: Record<string, string> = isWater
-    ? { "1": "1d", "2": "2d", "3": "3d", "5": "5d", "7": "7d" }
-    : { "3": "3d", "5": "5d", "7": "7d", "10": "10d", "15": "15d" };
+  const leadOptions = isEnergy
+    ? ENERGY_REMINDER_LEAD_OPTIONS
+    : isWater
+      ? WATER_REMINDER_LEAD_OPTIONS
+      : REMINDER_LEAD_OPTIONS;
+  const leadLabels: Record<string, string> = isEnergy
+    ? { "1": "1d", "3": "3d", "5": "5d", "7": "7d", "10": "10d" }
+    : isWater
+      ? { "1": "1d", "2": "2d", "3": "3d", "5": "5d", "7": "7d" }
+      : { "3": "3d", "5": "5d", "7": "7d", "10": "10d", "15": "15d" };
+
+  const reportCategoryLabel: Record<AppCategory, string> = {
+    overview: "CONSOLIDADO CASA + CARRO",
+    gas: "GÁS",
+    water: "ÁGUA 20L",
+    energy: "ENERGIA",
+    car: "AUTOMÓVEL",
+  };
 
   const requestNotifications = async () => {
     if (typeof window === "undefined" || !("Notification" in window)) {
@@ -4063,16 +4601,25 @@ function Settings({
 
   const clear = async () => {
     const confirmed = await iosConfirm(
-      "Apagar permanentemente todas as compras, trocas de garrafões e fornecedores deste aparelho?",
+      "Apagar permanentemente todas as compras, trocas de água, contas de energia, abastecimentos, manutenções e fornecedores deste aparelho?",
       true,
     );
     if (!confirmed) return;
 
-    await db.replace([], [], {
-      waterJugs: createDefaultWaterJugs(),
-      waterSwaps: [],
-    });
-    onResetWaterData();
+    await db.replace(
+      [],
+      [],
+      {
+        waterJugs: createDefaultWaterJugs(),
+        waterSwaps: [],
+        energyProfile: { ...DEFAULT_ENERGY_PROFILE },
+        carProfile: { ...DEFAULT_CAR_PROFILE },
+        energyReminder: { ...DEFAULT_ENERGY_REMINDER },
+        carReminder: { ...DEFAULT_CAR_REMINDER },
+      },
+      { energyBills: [], carFuels: [], carMaintenances: [] },
+    );
+    onResetAllState();
     await refresh();
     notify("Todos os dados foram removidos.");
   };
@@ -4096,89 +4643,196 @@ function Settings({
         />
       </article>
 
-      <h2 className="section-title">
-        LEMBRETES DE REPOSIÇÃO ({isWater ? "ÁGUA 20L" : "GÁS"})
-      </h2>
-      <article className="panel reminder-settings">
-        <div className="setting">
-          <div>
-            <strong>Lembrete antes da previsão</strong>
-            <span>
-              {isWater
-                ? "Avisa no aplicativo quando a água 20L estiver perto do fim"
-                : "Avisa no aplicativo quando o botijão estiver perto do fim"}
-            </span>
-          </div>
-          <Chips
-            values={["on", "off"]}
-            value={reminder.enabled ? "on" : "off"}
-            onChange={(v) =>
-              setReminder({ ...reminder, enabled: v === "on" })
-            }
-            labels={{ on: "Ativado", off: "Desativado" }}
-          />
-        </div>
-
-        {reminder.enabled && (
-          <>
+      {isCar ? (
+        <>
+          <h2 className="section-title">LEMBRETES DE MANUTENÇÃO (AUTOMÓVEL)</h2>
+          <article className="panel reminder-settings">
             <div className="setting">
               <div>
-                <strong>Antecedência do aviso</strong>
-                <span>Quantos dias antes da data estimada</span>
+                <strong>Alertas de revisão e vencimentos</strong>
+                <span>Avisa por data ou quilometragem antes da próxima manutenção</span>
               </div>
               <Chips
-                values={leadOptions}
-                value={String(reminder.leadDays)}
+                values={["on", "off"]}
+                value={carReminder.enabled ? "on" : "off"}
                 onChange={(v) =>
-                  setReminder({ ...reminder, leadDays: Number(v) })
+                  setCarReminder({ ...carReminder, enabled: v === "on" })
                 }
-                labels={leadLabels}
+                labels={{ on: "Ativado", off: "Desativado" }}
               />
             </div>
 
-            <div className="reminder-platform-box">
-              <div className="reminder-platform-actions">
-                <button
-                  type="button"
-                  className="secondary-btn"
-                  disabled={!nextEstimatedDate}
-                  onClick={onDownloadCalendar}
-                >
-                  Adicionar ao calendário (.ics)
-                </button>
-                {notifPerm !== "unsupported" && notifPerm !== "granted" && (
-                  <button
-                    type="button"
-                    className="secondary-btn"
-                    onClick={requestNotifications}
-                  >
-                    Autorizar notificação do navegador
-                  </button>
-                )}
+            {carReminder.enabled && (
+              <>
+                <div className="setting">
+                  <div>
+                    <strong>Antecedência por data</strong>
+                    <span>Dias antes da próxima data cadastrada</span>
+                  </div>
+                  <Chips
+                    values={CAR_REMINDER_DAY_OPTIONS}
+                    value={String(carReminder.leadDays)}
+                    onChange={(v) =>
+                      setCarReminder({ ...carReminder, leadDays: Number(v) })
+                    }
+                    labels={{ "7": "7d", "15": "15d", "30": "30d", "60": "60d" }}
+                  />
+                </div>
+
+                <div className="setting">
+                  <div>
+                    <strong>Antecedência por quilometragem</strong>
+                    <span>Quilômetros antes da meta de revisão</span>
+                  </div>
+                  <Chips
+                    values={CAR_REMINDER_KM_OPTIONS}
+                    value={String(carReminder.leadKm)}
+                    onChange={(v) =>
+                      setCarReminder({ ...carReminder, leadKm: Number(v) })
+                    }
+                    labels={{
+                      "300": "300 km",
+                      "500": "500 km",
+                      "1000": "1.000 km",
+                      "2000": "2.000 km",
+                    }}
+                  />
+                </div>
+
+                <div className="reminder-platform-box">
+                  <div className="reminder-platform-actions">
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      disabled={!nextEstimatedDate}
+                      onClick={onDownloadCalendar}
+                    >
+                      Adicionar ao calendário (.ics)
+                    </button>
+                    {notifPerm !== "unsupported" && notifPerm !== "granted" && (
+                      <button
+                        type="button"
+                        className="secondary-btn"
+                        onClick={requestNotifications}
+                      >
+                        Autorizar notificação do navegador
+                      </button>
+                    )}
+                  </div>
+                  <small>
+                    {nextEstimatedDate
+                      ? `Próxima data agendada de manutenção: ${brDate(nextEstimatedDate)}. `
+                      : "Informe a próxima data ou km ao cadastrar uma manutenção para ativar alertas automáticos. "}
+                    Adicione ao calendário (.ics) para receber alertas mesmo com o app fechado.
+                  </small>
+                </div>
+              </>
+            )}
+          </article>
+        </>
+      ) : (
+        <>
+          <h2 className="section-title">
+            {isEnergy
+              ? "LEMBRETES DE VENCIMENTO (ENERGIA)"
+              : isOverview
+                ? "LEMBRETES DE REPOSIÇÃO (GÁS)"
+                : `LEMBRETES DE REPOSIÇÃO (${isWater ? "ÁGUA 20L" : "GÁS"})`}
+          </h2>
+          <article className="panel reminder-settings">
+            <div className="setting">
+              <div>
+                <strong>
+                  {isEnergy
+                    ? "Lembrete de vencimento da fatura"
+                    : "Lembrete antes da previsão"}
+                </strong>
+                <span>
+                  {isEnergy
+                    ? "Avisa quando a conta de energia estiver próxima do vencimento"
+                    : isWater
+                      ? "Avisa no aplicativo quando a água 20L estiver perto do fim"
+                      : "Avisa no aplicativo quando o botijão estiver perto do fim"}
+                </span>
               </div>
-              <small>
-                {nextEstimatedDate && activeReminderDate
-                  ? `Próximo lembrete previsto: ${brDate(activeReminderDate)} (previsão em ${brDate(nextEstimatedDate)}). `
-                  : isWater
-                    ? "Registre trocas ou compras em pelo menos 2 datas para calcular o próximo lembrete. "
-                    : "Registre compras em pelo menos 2 datas para calcular o próximo lembrete. "}
-                Em PWAs locais sem servidor, alertas com o app fechado funcionam adicionando o evento (.ics) ao calendário do celular.
-                {notifPerm === "granted" &&
-                  " Notificações do navegador estão autorizadas ao abrir o app."}
-              </small>
+              <Chips
+                values={["on", "off"]}
+                value={reminder.enabled ? "on" : "off"}
+                onChange={(v) =>
+                  setReminder({ ...reminder, enabled: v === "on" })
+                }
+                labels={{ on: "Ativado", off: "Desativado" }}
+              />
             </div>
-          </>
-        )}
-      </article>
+
+            {reminder.enabled && (
+              <>
+                <div className="setting">
+                  <div>
+                    <strong>Antecedência do aviso</strong>
+                    <span>
+                      {isEnergy
+                        ? "Quantos dias antes do vencimento"
+                        : "Quantos dias antes da data estimada"}
+                    </span>
+                  </div>
+                  <Chips
+                    values={leadOptions}
+                    value={String(reminder.leadDays)}
+                    onChange={(v) =>
+                      setReminder({ ...reminder, leadDays: Number(v) })
+                    }
+                    labels={leadLabels}
+                  />
+                </div>
+
+                <div className="reminder-platform-box">
+                  <div className="reminder-platform-actions">
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      disabled={!nextEstimatedDate}
+                      onClick={onDownloadCalendar}
+                    >
+                      Adicionar ao calendário (.ics)
+                    </button>
+                    {notifPerm !== "unsupported" && notifPerm !== "granted" && (
+                      <button
+                        type="button"
+                        className="secondary-btn"
+                        onClick={requestNotifications}
+                      >
+                        Autorizar notificação do navegador
+                      </button>
+                    )}
+                  </div>
+                  <small>
+                    {nextEstimatedDate && activeReminderDate
+                      ? `Próximo lembrete previsto: ${brDate(activeReminderDate)} (previsão em ${brDate(nextEstimatedDate)}). `
+                      : isEnergy
+                        ? "Registre faturas ou configure o dia de vencimento na aba Concessionária. "
+                        : isWater
+                          ? "Registre trocas ou compras em pelo menos 2 datas para calcular o próximo lembrete. "
+                          : "Registre compras em pelo menos 2 datas para calcular o próximo lembrete. "}
+                    Em PWAs locais sem servidor, alertas com o app fechado funcionam adicionando o evento (.ics) ao calendário do celular.
+                    {notifPerm === "granted" &&
+                      " Notificações do navegador estão autorizadas ao abrir o app."}
+                  </small>
+                </div>
+              </>
+            )}
+          </article>
+        </>
+      )}
 
       <h2 className="section-title">
-        RELATÓRIOS ({isWater ? "ÁGUA 20L" : "GÁS"})
+        RELATÓRIOS ({reportCategoryLabel[category]})
       </h2>
       <article className="panel report-settings">
         <div className="setting">
           <div>
             <strong>Período do relatório</strong>
-            <span>Filtra compras, fornecedores e estatísticas</span>
+            <span>Filtra lançamentos e estatísticas do módulo ativo</span>
           </div>
           <Chips
             values={["6 meses", "1 ano", "Tudo"]}
@@ -4220,9 +4874,7 @@ function Settings({
           <div>
             <strong>Salvar backup JSON</strong>
             <span>
-              {waterCount > 0 || waterSwaps.length > 0
-                ? `${gasCount} gás · ${waterCount} água · ${waterJugs.length} garrafões · ${waterSwaps.length} trocas`
-                : `${allEntries.length} compras · ${waterJugs.length} garrafões · ${vendors.length} fornecedores`}
+              {`${gasCount} gás · ${waterCount} água · ${energyBills.length} energia · ${carFuels.length} abast. · ${carMaintenances.length} manut.`}
             </span>
           </div>
         </button>
@@ -4247,7 +4899,9 @@ function Settings({
         </span>
         <div>
           <strong>Meus Controles</strong>
-          <span>Gás & Água 20L · PWA local e offline · Versão 1.2.0</span>
+          <span>
+            Casa & Carro · Gás, Água 20L, Energia e Automóvel · Versão 2.0.0
+          </span>
         </div>
       </article>
 

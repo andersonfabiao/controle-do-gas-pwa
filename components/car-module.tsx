@@ -1,0 +1,1684 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import {
+  computeCarFuelMetrics,
+  computeCarMaintenanceMetrics,
+  computeCurrentOdometer,
+  evaluateCarMaintenanceReminders,
+  filterCarItemsByPeriod,
+  FUEL_TYPE_LABELS,
+  FUEL_UNIT_LABELS,
+  MAINTENANCE_CATEGORY_LABELS,
+  sanitizeAndSortCarFuels,
+  sanitizeAndSortCarMaintenances,
+  type CarFuelEntry,
+  type CarMaintenanceEntry,
+  type CarProfile,
+  type CarReminderSettings,
+  type FuelType,
+  type MaintenanceCategory,
+} from "@/lib/car-metrics";
+import { getTodayIso, isValidIsoDate, type PeriodOption } from "@/lib/gas-metrics";
+import {
+  brDate,
+  brl,
+  fmtDecimal,
+  fmtInt,
+  iosConfirm,
+  MODES,
+  shortBrDate,
+} from "@/lib/format";
+import { db } from "@/lib/storage";
+import {
+  Chips,
+  Empty,
+  TrendLineChart,
+  usePeriodSwipe,
+} from "@/components/ui-primitives";
+
+export type CarAddMode = "fuel" | "maintenance";
+
+const FUEL_TYPES: FuelType[] = [
+  "gasolina",
+  "gasolina_aditivada",
+  "etanol",
+  "diesel",
+  "gnv",
+  "eletrico",
+];
+
+const MAINTENANCE_CATEGORIES: MaintenanceCategory[] = [
+  "oleo",
+  "revisao",
+  "pneus",
+  "freios",
+  "bateria",
+  "ipva",
+  "seguro",
+  "licenciamento",
+  "estetica",
+  "outros",
+];
+
+function addMonthsIso(iso: string, months: number): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  const dt = new Date(y, m - 1 + months, d);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+}
+
+export function CarDashboard({
+  fuels,
+  maintenances,
+  profile,
+  reminder,
+  onStartAdd,
+  onDownloadCalendar,
+}: {
+  fuels: CarFuelEntry[];
+  maintenances: CarMaintenanceEntry[];
+  profile: CarProfile;
+  reminder: CarReminderSettings;
+  onStartAdd: (mode: CarAddMode) => void;
+  onDownloadCalendar: () => void;
+}) {
+  const [period, setPeriod] = useState<PeriodOption>("6 meses");
+  const [chartMode, setChartMode] = useState<"kml" | "price">("kml");
+  const swipeHandlers = usePeriodSwipe(period, setPeriod);
+
+  const todayIso = getTodayIso();
+  const currentOdometer = useMemo(
+    () => computeCurrentOdometer(fuels, maintenances),
+    [fuels, maintenances],
+  );
+  const fuelMetrics = useMemo(
+    () => computeCarFuelMetrics(fuels, period, todayIso),
+    [fuels, period, todayIso],
+  );
+  const maintMetrics = useMemo(
+    () => computeCarMaintenanceMetrics(maintenances, period, todayIso),
+    [maintenances, period, todayIso],
+  );
+  const reminderSummary = useMemo(
+    () =>
+      evaluateCarMaintenanceReminders(
+        maintenances,
+        currentOdometer,
+        reminder,
+        todayIso,
+      ),
+    [maintenances, currentOdometer, reminder, todayIso],
+  );
+
+  const totalCarSpent = fuelMetrics.totalSpent + maintMetrics.totalSpent;
+  const hasAnyData = fuels.length > 0 || maintenances.length > 0;
+
+  const filteredFuels = useMemo(
+    () =>
+      filterCarItemsByPeriod(sanitizeAndSortCarFuels(fuels), period, todayIso),
+    [fuels, period, todayIso],
+  );
+
+  const chartPoints = useMemo(() => {
+    if (chartMode === "kml") {
+      return fuelMetrics.segments.map((seg, i) => ({
+        key: `${seg.entryId ?? seg.date}-${i}`,
+        label: shortBrDate(seg.date),
+        value: seg.kmPerLiter,
+        sublabel: `${seg.kmDriven} km · ${FUEL_TYPE_LABELS[seg.fuelType]}`,
+      }));
+    }
+    return filteredFuels.map((f, i) => ({
+      key: `${f.id ?? f.date}-${i}`,
+      label: shortBrDate(f.date),
+      value: f.pricePerLiter,
+      sublabel: `${FUEL_TYPE_LABELS[f.fuelType]}${f.station ? ` · ${f.station}` : ""}`,
+    }));
+  }, [chartMode, fuelMetrics.segments, filteredFuels]);
+
+  return (
+    <section className="dashboard car-dashboard" {...swipeHandlers}>
+      <div className="title-row">
+        <div>
+          <h1>{profile.name || "Automóvel"}</h1>
+          <p>
+            {[
+              profile.plate || null,
+              profile.year || null,
+              "Abastecimentos, consumo e manutenções",
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+        </div>
+        <div className="period-control">
+          <Chips
+            values={["6 meses", "1 ano", "Tudo"]}
+            value={period}
+            onChange={(v) => setPeriod(v as PeriodOption)}
+          />
+          <span className="swipe-hint">Deslize para trocar o período</span>
+        </div>
+      </div>
+
+      {reminderSummary.active && (
+        <article
+          className={`reminder-banner reminder-${reminderSummary.level}`}
+          role="status"
+        >
+          <div>
+            <strong>🔧 {reminderSummary.title}</strong>
+            <p>{reminderSummary.detail}</p>
+            {reminderSummary.alerts.length > 1 && (
+              <ul className="car-alert-list">
+                {reminderSummary.alerts.slice(0, 3).map((a, idx) => (
+                  <li key={`${a.entry.id ?? idx}`}>
+                    <b>{a.title}:</b> {a.detail}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <div className="reminder-actions">
+            <button
+              type="button"
+              className="reminder-cta"
+              onClick={() => onStartAdd("maintenance")}
+            >
+              Registrar serviço
+            </button>
+            <button type="button" onClick={onDownloadCalendar}>
+              Calendário (.ics)
+            </button>
+          </div>
+        </article>
+      )}
+
+      {!hasAnyData ? (
+        <Empty
+          icon="🚗"
+          title="Nenhum registro do automóvel ainda."
+          text="Registre abastecimentos para calcular km/L e custo por km, ou cadastre manutenções como troca de óleo, revisão, IPVA e seguro."
+          actionLabel="Registrar primeiro abastecimento"
+          onAction={() => onStartAdd("fuel")}
+        />
+      ) : (
+        <>
+          <article className="panel car-hero-card">
+            <div className="car-hero-top">
+              <div>
+                <span className="eyebrow">PAINEL DO VEÍCULO</span>
+                <strong className="car-hero-odo">
+                  {currentOdometer !== null
+                    ? `${fmtInt(currentOdometer)} km`
+                    : "Odômetro não informado"}
+                </strong>
+                <p className="car-hero-sub">
+                  {fuelMetrics.averageKmPerLiter !== null
+                    ? `Média ${fmtDecimal(fuelMetrics.averageKmPerLiter, 1)} km/L`
+                    : "Registre 2 tanques cheios para ver km/L"}
+                  {fuelMetrics.averageCostPerKm !== null
+                    ? ` · ${brl(fuelMetrics.averageCostPerKm)}/km`
+                    : ""}
+                </p>
+              </div>
+              <div className="car-hero-actions">
+                <button
+                  type="button"
+                  className="primary car-quick-btn"
+                  onClick={() => onStartAdd("fuel")}
+                >
+                  + Abastecer
+                </button>
+                <button
+                  type="button"
+                  className="secondary-btn car-quick-btn"
+                  onClick={() => onStartAdd("maintenance")}
+                >
+                  + Manutenção
+                </button>
+              </div>
+            </div>
+          </article>
+
+          <div className="cards">
+            <article className="kpi">
+              <span>Total no carro</span>
+              <strong>{brl(totalCarSpent)}</strong>
+              <small>
+                {fuelMetrics.count} abast. · {maintMetrics.count} manut.
+              </small>
+            </article>
+
+            <article className="kpi">
+              <span>Combustível</span>
+              <strong>{brl(fuelMetrics.totalSpent)}</strong>
+              <small>
+                {fuelMetrics.totalLiters > 0
+                  ? `${fmtDecimal(fuelMetrics.totalLiters, 1)} L no período`
+                  : "sem abastecimentos"}
+              </small>
+            </article>
+
+            <article className="kpi">
+              <span>Manutenções</span>
+              <strong>{brl(maintMetrics.totalSpent)}</strong>
+              <small>
+                {maintMetrics.lastMaintenance
+                  ? `última: ${maintMetrics.lastMaintenance.title}`
+                  : "sem manutenções"}
+              </small>
+            </article>
+
+            <article className="kpi">
+              <span>Consumo médio</span>
+              <strong>
+                {fuelMetrics.averageKmPerLiter !== null
+                  ? `${fmtDecimal(fuelMetrics.averageKmPerLiter, 1)} km/L`
+                  : "—"}
+              </strong>
+              <small>
+                {fuelMetrics.bestKmPerLiter !== null
+                  ? `melhor: ${fmtDecimal(fuelMetrics.bestKmPerLiter, 1)} km/L`
+                  : "use tanque cheio"}
+              </small>
+            </article>
+
+            <article className="kpi">
+              <span>Custo por km</span>
+              <strong>
+                {fuelMetrics.averageCostPerKm !== null
+                  ? brl(fuelMetrics.averageCostPerKm)
+                  : "—"}
+              </strong>
+              <small>
+                {fuelMetrics.totalKmTracked > 0
+                  ? `${fmtInt(fuelMetrics.totalKmTracked)} km medidos`
+                  : "medido entre tanques cheios"}
+              </small>
+            </article>
+
+            <article className="kpi">
+              <span>Preço médio / L</span>
+              <strong>
+                {fuelMetrics.averagePricePerLiter !== null
+                  ? brl(fuelMetrics.averagePricePerLiter)
+                  : "—"}
+              </strong>
+              <small>
+                {fuelMetrics.lastFuel
+                  ? `último: ${brl(fuelMetrics.lastFuel.pricePerLiter)}`
+                  : "sem abastecimentos"}
+              </small>
+            </article>
+          </div>
+
+          {fuelMetrics.ethanolVsGasoline && (
+            <article className="savings-card">
+              <div className="savings-head">
+                <div>
+                  <span className="eyebrow">ETANOL VS. GASOLINA</span>
+                  <strong>
+                    {fuelMetrics.ethanolVsGasoline.recommended === "etanol"
+                      ? "Etanol está compensando mais"
+                      : fuelMetrics.ethanolVsGasoline.recommended === "gasolina"
+                        ? "Gasolina está compensando mais"
+                        : "Praticamente empatados"}
+                  </strong>
+                </div>
+                <span className="savings-badge savings-badge-saved">
+                  {Math.round(fuelMetrics.ethanolVsGasoline.priceRatio * 100)}%
+                </span>
+              </div>
+              <div className="savings-compare">
+                <div>
+                  <span>Última Gasolina</span>
+                  <b>{brl(fuelMetrics.ethanolVsGasoline.gasolinePrice)}/L</b>
+                  <small>
+                    {fuelMetrics.ethanolVsGasoline.gasolineKmPerLiter !== null
+                      ? `${fmtDecimal(fuelMetrics.ethanolVsGasoline.gasolineKmPerLiter, 1)} km/L real`
+                      : "referência"}
+                  </small>
+                </div>
+                <div>
+                  <span>Último Etanol</span>
+                  <b>{brl(fuelMetrics.ethanolVsGasoline.ethanolPrice)}/L</b>
+                  <small>
+                    {fuelMetrics.ethanolVsGasoline.ethanolKmPerLiter !== null
+                      ? `${fmtDecimal(fuelMetrics.ethanolVsGasoline.ethanolKmPerLiter, 1)} km/L real`
+                      : `limite padrão: ${Math.round(fuelMetrics.ethanolVsGasoline.thresholdRatio * 100)}%`}
+                  </small>
+                </div>
+              </div>
+              <small>
+                {fuelMetrics.ethanolVsGasoline.basedOnRealEfficiency
+                  ? `Calculado com o rendimento real do seu carro (limite de ${Math.round(fuelMetrics.ethanolVsGasoline.thresholdRatio * 100)}%).`
+                  : "Comparado pela regra clássica dos 70% até haver trechos medidos em ambos os combustíveis."}
+              </small>
+            </article>
+          )}
+
+          {fuels.length > 0 && (
+            <TrendLineChart
+              title={
+                chartMode === "kml"
+                  ? "Rendimento por tanque (km/L)"
+                  : "Histórico do preço por litro (R$/L)"
+              }
+              subtitle={`${period} · Toque nos pontos para detalhes`}
+              points={chartPoints}
+              formatValue={(v) =>
+                chartMode === "kml"
+                  ? `${fmtDecimal(v, 1)} km/L`
+                  : `${brl(v)}/L`
+              }
+              gradientId="carChartGrad"
+              emptyText={
+                chartMode === "kml"
+                  ? "Registre ao menos 2 abastecimentos de tanque cheio com odômetro para ver a curva de km/L."
+                  : "Sem abastecimentos neste período."
+              }
+              headerExtra={
+                <Chips
+                  values={["kml", "price"]}
+                  value={chartMode}
+                  onChange={(v) => setChartMode(v as "kml" | "price")}
+                  labels={{ kml: "km/L", price: "R$/L" }}
+                />
+              }
+            />
+          )}
+
+          {maintMetrics.byCategory.length > 0 && (
+            <article className="stats-card">
+              <div className="stats-head">
+                <h2>Manutenções por categoria ({period})</h2>
+              </div>
+              <div className="breakdown-list">
+                {maintMetrics.byCategory.map((item) => (
+                  <div className="breakdown-row" key={item.category}>
+                    <div className="breakdown-row-head">
+                      <span>
+                        {MAINTENANCE_CATEGORY_LABELS[item.category]} (
+                        {item.count})
+                      </span>
+                      <b>
+                        {brl(item.totalCost)}{" "}
+                        <small>{Math.round(item.percent)}%</small>
+                      </b>
+                    </div>
+                    <div className="progress-track">
+                      <div
+                        className="progress-fill"
+                        style={{ width: `${Math.max(4, item.percent)}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </article>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+export function CarAdd({
+  initialMode,
+  fuels,
+  maintenances,
+  profile,
+  refresh,
+  notify,
+}: {
+  initialMode: CarAddMode;
+  fuels: CarFuelEntry[];
+  maintenances: CarMaintenanceEntry[];
+  profile: CarProfile;
+  refresh: () => Promise<void>;
+  notify: (s: string, e?: boolean) => void;
+}) {
+  const [mode, setMode] = useState<CarAddMode>(initialMode);
+  const currentOdometer = useMemo(
+    () => computeCurrentOdometer(fuels, maintenances),
+    [fuels, maintenances],
+  );
+
+  return (
+    <section>
+      <h1>Registrar no carro</h1>
+      <p>Escolha entre abastecimento ou manutenção / despesa do veículo</p>
+
+      <div className="car-mode-switch">
+        <Chips
+          values={["fuel", "maintenance"]}
+          value={mode}
+          onChange={(v) => setMode(v as CarAddMode)}
+          labels={{ fuel: "⛽ Abastecimento", maintenance: "🔧 Manutenção" }}
+        />
+      </div>
+
+      {mode === "fuel" ? (
+        <CarFuelForm
+          fuels={fuels}
+          profile={profile}
+          currentOdometer={currentOdometer}
+          refresh={refresh}
+          notify={notify}
+        />
+      ) : (
+        <CarMaintenanceForm
+          maintenances={maintenances}
+          currentOdometer={currentOdometer}
+          refresh={refresh}
+          notify={notify}
+        />
+      )}
+    </section>
+  );
+}
+
+function CarFuelForm({
+  fuels,
+  profile,
+  currentOdometer,
+  refresh,
+  notify,
+}: {
+  fuels: CarFuelEntry[];
+  profile: CarProfile;
+  currentOdometer: number | null;
+  refresh: () => Promise<void>;
+  notify: (s: string, e?: boolean) => void;
+}) {
+  const sorted = useMemo(() => sanitizeAndSortCarFuels(fuels), [fuels]);
+  const recentStations = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const f of [...sorted].reverse()) {
+      const s = f.station.trim();
+      if (s && !seen.has(s.toLowerCase())) {
+        seen.add(s.toLowerCase());
+        list.push(s);
+      }
+      if (list.length >= 5) break;
+    }
+    return list;
+  }, [sorted]);
+
+  const [date, setDate] = useState(getTodayIso());
+  const [odometer, setOdometer] = useState("");
+  const [fuelType, setFuelType] = useState<FuelType>(profile.defaultFuel);
+  const [totalPrice, setTotalPrice] = useState("");
+  const [pricePerLiter, setPricePerLiter] = useState("");
+  const [liters, setLiters] = useState("");
+  const [fullTank, setFullTank] = useState(true);
+  const [station, setStation] = useState(recentStations[0] ?? "");
+  const [payMode, setPayMode] = useState(MODES[0]);
+  const [notes, setNotes] = useState("");
+
+  const handleTotalChange = (val: string) => {
+    setTotalPrice(val);
+    const t = Number(val.replace(",", "."));
+    const p = Number(pricePerLiter.replace(",", "."));
+    if (t > 0 && p > 0) {
+      setLiters((t / p).toFixed(2).replace(".", ","));
+    }
+  };
+
+  const handlePricePerLiterChange = (val: string) => {
+    setPricePerLiter(val);
+    const p = Number(val.replace(",", "."));
+    const t = Number(totalPrice.replace(",", "."));
+    const l = Number(liters.replace(",", "."));
+    if (p > 0 && t > 0) {
+      setLiters((t / p).toFixed(2).replace(".", ","));
+    } else if (p > 0 && l > 0) {
+      setTotalPrice((p * l).toFixed(2).replace(".", ","));
+    }
+  };
+
+  const handleLitersChange = (val: string) => {
+    setLiters(val);
+    const l = Number(val.replace(",", "."));
+    const p = Number(pricePerLiter.replace(",", "."));
+    const t = Number(totalPrice.replace(",", "."));
+    if (l > 0 && p > 0) {
+      setTotalPrice((l * p).toFixed(2).replace(".", ","));
+    } else if (l > 0 && t > 0) {
+      setPricePerLiter((t / l).toFixed(3).replace(".", ","));
+    }
+  };
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isValidIsoDate(date)) {
+      return notify("Data inválida.", true);
+    }
+    const parsedTotal = Number(totalPrice.replace(",", "."));
+    const parsedLiters = Number(liters.replace(",", "."));
+    const parsedPpl = Number(pricePerLiter.replace(",", "."));
+
+    const finalTotal =
+      parsedTotal > 0
+        ? parsedTotal
+        : parsedLiters > 0 && parsedPpl > 0
+          ? parsedLiters * parsedPpl
+          : 0;
+    const finalLiters =
+      parsedLiters > 0
+        ? parsedLiters
+        : finalTotal > 0 && parsedPpl > 0
+          ? finalTotal / parsedPpl
+          : 0;
+    const finalPpl =
+      parsedPpl > 0
+        ? parsedPpl
+        : finalTotal > 0 && finalLiters > 0
+          ? finalTotal / finalLiters
+          : 0;
+
+    if (!(finalTotal > 0) || !(finalLiters > 0)) {
+      return notify(
+        "Informe pelo menos dois campos entre valor total, R$/L e litros.",
+        true,
+      );
+    }
+
+    const parsedOdo = odometer.trim()
+      ? Math.round(Number(odometer.replace(/\D/g, "")))
+      : 0;
+
+    await db.put("carFuels", {
+      date,
+      odometer: Number.isFinite(parsedOdo) && parsedOdo > 0 ? parsedOdo : 0,
+      fuelType,
+      liters: Number(finalLiters.toFixed(3)),
+      pricePerLiter: Number(finalPpl.toFixed(3)),
+      totalPrice: Number(finalTotal.toFixed(2)),
+      fullTank,
+      station: station.trim(),
+      mode: payMode,
+      notes: notes.trim() || undefined,
+    } satisfies CarFuelEntry);
+
+    setTotalPrice("");
+    setLiters("");
+    setPricePerLiter("");
+    setOdometer("");
+    setNotes("");
+    await refresh();
+    notify("Abastecimento registrado.");
+  };
+
+  const unitLabel = FUEL_UNIT_LABELS[fuelType];
+
+  return (
+    <form className="panel form" onSubmit={submit}>
+      <div className="form-row-2">
+        <label>
+          Data
+          <input
+            type="date"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+            required
+          />
+        </label>
+        <label>
+          Odômetro (km)
+          <input
+            type="text"
+            inputMode="numeric"
+            placeholder={
+              currentOdometer ? `Último: ${fmtInt(currentOdometer)}` : "Ex.: 48520"
+            }
+            value={odometer}
+            onChange={(e) => setOdometer(e.target.value)}
+          />
+        </label>
+      </div>
+
+      <fieldset>
+        <legend>Combustível</legend>
+        <Chips
+          values={FUEL_TYPES}
+          value={fuelType}
+          onChange={(v) => setFuelType(v as FuelType)}
+          labels={FUEL_TYPE_LABELS}
+        />
+      </fieldset>
+
+      <div className="form-row-3">
+        <label>
+          Total (R$)
+          <input
+            type="text"
+            inputMode="decimal"
+            placeholder="Ex.: 220,00"
+            value={totalPrice}
+            onChange={(e) => handleTotalChange(e.target.value)}
+          />
+        </label>
+        <label>
+          Preço / {unitLabel}
+          <input
+            type="text"
+            inputMode="decimal"
+            placeholder="Ex.: 5,89"
+            value={pricePerLiter}
+            onChange={(e) => handlePricePerLiterChange(e.target.value)}
+          />
+        </label>
+        <label>
+          Qtd ({unitLabel})
+          <input
+            type="text"
+            inputMode="decimal"
+            placeholder="Auto"
+            value={liters}
+            onChange={(e) => handleLitersChange(e.target.value)}
+          />
+        </label>
+      </div>
+
+      <fieldset>
+        <legend>Encheu o tanque?</legend>
+        <Chips
+          values={["full", "partial"]}
+          value={fullTank ? "full" : "partial"}
+          onChange={(v) => setFullTank(v === "full")}
+          labels={{ full: "Sim (tanque cheio)", partial: "Abast. parcial" }}
+        />
+        <small className="field-hint">
+          O consumo (km/L) é calculado automaticamente entre abastecimentos de
+          tanque cheio.
+        </small>
+      </fieldset>
+
+      <label>
+        Posto (opcional)
+        <input
+          placeholder="Ex.: Posto Ipiranga Centro"
+          value={station}
+          onChange={(e) => setStation(e.target.value)}
+        />
+      </label>
+
+      {recentStations.length > 0 && (
+        <Chips
+          values={recentStations}
+          value={station}
+          onChange={(v) => setStation(v)}
+        />
+      )}
+
+      <fieldset>
+        <legend>Forma de pagamento</legend>
+        <Chips values={MODES} value={payMode} onChange={setPayMode} />
+      </fieldset>
+
+      <label>
+        Observações (opcional)
+        <textarea
+          rows={2}
+          placeholder="Ex.: Viagem em rodovia, ar-condicionado ligado..."
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+        />
+      </label>
+
+      <button type="submit" className="primary">
+        Salvar abastecimento
+      </button>
+    </form>
+  );
+}
+
+function CarMaintenanceForm({
+  maintenances,
+  currentOdometer,
+  refresh,
+  notify,
+}: {
+  maintenances: CarMaintenanceEntry[];
+  currentOdometer: number | null;
+  refresh: () => Promise<void>;
+  notify: (s: string, e?: boolean) => void;
+}) {
+  const recentProviders = useMemo(() => {
+    const sorted = sanitizeAndSortCarMaintenances(maintenances);
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const m of [...sorted].reverse()) {
+      const p = m.provider.trim();
+      if (p && !seen.has(p.toLowerCase())) {
+        seen.add(p.toLowerCase());
+        list.push(p);
+      }
+      if (list.length >= 5) break;
+    }
+    return list;
+  }, [maintenances]);
+
+  const [date, setDate] = useState(getTodayIso());
+  const [category, setCategory] = useState<MaintenanceCategory>("oleo");
+  const [title, setTitle] = useState("");
+  const [cost, setCost] = useState("");
+  const [odometer, setOdometer] = useState(
+    currentOdometer ? String(currentOdometer) : "",
+  );
+  const [provider, setProvider] = useState("");
+  const [payMode, setPayMode] = useState(MODES[0]);
+  const [nextDueDate, setNextDueDate] = useState("");
+  const [nextDueKm, setNextDueKm] = useState("");
+  const [notes, setNotes] = useState("");
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isValidIsoDate(date)) {
+      return notify("Data inválida.", true);
+    }
+    const parsedCost = Number(cost.replace(",", "."));
+    if (!Number.isFinite(parsedCost) || parsedCost <= 0) {
+      return notify("Informe um valor maior que zero.", true);
+    }
+    const parsedOdo = odometer.trim()
+      ? Math.round(Number(odometer.replace(/\D/g, "")))
+      : null;
+    const parsedNextKm = nextDueKm.trim()
+      ? Math.round(Number(nextDueKm.replace(/\D/g, "")))
+      : null;
+
+    await db.put("carMaintenances", {
+      date,
+      category,
+      title: title.trim() || MAINTENANCE_CATEGORY_LABELS[category],
+      cost: Number(parsedCost.toFixed(2)),
+      odometer:
+        parsedOdo !== null && Number.isFinite(parsedOdo) && parsedOdo > 0
+          ? parsedOdo
+          : null,
+      provider: provider.trim(),
+      mode: payMode,
+      nextDueDate:
+        nextDueDate && isValidIsoDate(nextDueDate) ? nextDueDate : null,
+      nextDueKm:
+        parsedNextKm !== null &&
+        Number.isFinite(parsedNextKm) &&
+        parsedNextKm > 0
+          ? parsedNextKm
+          : null,
+      notes: notes.trim() || undefined,
+    } satisfies CarMaintenanceEntry);
+
+    setTitle("");
+    setCost("");
+    setNextDueDate("");
+    setNextDueKm("");
+    setNotes("");
+    await refresh();
+    notify("Manutenção registrada.");
+  };
+
+  const baseOdoForPreset =
+    Number(odometer.replace(/\D/g, "")) || currentOdometer || 0;
+
+  return (
+    <form className="panel form" onSubmit={submit}>
+      <fieldset>
+        <legend>Tipo de manutenção / despesa</legend>
+        <Chips
+          values={MAINTENANCE_CATEGORIES}
+          value={category}
+          onChange={(v) => setCategory(v as MaintenanceCategory)}
+          labels={MAINTENANCE_CATEGORY_LABELS}
+        />
+      </fieldset>
+
+      <label>
+        Descrição do serviço
+        <input
+          placeholder={`Ex.: ${MAINTENANCE_CATEGORY_LABELS[category]} completo`}
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+        />
+      </label>
+
+      <div className="form-row-3">
+        <label>
+          Data
+          <input
+            type="date"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+            required
+          />
+        </label>
+        <label>
+          Valor (R$)
+          <input
+            type="text"
+            inputMode="decimal"
+            placeholder="Ex.: 380,00"
+            value={cost}
+            onChange={(e) => setCost(e.target.value)}
+            required
+          />
+        </label>
+        <label>
+          Odômetro (km)
+          <input
+            type="text"
+            inputMode="numeric"
+            placeholder={currentOdometer ? fmtInt(currentOdometer) : "Opcional"}
+            value={odometer}
+            onChange={(e) => setOdometer(e.target.value)}
+          />
+        </label>
+      </div>
+
+      <label>
+        Oficina / Concessionária / Seguradora (opcional)
+        <input
+          placeholder="Ex.: Auto Center Silva"
+          value={provider}
+          onChange={(e) => setProvider(e.target.value)}
+        />
+      </label>
+
+      {recentProviders.length > 0 && (
+        <Chips
+          values={recentProviders}
+          value={provider}
+          onChange={(v) => setProvider(v)}
+        />
+      )}
+
+      <fieldset>
+        <legend>Forma de pagamento</legend>
+        <Chips values={MODES} value={payMode} onChange={setPayMode} />
+      </fieldset>
+
+      <div className="next-due-box">
+        <span className="eyebrow">PRÓXIMA REVISÃO / LEMBRETE (OPCIONAL)</span>
+        <div className="form-row-2">
+          <label>
+            Próxima data
+            <input
+              type="date"
+              value={nextDueDate}
+              onChange={(e) => setNextDueDate(e.target.value)}
+            />
+          </label>
+          <label>
+            Próximo km
+            <input
+              type="text"
+              inputMode="numeric"
+              placeholder="Ex.: 58000"
+              value={nextDueKm}
+              onChange={(e) => setNextDueKm(e.target.value)}
+            />
+          </label>
+        </div>
+        <div className="preset-row">
+          <button
+            type="button"
+            className="secondary-btn"
+            onClick={() => setNextDueDate(addMonthsIso(date, 6))}
+          >
+            +6 meses
+          </button>
+          <button
+            type="button"
+            className="secondary-btn"
+            onClick={() => setNextDueDate(addMonthsIso(date, 12))}
+          >
+            +1 ano
+          </button>
+          {baseOdoForPreset > 0 && (
+            <>
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={() => setNextDueKm(String(baseOdoForPreset + 5000))}
+              >
+                +5.000 km
+              </button>
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={() => setNextDueKm(String(baseOdoForPreset + 10000))}
+              >
+                +10.000 km
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      <label>
+        Observações (opcional)
+        <textarea
+          rows={2}
+          placeholder="Ex.: Óleo 5W30 sintético, filtro de óleo e ar..."
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+        />
+      </label>
+
+      <button type="submit" className="primary">
+        Salvar manutenção
+      </button>
+    </form>
+  );
+}
+
+export function CarHistory({
+  fuels,
+  maintenances,
+  refresh,
+  notify,
+  onExportCsv,
+  onExportPdf,
+}: {
+  fuels: CarFuelEntry[];
+  maintenances: CarMaintenanceEntry[];
+  refresh: () => Promise<void>;
+  notify: (s: string, e?: boolean) => void;
+  onExportCsv: (period: PeriodOption) => void;
+  onExportPdf: (period: PeriodOption) => void;
+}) {
+  const [period, setPeriod] = useState<PeriodOption>("Tudo");
+  const [typeFilter, setTypeFilter] = useState<"all" | "fuel" | "maintenance">(
+    "all",
+  );
+  const [editFuel, setEditFuel] = useState<CarFuelEntry | null>(null);
+  const [editMaint, setEditMaint] = useState<CarMaintenanceEntry | null>(null);
+  const swipeHandlers = usePeriodSwipe(period, setPeriod);
+
+  const timeline = useMemo(() => {
+    const todayIso = getTodayIso();
+    const fList = filterCarItemsByPeriod(
+      sanitizeAndSortCarFuels(fuels),
+      period,
+      todayIso,
+    ).map((f) => ({ kind: "fuel" as const, date: f.date, item: f }));
+    const mList = filterCarItemsByPeriod(
+      sanitizeAndSortCarMaintenances(maintenances),
+      period,
+      todayIso,
+    ).map((m) => ({ kind: "maintenance" as const, date: m.date, item: m }));
+
+    const merged =
+      typeFilter === "fuel"
+        ? fList
+        : typeFilter === "maintenance"
+          ? mList
+          : [...fList, ...mList];
+
+    return merged.sort((a, b) => b.date.localeCompare(a.date));
+  }, [fuels, maintenances, period, typeFilter]);
+
+  return (
+    <section className="history-page" {...swipeHandlers}>
+      <div className="title-row">
+        <div>
+          <h1>Histórico do Carro</h1>
+          <p>
+            {timeline.length}{" "}
+            {timeline.length === 1 ? "registro" : "registros"} exibidos
+          </p>
+        </div>
+        <div className="period-control">
+          <Chips
+            values={["6 meses", "1 ano", "Tudo"]}
+            value={period}
+            onChange={(v) => setPeriod(v as PeriodOption)}
+          />
+          <span className="swipe-hint">Deslize para trocar o período</span>
+        </div>
+      </div>
+
+      <div className="filter-strip">
+        <Chips
+          values={["all", "fuel", "maintenance"]}
+          value={typeFilter}
+          onChange={(v) =>
+            setTypeFilter(v as "all" | "fuel" | "maintenance")
+          }
+          labels={{
+            all: "Todos",
+            fuel: "Abastecimentos",
+            maintenance: "Manutenções",
+          }}
+        />
+      </div>
+
+      {(fuels.length > 0 || maintenances.length > 0) && (
+        <div className="report-bar">
+          <span>Relatório ({period})</span>
+          <div className="report-bar-actions">
+            <button type="button" onClick={() => onExportPdf(period)}>
+              Exportar PDF
+            </button>
+            <button type="button" onClick={() => onExportCsv(period)}>
+              Excel (.csv)
+            </button>
+          </div>
+        </div>
+      )}
+
+      {timeline.length === 0 ? (
+        <Empty
+          icon="🚗"
+          title="Nenhum registro encontrado."
+          text="Ajuste o filtro ou adicione um abastecimento ou manutenção."
+        />
+      ) : (
+        <div className="list">
+          {timeline.map((entry, idx) =>
+            entry.kind === "fuel" ? (
+              <article
+                className="row car-row"
+                key={`fuel-${entry.item.id ?? idx}`}
+              >
+                <div className="row-main">
+                  <div className="row-title-line">
+                    <strong>
+                      ⛽ {FUEL_TYPE_LABELS[entry.item.fuelType]}
+                    </strong>
+                    <span className="status-pill">
+                      {entry.item.fullTank ? "Tanque cheio" : "Parcial"}
+                    </span>
+                  </div>
+                  <span>
+                    {brDate(entry.item.date)}
+                    {` · ${fmtDecimal(entry.item.liters, 2)} ${FUEL_UNIT_LABELS[entry.item.fuelType]} × ${brl(entry.item.pricePerLiter)}`}
+                    {entry.item.odometer
+                      ? ` · ${fmtInt(entry.item.odometer)} km`
+                      : ""}
+                    {entry.item.station ? ` · ${entry.item.station}` : ""}
+                  </span>
+                  {entry.item.notes && (
+                    <small className="row-notes">{entry.item.notes}</small>
+                  )}
+                </div>
+                <div className="row-right">
+                  <b>{brl(entry.item.totalPrice)}</b>
+                  <button
+                    type="button"
+                    className="mini-btn"
+                    onClick={() => setEditFuel(entry.item)}
+                    aria-label="Editar abastecimento"
+                  >
+                    ✎
+                  </button>
+                </div>
+              </article>
+            ) : (
+              <article
+                className="row car-row"
+                key={`maint-${entry.item.id ?? idx}`}
+              >
+                <div className="row-main">
+                  <div className="row-title-line">
+                    <strong>🔧 {entry.item.title}</strong>
+                    <span className="status-pill">
+                      {MAINTENANCE_CATEGORY_LABELS[entry.item.category]}
+                    </span>
+                  </div>
+                  <span>
+                    {brDate(entry.item.date)}
+                    {entry.item.odometer
+                      ? ` · ${fmtInt(entry.item.odometer)} km`
+                      : ""}
+                    {entry.item.provider ? ` · ${entry.item.provider}` : ""}
+                  </span>
+                  {(entry.item.nextDueDate || entry.item.nextDueKm) && (
+                    <small className="row-next-due">
+                      Próxima:{" "}
+                      {[
+                        entry.item.nextDueDate
+                          ? brDate(entry.item.nextDueDate)
+                          : null,
+                        entry.item.nextDueKm
+                          ? `${fmtInt(entry.item.nextDueKm)} km`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" ou ")}
+                    </small>
+                  )}
+                  {entry.item.notes && (
+                    <small className="row-notes">{entry.item.notes}</small>
+                  )}
+                </div>
+                <div className="row-right">
+                  <b>{brl(entry.item.cost)}</b>
+                  <button
+                    type="button"
+                    className="mini-btn"
+                    onClick={() => setEditMaint(entry.item)}
+                    aria-label="Editar manutenção"
+                  >
+                    ✎
+                  </button>
+                </div>
+              </article>
+            ),
+          )}
+        </div>
+      )}
+
+      {editFuel && (
+        <EditFuelModal
+          fuel={editFuel}
+          close={() => setEditFuel(null)}
+          notify={notify}
+          done={async (msg) => {
+            await refresh();
+            setEditFuel(null);
+            notify(msg);
+          }}
+        />
+      )}
+
+      {editMaint && (
+        <EditMaintenanceModal
+          item={editMaint}
+          close={() => setEditMaint(null)}
+          notify={notify}
+          done={async (msg) => {
+            await refresh();
+            setEditMaint(null);
+            notify(msg);
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+function EditFuelModal({
+  fuel,
+  close,
+  notify,
+  done,
+}: {
+  fuel: CarFuelEntry;
+  close: () => void;
+  notify: (s: string, e?: boolean) => void;
+  done: (msg: string) => void;
+}) {
+  const [date, setDate] = useState(fuel.date);
+  const [odometer, setOdometer] = useState(
+    fuel.odometer ? String(fuel.odometer) : "",
+  );
+  const [fuelType, setFuelType] = useState<FuelType>(fuel.fuelType);
+  const [totalPrice, setTotalPrice] = useState(String(fuel.totalPrice));
+  const [liters, setLiters] = useState(String(fuel.liters));
+  const [fullTank, setFullTank] = useState(fuel.fullTank);
+  const [station, setStation] = useState(fuel.station);
+  const [notes, setNotes] = useState(fuel.notes || "");
+
+  return (
+    <div className="modal">
+      <article>
+        <h2>Editar abastecimento</h2>
+        <div className="form-row-2">
+          <label>
+            Data
+            <input
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+            />
+          </label>
+          <label>
+            Odômetro (km)
+            <input
+              type="text"
+              inputMode="numeric"
+              value={odometer}
+              onChange={(e) => setOdometer(e.target.value)}
+            />
+          </label>
+        </div>
+        <fieldset>
+          <legend>Combustível</legend>
+          <Chips
+            values={FUEL_TYPES}
+            value={fuelType}
+            onChange={(v) => setFuelType(v as FuelType)}
+            labels={FUEL_TYPE_LABELS}
+          />
+        </fieldset>
+        <div className="form-row-2">
+          <label>
+            Total (R$)
+            <input
+              type="text"
+              inputMode="decimal"
+              value={totalPrice}
+              onChange={(e) => setTotalPrice(e.target.value)}
+            />
+          </label>
+          <label>
+            Litros
+            <input
+              type="text"
+              inputMode="decimal"
+              value={liters}
+              onChange={(e) => setLiters(e.target.value)}
+            />
+          </label>
+        </div>
+        <fieldset>
+          <legend>Tanque</legend>
+          <Chips
+            values={["full", "partial"]}
+            value={fullTank ? "full" : "partial"}
+            onChange={(v) => setFullTank(v === "full")}
+            labels={{ full: "Tanque cheio", partial: "Parcial" }}
+          />
+        </fieldset>
+        <label>
+          Posto
+          <input value={station} onChange={(e) => setStation(e.target.value)} />
+        </label>
+        <label>
+          Observações
+          <textarea
+            rows={2}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+          />
+        </label>
+        <div className="actions">
+          {fuel.id !== undefined && (
+            <button
+              type="button"
+              className="danger"
+              onClick={async () => {
+                if (await iosConfirm("Excluir este abastecimento?", true)) {
+                  await db.delete("carFuels", fuel.id!);
+                  done("Abastecimento excluído.");
+                }
+              }}
+            >
+              Excluir
+            </button>
+          )}
+          <button type="button" onClick={close}>
+            Cancelar
+          </button>
+          <button
+            type="button"
+            className="primary"
+            onClick={async () => {
+              const t = Number(totalPrice.replace(",", "."));
+              const l = Number(liters.replace(",", "."));
+              if (!isValidIsoDate(date) || !(t > 0) || !(l > 0)) {
+                return notify("Verifique data, valor e litros.", true);
+              }
+              await db.put("carFuels", {
+                ...fuel,
+                date,
+                odometer: Math.round(Number(odometer.replace(/\D/g, "")) || 0),
+                fuelType,
+                totalPrice: Number(t.toFixed(2)),
+                liters: Number(l.toFixed(3)),
+                pricePerLiter: Number((t / l).toFixed(3)),
+                fullTank,
+                station: station.trim(),
+                notes: notes.trim() || undefined,
+              });
+              done("Abastecimento atualizado.");
+            }}
+          >
+            Salvar
+          </button>
+        </div>
+      </article>
+    </div>
+  );
+}
+
+function EditMaintenanceModal({
+  item,
+  close,
+  notify,
+  done,
+}: {
+  item: CarMaintenanceEntry;
+  close: () => void;
+  notify: (s: string, e?: boolean) => void;
+  done: (msg: string) => void;
+}) {
+  const [date, setDate] = useState(item.date);
+  const [category, setCategory] = useState<MaintenanceCategory>(item.category);
+  const [title, setTitle] = useState(item.title);
+  const [cost, setCost] = useState(String(item.cost));
+  const [odometer, setOdometer] = useState(
+    item.odometer ? String(item.odometer) : "",
+  );
+  const [provider, setProvider] = useState(item.provider);
+  const [nextDueDate, setNextDueDate] = useState(item.nextDueDate || "");
+  const [nextDueKm, setNextDueKm] = useState(
+    item.nextDueKm ? String(item.nextDueKm) : "",
+  );
+  const [notes, setNotes] = useState(item.notes || "");
+
+  return (
+    <div className="modal">
+      <article>
+        <h2>Editar manutenção</h2>
+        <fieldset>
+          <legend>Categoria</legend>
+          <Chips
+            values={MAINTENANCE_CATEGORIES}
+            value={category}
+            onChange={(v) => setCategory(v as MaintenanceCategory)}
+            labels={MAINTENANCE_CATEGORY_LABELS}
+          />
+        </fieldset>
+        <label>
+          Serviço / despesa
+          <input value={title} onChange={(e) => setTitle(e.target.value)} />
+        </label>
+        <div className="form-row-2">
+          <label>
+            Data
+            <input
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+            />
+          </label>
+          <label>
+            Valor (R$)
+            <input
+              type="text"
+              inputMode="decimal"
+              value={cost}
+              onChange={(e) => setCost(e.target.value)}
+            />
+          </label>
+        </div>
+        <div className="form-row-2">
+          <label>
+            Odômetro (km)
+            <input
+              type="text"
+              inputMode="numeric"
+              value={odometer}
+              onChange={(e) => setOdometer(e.target.value)}
+            />
+          </label>
+          <label>
+            Oficina / Local
+            <input
+              value={provider}
+              onChange={(e) => setProvider(e.target.value)}
+            />
+          </label>
+        </div>
+        <div className="form-row-2">
+          <label>
+            Próx. data (opcional)
+            <input
+              type="date"
+              value={nextDueDate}
+              onChange={(e) => setNextDueDate(e.target.value)}
+            />
+          </label>
+          <label>
+            Próx. km (opcional)
+            <input
+              type="text"
+              inputMode="numeric"
+              value={nextDueKm}
+              onChange={(e) => setNextDueKm(e.target.value)}
+            />
+          </label>
+        </div>
+        <label>
+          Observações
+          <textarea
+            rows={2}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+          />
+        </label>
+        <div className="actions">
+          {item.id !== undefined && (
+            <button
+              type="button"
+              className="danger"
+              onClick={async () => {
+                if (await iosConfirm("Excluir esta manutenção?", true)) {
+                  await db.delete("carMaintenances", item.id!);
+                  done("Manutenção excluída.");
+                }
+              }}
+            >
+              Excluir
+            </button>
+          )}
+          <button type="button" onClick={close}>
+            Cancelar
+          </button>
+          <button
+            type="button"
+            className="primary"
+            onClick={async () => {
+              const c = Number(cost.replace(",", "."));
+              if (!isValidIsoDate(date) || !(c > 0)) {
+                return notify("Verifique a data e o valor.", true);
+              }
+              const odo = odometer.trim()
+                ? Math.round(Number(odometer.replace(/\D/g, "")))
+                : null;
+              const nKm = nextDueKm.trim()
+                ? Math.round(Number(nextDueKm.replace(/\D/g, "")))
+                : null;
+              await db.put("carMaintenances", {
+                ...item,
+                date,
+                category,
+                title: title.trim() || MAINTENANCE_CATEGORY_LABELS[category],
+                cost: Number(c.toFixed(2)),
+                odometer: odo && odo > 0 ? odo : null,
+                provider: provider.trim(),
+                nextDueDate:
+                  nextDueDate && isValidIsoDate(nextDueDate)
+                    ? nextDueDate
+                    : null,
+                nextDueKm: nKm && nKm > 0 ? nKm : null,
+                notes: notes.trim() || undefined,
+              });
+              done("Manutenção atualizada.");
+            }}
+          >
+            Salvar
+          </button>
+        </div>
+      </article>
+    </div>
+  );
+}
+
+export function CarPlacesView({
+  fuels,
+  maintenances,
+  profile,
+  onSaveProfile,
+  notify,
+}: {
+  fuels: CarFuelEntry[];
+  maintenances: CarMaintenanceEntry[];
+  profile: CarProfile;
+  onSaveProfile: (next: CarProfile) => Promise<void>;
+  notify: (s: string, e?: boolean) => void;
+}) {
+  const [name, setName] = useState(profile.name);
+  const [plate, setPlate] = useState(profile.plate);
+  const [year, setYear] = useState(profile.year);
+  const [tankCapacity, setTankCapacity] = useState(
+    profile.tankCapacity ? String(profile.tankCapacity) : "",
+  );
+  const [defaultFuel, setDefaultFuel] = useState<FuelType>(profile.defaultFuel);
+
+  const fuelMetrics = useMemo(
+    () => computeCarFuelMetrics(fuels, "Tudo", getTodayIso()),
+    [fuels],
+  );
+  const maintMetrics = useMemo(
+    () => computeCarMaintenanceMetrics(maintenances, "Tudo", getTodayIso()),
+    [maintenances],
+  );
+
+  const saveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cap = tankCapacity.trim()
+      ? Number(tankCapacity.replace(",", "."))
+      : null;
+    await onSaveProfile({
+      name: name.trim() || "Meu Carro",
+      plate: plate.trim().toUpperCase(),
+      year: year.trim(),
+      tankCapacity: cap && Number.isFinite(cap) && cap > 0 ? cap : null,
+      defaultFuel,
+    });
+    notify("Perfil do veículo salvo.");
+  };
+
+  return (
+    <section>
+      <h1>Veículo, Postos & Oficinas</h1>
+      <p>Dados do carro e comparativo dos locais que você frequenta</p>
+
+      <form className="panel form" onSubmit={saveProfile}>
+        <label>
+          Nome / modelo do veículo
+          <input
+            placeholder="Ex.: Onix 1.0 Turbo, Corolla, HB20"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </label>
+        <div className="form-row-3">
+          <label>
+            Placa
+            <input
+              placeholder="ABC-1D23"
+              value={plate}
+              onChange={(e) => setPlate(e.target.value)}
+            />
+          </label>
+          <label>
+            Ano
+            <input
+              placeholder="2023"
+              value={year}
+              onChange={(e) => setYear(e.target.value)}
+            />
+          </label>
+          <label>
+            Tanque (L)
+            <input
+              type="text"
+              inputMode="numeric"
+              placeholder="Ex.: 48"
+              value={tankCapacity}
+              onChange={(e) => setTankCapacity(e.target.value)}
+            />
+          </label>
+        </div>
+        <fieldset>
+          <legend>Combustível padrão</legend>
+          <Chips
+            values={FUEL_TYPES}
+            value={defaultFuel}
+            onChange={(v) => setDefaultFuel(v as FuelType)}
+            labels={FUEL_TYPE_LABELS}
+          />
+        </fieldset>
+        <button type="submit" className="primary">
+          Salvar dados do veículo
+        </button>
+      </form>
+
+      <h2 className="section-title">RANKING DE POSTOS (R$/L)</h2>
+      {fuelMetrics.stations.length === 0 ? (
+        <Empty
+          icon="⛽"
+          title="Nenhum posto registrado."
+          text="Informe o nome do posto ao registrar abastecimentos para comparar preços por litro."
+        />
+      ) : (
+        <div className="list">
+          {fuelMetrics.stations.map((s) => (
+            <article className="vendor-card" key={s.normalizedName}>
+              <div className="vendor-top">
+                <div className="vendor-info">
+                  <div className="vendor-name-row">
+                    <strong>{s.name}</strong>
+                    {s.isLowest && (
+                      <span className="vendor-best-pill">Menor R$/L</span>
+                    )}
+                  </div>
+                  <span>
+                    {s.count} {s.count === 1 ? "abastecimento" : "abastecimentos"}{" "}
+                    · último em {brDate(s.lastDate)}
+                  </span>
+                </div>
+              </div>
+              <div className="vendor-prices">
+                <div>
+                  <span>Menor</span>
+                  <b>{brl(s.minPricePerLiter)}</b>
+                </div>
+                <div>
+                  <span>Médio</span>
+                  <b>{brl(s.averagePricePerLiter)}</b>
+                </div>
+                <div>
+                  <span>Último</span>
+                  <b>{brl(s.lastPricePerLiter)}</b>
+                </div>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+
+      <h2 className="section-title">OFICINAS & PRESTADORES</h2>
+      {maintMetrics.providers.length === 0 ? (
+        <Empty
+          icon="🔧"
+          title="Nenhuma oficina registrada."
+          text="Informe a oficina, concessionária ou seguradora nas manutenções para acompanhar aqui."
+        />
+      ) : (
+        <div className="list">
+          {maintMetrics.providers.map((p) => (
+            <article className="row" key={p.name}>
+              <div className="row-main">
+                <strong>{p.name}</strong>
+                <span>
+                  {p.count} {p.count === 1 ? "serviço" : "serviços"} · último em{" "}
+                  {brDate(p.lastDate)}
+                </span>
+              </div>
+              <b>{brl(p.totalCost)}</b>
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}

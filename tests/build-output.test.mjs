@@ -101,3 +101,27 @@ test("supports top Gas / Water 20L switcher, water theme, 3-jug inventory, Indai
   assert.match(css, /\.water-fleet-card/);
   assert.match(css, /\.mini-jug/);
 });
+
+test("supports Energy, Car (fuel + maintenance), and Consolidated Overview modules", async () => {
+  const [page, css, energyMod, carMod, overviewMod] = await Promise.all([
+    readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
+    readFile(new URL("../components/energy-module.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../components/car-module.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../components/overview-module.tsx", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(page, /category-pill-overview/);
+  assert.match(page, /category-pill-energy/);
+  assert.match(page, /category-pill-car/);
+  assert.match(css, /:root\[data-category="overview"\]/);
+  assert.match(css, /:root\[data-category="energy"\]/);
+  assert.match(css, /:root\[data-category="car"\]/);
+  assert.match(energyMod, /Energia Elétrica/);
+  assert.match(energyMod, /Bandeira tarifária/);
+  assert.match(carMod, /Abastecimento/);
+  assert.match(carMod, /Manutenção/);
+  assert.match(carMod, /ETANOL VS\. GASOLINA/);
+  assert.match(overviewMod, /Visão Geral/);
+  assert.match(overviewMod, /TOTAL CONSOLIDADO/);
+});

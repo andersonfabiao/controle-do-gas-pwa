@@ -1,6 +1,6 @@
 # Meus Controles — PWA
 
-Aplicativo web instalável (PWA) e offline para acompanhar seus controles domésticos: botijão de gás, garrafões de água 20L (estoque, trocas, reservas e garrafão exclusivo Indaiá) e futuros controles.
+Aplicativo web instalável (PWA) e offline para acompanhar seus gastos e consumos da casa e do carro: botijão de gás, garrafões de água 20L (estoque, trocas, reservas e garrafão exclusivo Indaiá), energia elétrica, automóvel (abastecimentos e manutenções) e visão geral consolidada.
 
 ## Desenvolvimento
 
@@ -24,4 +24,4 @@ O push na branch `main` gera a exportação estática (`./out`) e publica automa
 
 ## Dados e backup
 
-Os dados ficam armazenados localmente no dispositivo (IndexedDB). Use o backup JSON em **Ajustes** para salvar ou restaurar suas compras, garrafões, trocas, fornecedores e preferências.
+Os dados ficam armazenados localmente no dispositivo (IndexedDB). Use o backup JSON em **Ajustes** para salvar ou restaurar suas compras, garrafões, trocas, contas de energia, abastecimentos, manutenções, fornecedores e preferências.

@@ -4636,3 +4636,15 @@ nav button.selected .nav-icon { filter: none; }
 .fixed-actions { display: flex; gap: 8px; margin-left: auto; }
 .fixed-actions .fixed-archive { background: var(--surface2); color: var(--muted); }
 .fixed-empty { padding: 24px; border: 1px dashed var(--border); border-radius: 14px; color: var(--muted); }
+.category-bar { display: flex; max-width: 100%; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+.category-bar::-webkit-scrollbar { display: none; }
+.category-pill { flex: 0 0 auto; }
+.condo-form { width: min(100%, 680px); }
+.condo-extra-fields { display: grid; grid-template-columns: minmax(120px, .8fr) minmax(220px, 1.4fr); gap: 12px; }
+.condo-total, .condo-current-total { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.condo-total strong, .condo-current-total strong { font-size: 1.2rem; }
+.condo-current-total { max-width: 680px; }
+.condo-breakdown { display: grid; gap: 5px; margin-top: 9px; }
+.condo-breakdown span { display: flex; justify-content: space-between; gap: 12px; }
+.condo-bill-row { align-items: flex-start; }
+@media (max-width: 520px) { .condo-extra-fields { grid-template-columns: 1fr; } .category-pill { scroll-snap-align: start; } .category-bar { scroll-snap-type: x proximity; } }

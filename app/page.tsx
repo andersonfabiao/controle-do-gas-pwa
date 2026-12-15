@@ -83,8 +83,9 @@ import {
   buildConsolidatedPrintableReportHtml,
   buildConsolidatedReportCsv,
 } from "@/lib/overview-metrics";
-import { db, type AppCategory, type Theme, type FixedItem, type FixedPayment } from "@/lib/storage";
+import { db, type AppCategory, type Theme, type FixedItem, type FixedPayment, type CondoBill } from "@/lib/storage";
 import { FixedExpensesModule } from "@/components/fixed-expenses-module";
+import { CondoExpensesModule } from "@/components/condo-expenses-module";
 import {
   BASE_PATH,
   brDate,
@@ -213,9 +214,8 @@ function CategoryIcon({
     );
   }
 
-  if (category === "fixed") {
-    return <svg {...common}><rect x="4" y="3" width="16" height="18" rx="2" /><path d="M8 8h8M8 12h8M8 16h5" /></svg>;
-  }
+  if (category === "subscriptions") return <svg {...common}><rect x="4" y="3" width="16" height="18" rx="2" /><path d="M8 8h8M8 12h8M8 16h5" /></svg>;
+  if (category === "condo") return <svg {...common}><path d="M3 21h18M5 21V6l7-3 7 3v15M9 9h1m4 0h1m-6 4h1m4 0h1m-5 8v-4h4v4" /></svg>;
 
   return (
     <svg {...common}>
@@ -423,6 +423,7 @@ export default function Home() {
   );
   const [fixedItems, setFixedItems] = useState<FixedItem[]>([]);
   const [fixedPayments, setFixedPayments] = useState<FixedPayment[]>([]);
+  const [condoBills, setCondoBills] = useState<CondoBill[]>([]);
   const [theme, setTheme] = useState<Theme>("auto");
   const [reminder, setReminder] = useState<ReminderSettings>(DEFAULT_REMINDER);
   const [waterReminder, setWaterReminder] = useState<ReminderSettings>(
@@ -456,7 +457,7 @@ export default function Home() {
   } | null>(null);
 
   const refresh = async () => {
-    const [eList, vList, ebList, cfList, cmList, fiList, fpList] = await Promise.all([
+    const [eList, vList, ebList, cfList, cmList, fiList, fpList, cbList] = await Promise.all([
       db.all<Entry>("entries"),
       db.all<Vendor>("vendors"),
       db.all<EnergyBill>("energyBills"),
@@ -464,6 +465,7 @@ export default function Home() {
       db.all<CarMaintenanceEntry>("carMaintenances"),
       db.all<FixedItem>("fixedItems"),
       db.all<FixedPayment>("fixedPayments"),
+      db.all<CondoBill>("condoBills"),
     ]);
     setEntries(eList);
     setVendors(vList);
@@ -472,6 +474,7 @@ export default function Home() {
     setCarMaintenances(cmList);
     setFixedItems(fiList);
     setFixedPayments(fpList);
+    setCondoBills(cbList);
   };
 
   useEffect(() => {
@@ -494,9 +497,12 @@ export default function Home() {
           savedCategory === "water" ||
           savedCategory === "energy" ||
           savedCategory === "car" ||
-          savedCategory === "fixed"
+          savedCategory === "condo" ||
+          savedCategory === "subscriptions"
         ) {
           setCategory(savedCategory);
+        } else if (savedCategory === "fixed") {
+          setCategory("subscriptions");
         }
         const savedReminder = s.find((x) => x.key === "reminder")
           ?.value as Partial<ReminderSettings> | undefined;
@@ -668,8 +674,9 @@ export default function Home() {
         carFuels,
         carMaintenances,
         fixedPayments,
+        condoBills,
       }),
-    [gasEntries, waterEntries, energyBills, carFuels, carMaintenances, fixedPayments],
+    [gasEntries, waterEntries, energyBills, carFuels, carMaintenances, fixedPayments, condoBills],
   );
 
   const overviewAlerts = useMemo<OverviewAlert[]>(() => {
@@ -852,7 +859,7 @@ export default function Home() {
     const dy = touch.clientY - origin.y;
     if (Math.abs(dx) < 64 || Math.abs(dx) <= Math.abs(dy) * 1.35) return;
 
-    const categories: AppCategory[] = ["overview", "gas", "water", "energy", "car", "fixed"];
+    const categories: AppCategory[] = ["overview", "gas", "water", "energy", "car", "condo", "subscriptions"];
     const index = categories.indexOf(category);
     const next = categories[(index + (dx < 0 ? 1 : -1) + categories.length) % categories.length];
     event.stopPropagation();
@@ -1158,7 +1165,7 @@ export default function Home() {
       JSON.stringify(
         {
           format: "meus-controles-backup",
-          version: 4,
+          version: 5,
           exportedAt: new Date().toISOString(),
           entries,
           vendors,
@@ -1167,6 +1174,7 @@ export default function Home() {
           carMaintenances,
           fixedItems,
           fixedPayments,
+          condoBills,
           settings: {
             theme,
             reminder,
@@ -1191,7 +1199,7 @@ export default function Home() {
       const isLegacy = data.format === "gastracker-backup" && data.version === 1;
       const isCurrent =
         data.format === "meus-controles-backup" &&
-        (data.version === 1 || data.version === 2 || data.version === 3 || data.version === 4);
+        (data.version === 1 || data.version === 2 || data.version === 3 || data.version === 4 || data.version === 5);
       if (
         (!isLegacy && !isCurrent) ||
         !Array.isArray(data.entries) ||
@@ -1213,6 +1221,7 @@ export default function Home() {
         : [];
       const importedFixedItems: FixedItem[] = Array.isArray(data.fixedItems) ? data.fixedItems : [];
       const importedFixedPayments: FixedPayment[] = Array.isArray(data.fixedPayments) ? data.fixedPayments : [];
+      const importedCondoBills: CondoBill[] = Array.isArray(data.condoBills) ? data.condoBills : [];
 
       const extraSummary =
         importedEnergy.length + importedFuels.length + importedMaint.length > 0
@@ -1280,6 +1289,7 @@ export default function Home() {
           carMaintenances: importedMaint,
           fixedItems: importedFixedItems,
           fixedPayments: importedFixedPayments,
+          condoBills: importedCondoBills,
         },
       );
       if (
@@ -1337,10 +1347,16 @@ export default function Home() {
     vendors: { full: "Fornecedores", short: "Locais" },
     settings: { full: "Ajustes", short: "Ajustes" },
   };
+  const visibleTabs: Tab[] =
+    category === "condo" || category === "subscriptions"
+      ? ["dashboard", "add", "history", "settings"]
+      : ["dashboard", "add", "history", "vendors", "settings"];
 
   const tabAriaLabel = (t: Tab): string => {
-    if (category === "fixed" && t === "add") return "Cadastrar conta fixa";
-    if (category === "fixed" && t === "history") return "Pagamentos de contas fixas";
+    if (category === "subscriptions" && t === "add") return "Cadastrar assinatura";
+    if (category === "subscriptions" && t === "history") return "Pagamentos de assinaturas";
+    if (category === "condo" && t === "add") return "Cadastrar cobrança do condomínio";
+    if (category === "condo" && t === "history") return "Histórico do condomínio";
     if (category === "energy" && t === "vendors") return "Concessionária e Metas";
     if (category === "car" && t === "vendors") return "Veículo, Postos e Oficinas";
     if (category === "overview" && t === "vendors") return "Contatos e Locais";
@@ -1356,7 +1372,8 @@ export default function Home() {
     water: "Água 20L · Controle de garrafões",
     energy: "Energia · Contas e consumo kWh",
     car: `${carProfile.name || "Automóvel"} · Combustível e manutenções`,
-    fixed: "Assinaturas · Condomínio · Despesas recorrentes",
+    condo: "Condomínio · Composição mensal da cobrança",
+    subscriptions: "Assinaturas · Despesas recorrentes",
   };
 
   return (
@@ -1470,8 +1487,11 @@ export default function Home() {
               <i className="category-alert-dot" aria-label="Lembrete ativo" />
             )}
           </button>
-          <button type="button" role="tab" aria-selected={category === "fixed"} className={category === "fixed" ? "category-pill category-pill-fixed active" : "category-pill category-pill-fixed"} onClick={() => selectCategory("fixed")}>
-            <CategoryIcon category="fixed" size={16} /><span>Contas fixas</span>
+          <button type="button" role="tab" aria-selected={category === "condo"} className={category === "condo" ? "category-pill category-pill-condo active" : "category-pill category-pill-condo"} onClick={() => selectCategory("condo")}>
+            <CategoryIcon category="condo" size={16} /><span>Condomínio</span>
+          </button>
+          <button type="button" role="tab" aria-selected={category === "subscriptions"} className={category === "subscriptions" ? "category-pill category-pill-subscriptions active" : "category-pill category-pill-subscriptions"} onClick={() => selectCategory("subscriptions")}>
+            <CategoryIcon category="subscriptions" size={16} /><span>Assinaturas</span>
           </button>
         </div>
         <p className="mobile-swipe-hint" aria-hidden="true">
@@ -1480,7 +1500,9 @@ export default function Home() {
 
         <Message text={message} error={error} />
         {tab === "dashboard" &&
-          (category === "fixed" ? (
+          (category === "condo" ? (
+            <CondoExpensesModule tab={tab} bills={condoBills} refresh={refresh} notify={notify} />
+          ) : category === "subscriptions" ? (
             <FixedExpensesModule tab={tab} items={fixedItems} payments={fixedPayments} refresh={refresh} notify={notify} />
           ) : category === "overview" ? (
             <OverviewDashboard
@@ -1533,7 +1555,9 @@ export default function Home() {
             />
           ))}
         {tab === "add" &&
-          (category === "fixed" ? (
+          (category === "condo" ? (
+            <CondoExpensesModule tab={tab} bills={condoBills} refresh={refresh} notify={notify} />
+          ) : category === "subscriptions" ? (
             <FixedExpensesModule tab={tab} items={fixedItems} payments={fixedPayments} refresh={refresh} notify={notify} />
           ) : category === "overview" ? (
             <OverviewQuickAdd onQuickAdd={openQuickAdd} />
@@ -1569,7 +1593,9 @@ export default function Home() {
             />
           ))}
         {tab === "history" &&
-          (category === "fixed" ? (
+          (category === "condo" ? (
+            <CondoExpensesModule tab={tab} bills={condoBills} refresh={refresh} notify={notify} />
+          ) : category === "subscriptions" ? (
             <FixedExpensesModule tab={tab} items={fixedItems} payments={fixedPayments} refresh={refresh} notify={notify} />
           ) : category === "overview" ? (
             <OverviewHistory
@@ -1610,7 +1636,9 @@ export default function Home() {
             />
           ))}
         {tab === "vendors" &&
-          (category === "fixed" ? (
+          (category === "condo" ? (
+            <CondoExpensesModule tab={tab} bills={condoBills} refresh={refresh} notify={notify} />
+          ) : category === "subscriptions" ? (
             <FixedExpensesModule tab={tab} items={fixedItems} payments={fixedPayments} refresh={refresh} notify={notify} />
           ) : category === "overview" ? (
             <OverviewPlaces
@@ -1675,7 +1703,7 @@ export default function Home() {
       </main>
 
       <nav aria-label="Navegação principal">
-        {(["dashboard", "add", "history", "vendors", "settings"] as Tab[]).map(
+        {visibleTabs.map(
           (t) => (
             <button
               key={t}
@@ -4742,7 +4770,8 @@ function Settings({
     water: "ÁGUA 20L",
     energy: "ENERGIA",
     car: "AUTOMÓVEL",
-    fixed: "CONTAS FIXAS",
+    condo: "CONDOMÍNIO",
+    subscriptions: "ASSINATURAS",
   };
 
   const requestNotifications = async () => {

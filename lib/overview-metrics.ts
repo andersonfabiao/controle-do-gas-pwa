@@ -1,7 +1,7 @@
 import type { GasEntry } from "./gas-metrics";
 import type { EnergyBill } from "./energy-metrics";
 import type { CarFuelEntry, CarMaintenanceEntry } from "./car-metrics";
-import type { FixedPayment } from "./storage";
+import type { CondoBill, FixedPayment } from "./storage";
 
 export type OverviewPeriodOption = "6 meses" | "1 ano" | "Tudo";
 
@@ -176,6 +176,7 @@ export function buildConsolidatedExpenses(params: {
   carFuels: CarFuelEntry[];
   carMaintenances: CarMaintenanceEntry[];
   fixedPayments?: FixedPayment[];
+  condoBills?: CondoBill[];
 }): ConsolidatedExpenseItem[] {
   const items: ConsolidatedExpenseItem[] = [];
 
@@ -276,6 +277,23 @@ export function buildConsolidatedExpenses(params: {
       title: p.itemName,
       subtitle: `Vencimento ${formatBrDate(p.dueDate)}`,
       amount: p.amount,
+    });
+  }
+
+  for (const b of params.condoBills ?? []) {
+    if (!b?.month || !YEAR_MONTH_RE.test(b.month)) continue;
+    const amount = b.condominiumFee + b.extraFee + b.sewageTax + b.reserveFund;
+    if (!(amount > 0)) continue;
+    const date = b.paidDate && isValidIsoDate(b.paidDate) ? b.paidDate : b.dueDate && isValidIsoDate(b.dueDate) ? b.dueDate : `${b.month}-10`;
+    items.push({
+      id: `condo-bill-${b.id}`,
+      date,
+      month: b.month,
+      group: "casa",
+      category: "condo",
+      title: "Condomínio",
+      subtitle: `Taxa ${formatBrl(b.condominiumFee)} · Esgoto ${formatBrl(b.sewageTax)} · Fundo ${formatBrl(b.reserveFund)}${b.extraFee > 0 ? ` · ${b.extraDescription || "Taxa extra"} ${formatBrl(b.extraFee)}` : ""}${b.paidDate ? " · Paga" : " · Em aberto"}`,
+      amount,
     });
   }
 

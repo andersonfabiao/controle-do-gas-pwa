@@ -215,7 +215,7 @@ export function CarDashboard({
                 <span className="eyebrow">PAINEL DO VEÍCULO</span>
                 <strong className="car-hero-odo">
                   {currentOdometer !== null
-                    ? `${fmtInt(currentOdometer)} km`
+                    ? <CountUpValue value={currentOdometer} format={(n) => `${fmtInt(n)} km`} />
                     : "Odômetro não informado"}
                 </strong>
                 <p className="car-hero-sub">
@@ -257,7 +257,7 @@ export function CarDashboard({
 
             <article className="kpi">
               <span>Combustível</span>
-              <strong>{brl(fuelMetrics.totalSpent)}</strong>
+              <strong><CountUpValue value={fuelMetrics.totalSpent} format={brl} /></strong>
               <small>
                 {fuelMetrics.totalLiters > 0
                   ? `${fmtDecimal(fuelMetrics.totalLiters, 1)} L no período`
@@ -267,7 +267,7 @@ export function CarDashboard({
 
             <article className="kpi">
               <span>Manutenções</span>
-              <strong>{brl(maintMetrics.totalSpent)}</strong>
+              <strong><CountUpValue value={maintMetrics.totalSpent} format={brl} /></strong>
               <small>
                 {maintMetrics.lastMaintenance
                   ? `última: ${maintMetrics.lastMaintenance.title}`
@@ -279,7 +279,7 @@ export function CarDashboard({
               <span>Consumo médio</span>
               <strong>
                 {fuelMetrics.averageKmPerLiter !== null
-                  ? `${fmtDecimal(fuelMetrics.averageKmPerLiter, 1)} km/L`
+                  ? <CountUpValue value={fuelMetrics.averageKmPerLiter} format={(n) => `${fmtDecimal(n, 1)} km/L`} />
                   : "—"}
               </strong>
               <small>
@@ -293,7 +293,7 @@ export function CarDashboard({
               <span>Custo por km</span>
               <strong>
                 {fuelMetrics.averageCostPerKm !== null
-                  ? brl(fuelMetrics.averageCostPerKm)
+                  ? <CountUpValue value={fuelMetrics.averageCostPerKm} format={brl} />
                   : "—"}
               </strong>
               <small>
@@ -307,7 +307,7 @@ export function CarDashboard({
               <span>Preço médio / L</span>
               <strong>
                 {fuelMetrics.averagePricePerLiter !== null
-                  ? brl(fuelMetrics.averagePricePerLiter)
+                  ? <CountUpValue value={fuelMetrics.averagePricePerLiter} format={brl} />
                   : "—"}
               </strong>
               <small>

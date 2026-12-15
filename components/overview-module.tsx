@@ -195,7 +195,7 @@ function ControlsStackedBarChart({
         </div>
         {activeMonth && (
           <div className="chart-selected">
-            <strong>{brl(activeMonthTotal)}</strong>
+            <strong><CountUpValue value={activeMonthTotal} format={brl} /></strong>
             <span>{activeMonth.label}</span>
           </div>
         )}
@@ -308,6 +308,7 @@ function ControlsStackedBarChart({
                       fill={CONTROL_COLOR[seg.cat]}
                       opacity={isSelected ? 1 : 0.62}
                       className="carbon-bar-seg"
+                      style={{ animationDelay: `${0.18 + idx * 0.055 + sIdx * 0.035}s` }}
                     />
                   );
                 })}
@@ -464,7 +465,7 @@ function ControlsShareCard({
               className="carbon-donut-track"
               strokeWidth={14}
             />
-            {arcs.map(({ slice, path }) => {
+            {arcs.map(({ slice, path }, idx) => {
               const isHighlighted = activeCat === slice.category;
               const isDimmed = activeCat !== null && !isHighlighted;
               return (
@@ -475,6 +476,8 @@ function ControlsShareCard({
                   stroke={CONTROL_COLOR[slice.category]}
                   strokeWidth={isHighlighted ? 18 : 14}
                   strokeLinecap="butt"
+                  pathLength={100}
+                  style={{ animationDelay: `${0.2 + idx * 0.12}s` }}
                   opacity={isDimmed ? 0.35 : 1}
                   className="carbon-donut-slice"
                   onMouseEnter={() => setActiveCat(slice.category)}
@@ -493,7 +496,7 @@ function ControlsShareCard({
               {focusedItem ? focusedItem.label : "TOTAL"}
             </span>
             <strong>
-              {brl(focusedItem ? focusedItem.total : totalSpent)}
+              <CountUpValue value={focusedItem ? focusedItem.total : totalSpent} format={brl} />
             </strong>
             <small>
               {focusedItem
@@ -682,7 +685,7 @@ export function OverviewDashboard({
               <span className="eyebrow">MÉDIA MENSAL</span>
               <strong>
                 {metrics.averageMonthlySpend !== null
-                  ? brl(metrics.averageMonthlySpend)
+                  ? <CountUpValue value={metrics.averageMonthlySpend} format={brl} />
                   : "—"}
               </strong>
               <small className="carbon-kpi-lead">

@@ -235,7 +235,7 @@ export function EnergyDashboard({
                   ÚLTIMA FATURA · {brMonth(last.month)}
                 </span>
                 <div className="energy-hero-main">
-                  <strong>{brl(last.amount)}</strong>
+                  <strong><CountUpValue value={last.amount} format={brl} /></strong>
                   <span
                     className={`flag-pill flag-${last.tariffFlag}`}
                     title="Bandeira tarifária"
@@ -339,7 +339,7 @@ export function EnergyDashboard({
               <span>Média mensal</span>
               <strong>
                 {metrics.averageAmount !== null
-                  ? brl(metrics.averageAmount)
+                  ? <CountUpValue value={metrics.averageAmount} format={brl} />
                   : "—"}
               </strong>
               <small>
@@ -353,7 +353,7 @@ export function EnergyDashboard({
               <span>Consumo médio</span>
               <strong>
                 {metrics.averageKwh !== null
-                  ? `${Math.round(metrics.averageKwh)} kWh`
+                  ? <CountUpValue value={metrics.averageKwh} format={(n) => `${Math.round(n)} kWh`} />
                   : "—"}
               </strong>
               <small>
@@ -369,7 +369,7 @@ export function EnergyDashboard({
               <span>Custo médio / kWh</span>
               <strong>
                 {metrics.averageCostPerKwh !== null
-                  ? `R$ ${fmtDecimal(metrics.averageCostPerKwh, 2)}`
+                  ? <CountUpValue value={metrics.averageCostPerKwh} format={(n) => `R$ ${fmtDecimal(n, 2)}`} />
                   : "—"}
               </strong>
               <small>
@@ -403,7 +403,7 @@ export function EnergyDashboard({
                 }
               >
                 {metrics.momAmountPercent !== null
-                  ? `${metrics.momAmountPercent >= 0 ? "+" : ""}${fmtDecimal(metrics.momAmountPercent, 1)}%`
+                  ? <CountUpValue value={metrics.momAmountPercent} format={(n) => `${n >= 0 ? "+" : ""}${fmtDecimal(n, 1)}%`} />
                   : "—"}
               </strong>
               <small>{momLabel ?? "registre 2 meses para comparar"}</small>
@@ -415,7 +415,7 @@ export function EnergyDashboard({
                 className={metrics.unpaidBills.length > 0 ? "text-warn" : ""}
               >
                 {metrics.unpaidBills.length > 0
-                  ? brl(metrics.unpaidTotal)
+                  ? <CountUpValue value={metrics.unpaidTotal} format={brl} />
                   : "Em dia"}
               </strong>
               <small>

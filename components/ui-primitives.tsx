@@ -23,17 +23,15 @@ export function CountUpValue({
   className?: string;
 }) {
   const [displayValue, setDisplayValue] = useState(value);
-  const previous = useRef(value);
-  const mounted = useRef(false);
+  const previous = useRef<number | null>(null);
 
   useEffect(() => {
-    const from = mounted.current ? previous.current : 0;
-    mounted.current = true;
-    previous.current = value;
+    const from = previous.current ?? 0;
     if (!Number.isFinite(value)) return;
 
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (reduced || from === value) {
+      previous.current = value;
       setDisplayValue(value);
       return;
     }
@@ -44,8 +42,11 @@ export function CountUpValue({
       if (start === null) start = now;
       const progress = Math.min(1, (now - start) / duration);
       const eased = 1 - Math.pow(1 - progress, 3);
-      setDisplayValue(from + (value - from) * eased);
+      const nextValue = from + (value - from) * eased;
+      previous.current = nextValue;
+      setDisplayValue(nextValue);
       if (progress < 1) frame = window.requestAnimationFrame(animate);
+      else previous.current = value;
     };
     frame = window.requestAnimationFrame(animate);
     return () => window.cancelAnimationFrame(frame);
@@ -404,15 +405,15 @@ export function TrendLineChart({
       <div className="chart-stats">
         <div>
           <span>Menor</span>
-          <b>{formatValue(minVal)}</b>
+          <b><CountUpValue value={minVal} format={formatValue} /></b>
         </div>
         <div>
           <span>Média</span>
-          <b>{formatValue(avgVal)}</b>
+          <b><CountUpValue value={avgVal} format={formatValue} /></b>
         </div>
         <div>
           <span>Maior</span>
-          <b>{formatValue(maxVal)}</b>
+          <b><CountUpValue value={maxVal} format={formatValue} /></b>
         </div>
       </div>
 

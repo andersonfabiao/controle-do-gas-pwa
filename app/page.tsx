@@ -115,6 +115,7 @@ import {
   OverviewQuickAdd,
   type OverviewAlert,
 } from "@/components/overview-module";
+import { CountUpValue } from "@/components/ui-primitives";
 
 type Entry = GasEntry;
 type Vendor = GasVendor;
@@ -352,6 +353,59 @@ function Chips({
   );
 }
 
+function ThemeSlider({
+  value,
+  onChange,
+}: {
+  value: Theme;
+  onChange: (theme: Theme) => void;
+}) {
+  const [systemDark, setSystemDark] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const update = () => setSystemDark(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  const dark = value === "dark" || (value === "auto" && systemDark);
+  return (
+    <div className="theme-control">
+      <button
+        type="button"
+        role="switch"
+        aria-label="Alternar entre tema claro e escuro"
+        aria-checked={dark}
+        className={`theme-slider${dark ? " is-dark" : ""}`}
+        onClick={() => onChange(dark ? "light" : "dark")}
+      >
+        <span className="theme-slider-label">Claro</span>
+        <span className="theme-slider-thumb" aria-hidden="true">
+          {dark ? (
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+              <path d="M20.2 15.1A8.3 8.3 0 0 1 8.9 3.8a8.5 8.5 0 1 0 11.3 11.3Z" />
+            </svg>
+          ) : (
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" />
+            </svg>
+          )}
+        </span>
+        <span className="theme-slider-label">Escuro</span>
+      </button>
+      <button
+        type="button"
+        className={`theme-auto${value === "auto" ? " active" : ""}`}
+        aria-pressed={value === "auto"}
+        onClick={() => onChange("auto")}
+      >
+        Sistema
+      </button>
+    </div>
+  );
+}
+
 export default function Home() {
   const [tab, setTab] = useState<Tab>("dashboard");
   const [category, setCategory] = useState<AppCategory>("overview");
@@ -388,6 +442,11 @@ export default function Home() {
   const [error, setError] = useState(false);
   const [ready, setReady] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
+  const categoryTouchStart = useRef<{
+    x: number;
+    y: number;
+    ignored: boolean;
+  } | null>(null);
 
   const refresh = async () => {
     const [eList, vList, ebList, cfList, cmList] = await Promise.all([
@@ -743,6 +802,48 @@ export default function Home() {
     } catch {
       // Ignora erro ao persistir aba ativa.
     }
+  };
+
+  const onCategoryTouchStart = (event: ReactTouchEvent<HTMLElement>) => {
+    if (event.touches.length !== 1) {
+      categoryTouchStart.current = null;
+      return;
+    }
+    const target = event.target as HTMLElement;
+    const ignored = Boolean(
+      target.closest(
+        "input, select, textarea, button, a, .period-control, .modal, .chart-card, .chart-hit, [role='slider']",
+      ),
+    );
+    const touch = event.touches[0];
+    categoryTouchStart.current = {
+      x: touch.clientX,
+      y: touch.clientY,
+      ignored,
+    };
+  };
+
+  const onCategoryTouchEnd = (event: ReactTouchEvent<HTMLElement>) => {
+    const origin = categoryTouchStart.current;
+    categoryTouchStart.current = null;
+    if (
+      !origin ||
+      origin.ignored ||
+      event.changedTouches.length !== 1 ||
+      !window.matchMedia("(hover: none)").matches
+    ) {
+      return;
+    }
+    const touch = event.changedTouches[0];
+    const dx = touch.clientX - origin.x;
+    const dy = touch.clientY - origin.y;
+    if (Math.abs(dx) < 64 || Math.abs(dx) <= Math.abs(dy) * 1.35) return;
+
+    const categories: AppCategory[] = ["overview", "gas", "water", "energy", "car"];
+    const index = categories.indexOf(category);
+    const next = categories[(index + (dx < 0 ? 1 : -1) + categories.length) % categories.length];
+    event.stopPropagation();
+    void selectCategory(next);
   };
 
   const saveTheme = async (t: Theme) => {
@@ -1214,7 +1315,7 @@ export default function Home() {
     dashboard: { full: "Início", short: "Início" },
     add: { full: "Registrar compra", short: "Registrar" },
     history: { full: "Histórico", short: "Histórico" },
-    vendors: { full: "Fornecedores", short: "Fornecedores" },
+    vendors: { full: "Fornecedores", short: "Locais" },
     settings: { full: "Ajustes", short: "Ajustes" },
   };
 
@@ -1251,7 +1352,12 @@ export default function Home() {
         <span className="local-pill">● Dados neste aparelho</span>
       </header>
 
-      <main className="content">
+      <main
+        className="content"
+        onTouchStartCapture={onCategoryTouchStart}
+        onTouchEndCapture={onCategoryTouchEnd}
+        onTouchCancelCapture={() => { categoryTouchStart.current = null; }}
+      >
         <div
           className="category-bar"
           role="tablist"
@@ -1343,6 +1449,9 @@ export default function Home() {
             )}
           </button>
         </div>
+        <p className="mobile-swipe-hint" aria-hidden="true">
+          Deslize para os lados para mudar de categoria
+        </p>
 
         <Message text={message} error={error} />
         {tab === "dashboard" &&
@@ -1545,6 +1654,7 @@ export default function Home() {
               onClick={() => setTab(t)}
             >
               <Icon name={t} />
+              <span>{navLabels[t].short}</span>
             </button>
           ),
         )}
@@ -1906,11 +2016,15 @@ function WaterDashboard({
         <Metric
           label="Garrafão em uso"
           value={activeValue}
+          countValue={metrics.activeJug ? metrics.activeElapsedDays ?? undefined : undefined}
+          countFormat={(n) => n === 0 ? "Hoje" : `${n} ${n === 1 ? "dia" : "dias"}`}
           sub={activeSub}
         />
         <Metric
           label="Duração média (20L)"
           value={avgDurationValue}
+          countValue={metrics.averageJugDays ?? undefined}
+          countFormat={(n) => `${n} ${n === 1 ? "dia" : "dias"}`}
           sub={avgDurationSub}
         />
         <Metric
@@ -1920,6 +2034,8 @@ function WaterDashboard({
               ? brl(metrics.unitPriceAverage)
               : "—"
           }
+          countValue={metrics.unitPriceAverage ?? undefined}
+          countFormat={brl}
           sub={unitPriceSub}
         />
         <Metric
@@ -1929,6 +2045,8 @@ function WaterDashboard({
               ? brl(metrics.estimatedMonthlySpend)
               : "—"
           }
+          countValue={metrics.estimatedMonthlySpend ?? undefined}
+          countFormat={brl}
           sub={monthlySpendSub}
         />
       </div>
@@ -2614,7 +2732,7 @@ function Dashboard({
             </span>
             <strong style={{ color: levelColor }}>
               {forecast.estimatedLevel !== null
-                ? `${forecast.estimatedLevel}%`
+                ? <CountUpValue value={forecast.estimatedLevel} format={(n) => `${Math.round(n)}%`} />
                 : "—"}
             </strong>
             <p>{statusText}</p>
@@ -2677,16 +2795,22 @@ function Dashboard({
         <Metric
           label="Última compra"
           value={metrics.lastPurchase ? brl(metrics.lastPurchase.price) : "—"}
+          countValue={metrics.lastPurchase?.price}
+          countFormat={brl}
           sub={lastPurchaseSub}
         />
         <Metric
           label="Total gasto"
           value={metrics.count > 0 ? brl(metrics.totalSpent) : "—"}
+          countValue={metrics.count > 0 ? metrics.totalSpent : undefined}
+          countFormat={brl}
           sub={totalSpentSub}
         />
         <Metric
           label={isWater ? "Preço médio (20L)" : "Preço médio"}
           value={metrics.averagePrice !== null ? brl(metrics.averagePrice) : "—"}
+          countValue={metrics.averagePrice ?? undefined}
+          countFormat={brl}
           sub={avgPriceSub}
         />
         <Metric
@@ -2696,6 +2820,8 @@ function Dashboard({
               ? brl(stats.estimatedMonthlySpend)
               : "—"
           }
+          countValue={stats.estimatedMonthlySpend ?? undefined}
+          countFormat={brl}
           sub={
             stats.estimatedMonthlySpend !== null
               ? "projeção para 30 dias"
@@ -2709,11 +2835,15 @@ function Dashboard({
               ? `${metrics.interval.averageDays} ${metrics.interval.averageDays === 1 ? "dia" : "dias"}`
               : "—"
           }
+          countValue={metrics.interval.averageDays ?? undefined}
+          countFormat={(n) => `${n} ${n === 1 ? "dia" : "dias"}`}
           sub={intervalSub}
         />
         <Metric
           label="Variação de preço"
           value={variationValue}
+          countValue={metrics.priceVariation?.percent}
+          countFormat={(n) => `${metrics.priceVariation?.direction === "down" ? "↓ " : metrics.priceVariation?.direction === "up" ? "↑ +" : ""}${n.toFixed(1).replace(".", ",")}%`}
           tone={variationTone}
           sub={variationSub}
         />
@@ -2854,18 +2984,26 @@ function Dashboard({
 function Metric({
   label,
   value,
+  countValue,
+  countFormat,
   sub,
   tone,
 }: {
   label: string;
   value: string;
+  countValue?: number;
+  countFormat?: (value: number) => string;
   sub?: string;
   tone?: string;
 }) {
   return (
     <article className="metric">
       <span>{label}</span>
-      <strong className={tone}>{value}</strong>
+      <strong className={tone}>
+        {countValue !== undefined ? (
+          <CountUpValue value={countValue} format={countFormat ?? String} />
+        ) : value}
+      </strong>
       {sub && <small>{sub}</small>}
     </article>
   );
@@ -3031,15 +3169,15 @@ function PriceChart({
       <div className="chart-stats">
         <div>
           <span>Menor</span>
-          <b>{brl(min)}</b>
+          <b><CountUpValue value={min} format={brl} /></b>
         </div>
         <div>
           <span>Média</span>
-          <b>{brl(avgPrice)}</b>
+          <b><CountUpValue value={avgPrice} format={brl} /></b>
         </div>
         <div>
           <span>Maior</span>
-          <b>{brl(max)}</b>
+          <b><CountUpValue value={max} format={brl} /></b>
         </div>
       </div>
 
@@ -4625,12 +4763,7 @@ function Settings({
           <strong>Tema</strong>
           <span>Aparência do aplicativo</span>
         </div>
-        <Chips
-          values={["auto", "light", "dark"]}
-          value={theme}
-          onChange={(v) => setTheme(v as Theme)}
-          labels={{ auto: "Automático", light: "Claro", dark: "Escuro" }}
-        />
+        <ThemeSlider value={theme} onChange={setTheme} />
       </article>
 
       {isCar ? (

@@ -1,9 +1,134 @@
 "use client";
 
-import { useRef, useState, type TouchEvent as ReactTouchEvent } from "react";
+import {
+  useRef,
+  useState,
+  type ReactNode,
+  type TouchEvent as ReactTouchEvent,
+} from "react";
 import type { PeriodOption } from "@/lib/gas-metrics";
 
 export const PERIOD_ORDER: PeriodOption[] = ["6 meses", "1 ano", "Tudo"];
+
+export type ControlIconName =
+  | "overview"
+  | "gas"
+  | "water"
+  | "energy"
+  | "car"
+  | "car_fuel"
+  | "car_maintenance"
+  | "receipt"
+  | "chart"
+  | "chevron_right";
+
+export function ControlIcon({
+  name,
+  size = 16,
+  className,
+}: {
+  name: ControlIconName;
+  size?: number;
+  className?: string;
+}) {
+  const common = {
+    width: size,
+    height: size,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.75,
+    strokeLinecap: "square" as const,
+    strokeLinejoin: "miter" as const,
+    className,
+    "aria-hidden": true,
+  };
+
+  if (name === "overview") {
+    return (
+      <svg {...common}>
+        <rect x="3" y="3" width="7.5" height="7.5" />
+        <rect x="13.5" y="3" width="7.5" height="7.5" />
+        <rect x="3" y="13.5" width="7.5" height="7.5" />
+        <rect x="13.5" y="13.5" width="7.5" height="7.5" />
+      </svg>
+    );
+  }
+  if (name === "gas") {
+    return (
+      <svg {...common} strokeLinecap="round" strokeLinejoin="round">
+        <path d="M12 2.75C9.4 6.2 7 8.9 7 13a5 5 0 0 0 10 0c0-2.55-1.2-4.65-2.75-6.6-.25 1.45-.95 2.45-1.9 2.9.3-2.4-.05-4.6-.35-6.55Z" />
+        <path d="M12 18a2.25 2.25 0 0 1-2.25-2.25c0-1.15.85-2.1 2.25-3.25 1.4 1.15 2.25 2.1 2.25 3.25A2.25 2.25 0 0 1 12 18Z" />
+      </svg>
+    );
+  }
+  if (name === "water") {
+    return (
+      <svg {...common} strokeLinecap="round" strokeLinejoin="round">
+        <path d="M12 2.75 6.4 10.6a6.75 6.75 0 1 0 11.2 0L12 2.75Z" />
+        <path d="M9.2 14.5a3 3 0 0 0 3.1 2.8" />
+      </svg>
+    );
+  }
+  if (name === "energy") {
+    return (
+      <svg {...common} strokeLinecap="round" strokeLinejoin="round">
+        <path d="M13 2.5 5.5 13h6l-1 8.5L18.5 11h-6l.5-8.5Z" />
+      </svg>
+    );
+  }
+  if (name === "car_fuel") {
+    return (
+      <svg {...common} strokeLinecap="round" strokeLinejoin="round">
+        <path d="M4 20V5.5A1.5 1.5 0 0 1 5.5 4h7A1.5 1.5 0 0 1 14 5.5V20" />
+        <path d="M2.5 20h13" />
+        <rect x="6.5" y="7" width="5" height="4" />
+        <path d="M14 10h2a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 0 3 0V9.2L18 6.5" />
+      </svg>
+    );
+  }
+  if (name === "car_maintenance") {
+    return (
+      <svg {...common} strokeLinecap="round" strokeLinejoin="round">
+        <path d="M14.7 6.3a4.5 4.5 0 0 0-5.95 5.95L3.5 17.5a1.75 1.75 0 0 0 2.5 2.5l5.25-5.25a4.5 4.5 0 0 0 5.95-5.95l-2.6 2.6-2.5-2.5 2.6-2.6Z" />
+      </svg>
+    );
+  }
+  if (name === "car") {
+    return (
+      <svg {...common} strokeLinecap="round" strokeLinejoin="round">
+        <path d="M3.5 13.5 5.4 8.2A2 2 0 0 1 7.3 7h9.4a2 2 0 0 1 1.9 1.2l1.9 5.3" />
+        <rect x="2.75" y="13" width="18.5" height="5" rx="1.25" />
+        <path d="M6 18v1.75M18 18v1.75" />
+        <circle cx="6.75" cy="15.5" r="0.9" fill="currentColor" stroke="none" />
+        <circle cx="17.25" cy="15.5" r="0.9" fill="currentColor" stroke="none" />
+      </svg>
+    );
+  }
+  if (name === "receipt") {
+    return (
+      <svg {...common} strokeLinecap="round" strokeLinejoin="round">
+        <path d="M5 3.5h14v17l-2.3-1.5-2.3 1.5-2.4-1.5-2.4 1.5-2.3-1.5L5 20.5v-17Z" />
+        <path d="M8.5 8.5h7M8.5 12h7M8.5 15.5h4" />
+      </svg>
+    );
+  }
+  if (name === "chevron_right") {
+    return (
+      <svg {...common} strokeLinecap="round" strokeLinejoin="round">
+        <path d="m9 6 6 6-6 6" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...common} strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 19.5h16" />
+      <rect x="5.5" y="12" width="3" height="7.5" />
+      <rect x="10.5" y="7.5" width="3" height="12" />
+      <rect x="15.5" y="4.5" width="3" height="15" />
+    </svg>
+  );
+}
 
 function shiftedPeriod(period: PeriodOption, direction: 1 | -1): PeriodOption {
   const index = Math.max(0, PERIOD_ORDER.indexOf(period));
@@ -80,7 +205,7 @@ export function Empty({
   actionLabel,
   onAction,
 }: {
-  icon: string;
+  icon: ReactNode;
   title: string;
   text?: string;
   actionLabel?: string;
@@ -88,7 +213,7 @@ export function Empty({
 }) {
   return (
     <div className="empty">
-      <span>{icon}</span>
+      <span className="empty-icon">{icon}</span>
       <strong>{title}</strong>
       {text && <p>{text}</p>}
       {actionLabel && onAction && (
@@ -106,6 +231,16 @@ export type SeriesPoint = {
   value: number;
   sublabel?: string;
 };
+
+function formatCompactTick(value: number): string {
+  if (Math.abs(value) >= 1000) {
+    return `${(value / 1000).toFixed(1).replace(".", ",")}k`;
+  }
+  if (Math.abs(value) < 10 && value % 1 !== 0) {
+    return value.toFixed(1).replace(".", ",");
+  }
+  return String(Math.round(value));
+}
 
 export function TrendLineChart({
   title,
@@ -155,11 +290,11 @@ export function TrendLineChart({
   const activePoint = points[safeSelected];
 
   const width = 560;
-  const height = 210;
-  const padLeft = 18;
-  const padRight = 18;
-  const padTop = 26;
-  const padBottom = 34;
+  const height = 220;
+  const padLeft = 44;
+  const padRight = 16;
+  const padTop = 22;
+  const padBottom = 32;
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
 
@@ -167,6 +302,12 @@ export function TrendLineChart({
   const yMin = Math.max(0, minVal - range * 0.16);
   const yMax = maxVal + range * 0.16;
   const ySpan = yMax - yMin || 1;
+
+  const yTicks = [0, 0.5, 1].map((t) => {
+    const val = yMin + t * ySpan;
+    const y = padTop + plotH - t * plotH;
+    return { val, y };
+  });
 
   const coords = points.map((p, idx) => {
     const x =
@@ -177,6 +318,7 @@ export function TrendLineChart({
     return { ...p, x, y };
   });
 
+  const activeCoord = coords[safeSelected];
   const avgY = padTop + plotH - ((avgVal - yMin) / ySpan) * plotH;
 
   const linePath = coords
@@ -230,10 +372,40 @@ export function TrendLineChart({
         <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={title}>
           <defs>
             <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.32" />
+              <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.2" />
               <stop offset="100%" stopColor="var(--accent)" stopOpacity="0" />
             </linearGradient>
           </defs>
+
+          {yTicks.map((tick, idx) => (
+            <g key={idx}>
+              <line
+                className={idx === 0 ? "chart-axis-baseline" : "chart-grid-line"}
+                x1={padLeft}
+                x2={width - padRight}
+                y1={tick.y}
+                y2={tick.y}
+              />
+              <text
+                className="chart-y-label"
+                x={padLeft - 8}
+                y={tick.y + 3.5}
+                textAnchor="end"
+              >
+                {formatCompactTick(tick.val)}
+              </text>
+            </g>
+          ))}
+
+          {activeCoord && (
+            <line
+              className="chart-crosshair"
+              x1={activeCoord.x}
+              x2={activeCoord.x}
+              y1={padTop}
+              y2={padTop + plotH}
+            />
+          )}
 
           <line
             className="chart-avg-line"
@@ -245,7 +417,7 @@ export function TrendLineChart({
           <text
             className="chart-avg-label"
             x={width - padRight}
-            y={Math.max(14, avgY - 6)}
+            y={Math.max(13, avgY - 6)}
             textAnchor="end"
           >
             Média {formatValue(avgVal)}
@@ -267,21 +439,21 @@ export function TrendLineChart({
               <g
                 key={c.key}
                 className="chart-point-group"
-                style={{ animationDelay: `${0.3 + idx * 0.04}s` }}
+                style={{ animationDelay: `${0.2 + idx * 0.03}s` }}
               >
                 {isSelected && (
                   <circle
                     className="chart-point-halo"
                     cx={c.x}
                     cy={c.y}
-                    r={11}
+                    r={9}
                   />
                 )}
                 <circle
                   className={isSelected ? "chart-point active" : "chart-point"}
                   cx={c.x}
                   cy={c.y}
-                  r={isSelected ? 5.5 : 4}
+                  r={isSelected ? 4.5 : 3.2}
                 />
                 {showLabel && (
                   <text

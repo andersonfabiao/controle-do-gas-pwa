@@ -36,6 +36,11 @@
   --tank-shadow: inset 0 0 18px #0008, 0 8px 24px #0007;
   --toast-bg: rgba(25, 42, 36, 0.88);
   --toast-error-bg: rgba(123, 32, 29, 0.88);
+  --cat-gas: #42be65;
+  --cat-water: #33b1ff;
+  --cat-energy: #f1c21b;
+  --cat-car-fuel: #fa4d56;
+  --cat-car-maint: #a56eff;
   color-scheme: dark;
   font-family: -apple-system, "SF Pro Display", "SF Pro Text", Inter, system-ui,
     sans-serif;
@@ -73,6 +78,11 @@
       inset 0 0 14px rgba(16, 32, 26, 0.08), 0 8px 20px rgba(16, 32, 26, 0.1);
     --toast-bg: rgba(16, 32, 26, 0.9);
     --toast-error-bg: rgba(185, 38, 28, 0.94);
+    --cat-gas: #198038;
+    --cat-water: #0072c3;
+    --cat-energy: #b28600;
+    --cat-car-fuel: #da1e28;
+    --cat-car-maint: #8a3ffc;
     color-scheme: light;
   }
 }
@@ -108,6 +118,11 @@
     inset 0 0 14px rgba(16, 32, 26, 0.08), 0 8px 20px rgba(16, 32, 26, 0.1);
   --toast-bg: rgba(16, 32, 26, 0.9);
   --toast-error-bg: rgba(185, 38, 28, 0.94);
+  --cat-gas: #198038;
+  --cat-water: #0072c3;
+  --cat-energy: #b28600;
+  --cat-car-fuel: #da1e28;
+  --cat-car-maint: #8a3ffc;
   color-scheme: light;
 }
 
@@ -1379,6 +1394,34 @@ header {
   animation: chart-fade-in 0.7s 0.95s ease-out both;
 }
 
+.chart-axis-label-active {
+  fill: var(--label);
+  font-weight: 700;
+}
+
+.chart-grid-line {
+  stroke: var(--divider);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+
+.chart-axis-baseline {
+  stroke: var(--label-3);
+  stroke-width: 1;
+}
+
+.chart-y-label {
+  fill: var(--label-2);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-crosshair {
+  stroke: var(--label-3);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+}
+
 .chart-hint {
   display: block;
   margin-top: 8px;
@@ -2089,7 +2132,11 @@ legend {
   color: var(--label-2);
 }
 
-.empty > span {
+.empty > span,
+.empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-size: 46px;
   color: var(--accent);
   margin-bottom: 15px;
@@ -3642,6 +3689,366 @@ a:active {
   margin-bottom: 4px;
 }
 
+.quick-add-icon-box {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--chips-bg);
+  border: 1px solid var(--glass-stroke);
+  margin-bottom: 6px;
+}
+
+/* IBM Carbon Data Visualization — Overview & Controls */
+.carbon-panel {
+  border-radius: 16px;
+}
+
+.carbon-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.carbon-kpi-tile {
+  padding: 18px;
+  border-radius: 16px;
+  background: var(--glass-fill);
+  border: 1px solid var(--glass-stroke);
+  box-shadow:
+    inset 0 1px 0 var(--glass-stroke-top),
+    0 8px 20px var(--glass-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.carbon-kpi-primary {
+  border-top: 2px solid var(--accent);
+}
+
+.carbon-kpi-tile > strong {
+  font-size: 24px;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  color: var(--label);
+}
+
+.carbon-kpi-tile > small {
+  font-size: 12px;
+  color: var(--label-2);
+  line-height: 1.35;
+}
+
+.carbon-kpi-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.carbon-swatch {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 1.5px;
+  flex-shrink: 0;
+}
+
+.carbon-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0 8px;
+}
+
+.carbon-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--glass-stroke);
+  background: var(--chips-bg);
+  color: var(--label);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  min-height: 30px;
+  transition:
+    opacity 0.2s ease,
+    border-color 0.2s ease,
+    background 0.2s ease;
+}
+
+.carbon-legend-item:hover {
+  border-color: var(--accent);
+}
+
+.carbon-legend-item.active {
+  border-color: var(--accent);
+  background: var(--accent-tint);
+  font-weight: 600;
+}
+
+.carbon-legend-item.dimmed {
+  opacity: 0.42;
+}
+
+.carbon-bar-group {
+  cursor: pointer;
+  outline: none;
+}
+
+.carbon-col-highlight {
+  fill: var(--chips-bg);
+  rx: 2px;
+}
+
+.carbon-bar-seg {
+  transition:
+    opacity 0.2s ease,
+    height 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.carbon-month-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--divider);
+}
+
+.carbon-month-empty {
+  font-size: 12.5px;
+  color: var(--label-2);
+}
+
+.carbon-month-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--chips-bg);
+  border: 1px solid var(--glass-stroke);
+  flex: 1 1 150px;
+  min-width: 0;
+}
+
+.carbon-month-chip-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--label-2);
+  white-space: nowrap;
+}
+
+.carbon-month-chip b {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--label);
+  white-space: nowrap;
+}
+
+.carbon-month-chip b small {
+  margin-left: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--label-2);
+}
+
+.carbon-share-layout {
+  display: grid;
+  grid-template-columns: 204px minmax(0, 1fr);
+  gap: 20px;
+  align-items: center;
+  margin-top: 14px;
+}
+
+.carbon-donut-wrap {
+  position: relative;
+  width: 184px;
+  height: 184px;
+  margin: 0 auto;
+}
+
+.carbon-donut-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.carbon-donut-track {
+  stroke: var(--chips-bg);
+}
+
+.carbon-donut-slice {
+  cursor: pointer;
+  transition:
+    stroke-width 0.2s ease,
+    opacity 0.2s ease;
+}
+
+.carbon-donut-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 20px;
+  pointer-events: none;
+}
+
+.carbon-donut-center span {
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--label-2);
+}
+
+.carbon-donut-center strong {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  color: var(--label);
+  margin: 2px 0;
+}
+
+.carbon-donut-center small {
+  font-size: 11px;
+  color: var(--label-2);
+}
+
+.carbon-control-list {
+  display: grid;
+  gap: 6px;
+}
+
+.carbon-control-row {
+  width: 100%;
+  text-align: left;
+  border: 1px solid transparent;
+  border-bottom-color: var(--divider);
+  background: transparent;
+  border-radius: 8px;
+  padding: 9px 10px;
+  display: grid;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--label);
+  transition:
+    background 0.18s ease,
+    border-color 0.18s ease,
+    opacity 0.18s ease;
+}
+
+.carbon-control-row:last-child {
+  border-bottom-color: transparent;
+}
+
+.carbon-control-row:hover,
+.carbon-control-row.active {
+  background: var(--chips-bg);
+  border-color: var(--glass-stroke);
+}
+
+.carbon-control-row.muted {
+  opacity: 0.52;
+}
+
+.carbon-control-row.muted:hover {
+  opacity: 0.9;
+}
+
+.carbon-control-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.carbon-control-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.carbon-control-icon {
+  color: var(--label-2);
+  flex-shrink: 0;
+}
+
+.carbon-control-name strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--label);
+}
+
+.carbon-control-values {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.carbon-control-values b {
+  font-size: 13.5px;
+  color: var(--label);
+}
+
+.carbon-control-values small {
+  font-size: 11.5px;
+  color: var(--label-2);
+  min-width: 38px;
+  text-align: right;
+}
+
+.carbon-row-chevron {
+  color: var(--label-3);
+}
+
+.carbon-meter-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 1px;
+  background: var(--chips-bg);
+  overflow: hidden;
+}
+
+.carbon-meter-fill {
+  height: 100%;
+  border-radius: 1px;
+  transition: width 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.carbon-control-meta {
+  font-size: 11px;
+  color: var(--label-2);
+}
+
+.carbon-inline-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.carbon-vendor-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
 .quick-add-card strong {
   font-size: 15px;
 }
@@ -3840,6 +4247,20 @@ a:active {
 }
 
 @media (max-width: 700px) {
+  .carbon-kpi-strip {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .carbon-kpi-tile {
+    padding: 14px 16px;
+  }
+  .carbon-kpi-tile > strong {
+    font-size: 21px;
+  }
+  .carbon-share-layout {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
   .energy-row-header {
     flex-direction: column;
     align-items: stretch;

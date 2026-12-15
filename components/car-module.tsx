@@ -32,6 +32,7 @@ import {
 import { db } from "@/lib/storage";
 import {
   Chips,
+  ControlIcon,
   Empty,
   TrendLineChart,
   usePeriodSwipe,
@@ -167,7 +168,10 @@ export function CarDashboard({
           role="status"
         >
           <div>
-            <strong>🔧 {reminderSummary.title}</strong>
+            <strong className="carbon-vendor-title">
+              <ControlIcon name="car_maintenance" size={16} />
+              {reminderSummary.title}
+            </strong>
             <p>{reminderSummary.detail}</p>
             {reminderSummary.alerts.length > 1 && (
               <ul className="car-alert-list">
@@ -196,7 +200,7 @@ export function CarDashboard({
 
       {!hasAnyData ? (
         <Empty
-          icon="🚗"
+          icon={<ControlIcon name="car" size={34} />}
           title="Nenhum registro do automóvel ainda."
           text="Registre abastecimentos para calcular km/L e custo por km, ou cadastre manutenções como troca de óleo, revisão, IPVA e seguro."
           actionLabel="Registrar primeiro abastecimento"
@@ -455,7 +459,7 @@ export function CarAdd({
           values={["fuel", "maintenance"]}
           value={mode}
           onChange={(v) => setMode(v as CarAddMode)}
-          labels={{ fuel: "⛽ Abastecimento", maintenance: "🔧 Manutenção" }}
+          labels={{ fuel: "Abastecimento", maintenance: "Manutenção" }}
         />
       </div>
 
@@ -1073,7 +1077,7 @@ export function CarHistory({
 
       {timeline.length === 0 ? (
         <Empty
-          icon="🚗"
+          icon={<ControlIcon name="car" size={34} />}
           title="Nenhum registro encontrado."
           text="Ajuste o filtro ou adicione um abastecimento ou manutenção."
         />
@@ -1087,8 +1091,9 @@ export function CarHistory({
               >
                 <div className="row-main">
                   <div className="row-title-line">
-                    <strong>
-                      ⛽ {FUEL_TYPE_LABELS[entry.item.fuelType]}
+                    <strong className="carbon-vendor-title">
+                      <ControlIcon name="car_fuel" size={15} />
+                      {FUEL_TYPE_LABELS[entry.item.fuelType]}
                     </strong>
                     <span className="status-pill">
                       {entry.item.fullTank ? "Tanque cheio" : "Parcial"}
@@ -1125,7 +1130,10 @@ export function CarHistory({
               >
                 <div className="row-main">
                   <div className="row-title-line">
-                    <strong>🔧 {entry.item.title}</strong>
+                    <strong className="carbon-vendor-title">
+                      <ControlIcon name="car_maintenance" size={15} />
+                      {entry.item.title}
+                    </strong>
                     <span className="status-pill">
                       {MAINTENANCE_CATEGORY_LABELS[entry.item.category]}
                     </span>
@@ -1615,7 +1623,7 @@ export function CarPlacesView({
       <h2 className="section-title">RANKING DE POSTOS (R$/L)</h2>
       {fuelMetrics.stations.length === 0 ? (
         <Empty
-          icon="⛽"
+          icon={<ControlIcon name="car_fuel" size={34} />}
           title="Nenhum posto registrado."
           text="Informe o nome do posto ao registrar abastecimentos para comparar preços por litro."
         />
@@ -1659,7 +1667,7 @@ export function CarPlacesView({
       <h2 className="section-title">OFICINAS & PRESTADORES</h2>
       {maintMetrics.providers.length === 0 ? (
         <Empty
-          icon="🔧"
+          icon={<ControlIcon name="car_maintenance" size={34} />}
           title="Nenhuma oficina registrada."
           text="Informe a oficina, concessionária ou seguradora nas manutenções para acompanhar aqui."
         />

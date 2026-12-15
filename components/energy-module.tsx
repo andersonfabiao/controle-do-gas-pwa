@@ -36,6 +36,7 @@ import {
 import { db } from "@/lib/storage";
 import {
   Chips,
+  ControlIcon,
   Empty,
   TrendLineChart,
   usePeriodSwipe,
@@ -185,7 +186,10 @@ export function EnergyDashboard({
           role="status"
         >
           <div>
-            <strong>⚡ {reminderEval.title}</strong>
+            <strong className="carbon-vendor-title">
+              <ControlIcon name="energy" size={16} />
+              {reminderEval.title}
+            </strong>
             <p>{reminderEval.detail}</p>
           </div>
           <div className="reminder-actions">
@@ -215,7 +219,7 @@ export function EnergyDashboard({
 
       {!last ? (
         <Empty
-          icon="⚡"
+          icon={<ControlIcon name="energy" size={34} />}
           title="Nenhuma conta de luz registrada."
           text="Cadastre suas faturas mensais com valor e kWh para acompanhar o consumo, custo por kWh e vencimentos."
           actionLabel="Registrar primeira conta"
@@ -799,7 +803,7 @@ export function EnergyAdd({
         >
           {pasteOpen
             ? "Fechar importação rápida"
-            : "⚡ Colar detalhes da Energisa"}
+            : "Colar detalhes da Energisa"}
         </button>
       </div>
 
@@ -1138,7 +1142,7 @@ export function EnergyHistory({
 
       {filtered.length === 0 ? (
         <Empty
-          icon="⚡"
+          icon={<ControlIcon name="energy" size={34} />}
           title="Nenhuma conta encontrada."
           text="Ajuste o filtro ou registre uma fatura de energia elétrica."
         />

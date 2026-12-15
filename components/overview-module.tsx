@@ -5,6 +5,7 @@ import {
   computeConsolidatedMetrics,
   CONSOLIDATED_CATEGORY_LABELS,
   filterConsolidatedByPeriod,
+  type CategoryBreakdownItem,
   type ConsolidatedCategory,
   type ConsolidatedExpenseItem,
   type MonthlyConsolidatedPoint,
@@ -15,7 +16,13 @@ import type { CarProfile } from "@/lib/car-metrics";
 import type { AppCategory } from "@/lib/storage";
 import type { CarAddMode } from "@/components/car-module";
 import { brDate, brl, fmtDecimal, shortMonthLabel } from "@/lib/format";
-import { Chips, Empty, usePeriodSwipe } from "@/components/ui-primitives";
+import {
+  Chips,
+  ControlIcon,
+  Empty,
+  usePeriodSwipe,
+  type ControlIconName,
+} from "@/components/ui-primitives";
 
 export type OverviewAlert = {
   id: string;
@@ -26,134 +33,529 @@ export type OverviewAlert = {
   detail: string;
 };
 
-const CATEGORY_BADGE_ICONS: Record<ConsolidatedCategory, string> = {
-  gas: "🔥",
-  water: "💧",
-  energy: "⚡",
-  car_fuel: "⛽",
-  car_maintenance: "🔧",
+const CONTROL_ORDER: ConsolidatedCategory[] = [
+  "energy",
+  "gas",
+  "water",
+  "car_fuel",
+  "car_maintenance",
+];
+
+const CONTROL_COLOR: Record<ConsolidatedCategory, string> = {
+  gas: "var(--cat-gas)",
+  water: "var(--cat-water)",
+  energy: "var(--cat-energy)",
+  car_fuel: "var(--cat-car-fuel)",
+  car_maintenance: "var(--cat-car-maint)",
 };
 
-function StackedMonthlyChart({
+const CONTROL_ICON: Record<ConsolidatedCategory, ControlIconName> = {
+  gas: "gas",
+  water: "water",
+  energy: "energy",
+  car_fuel: "car_fuel",
+  car_maintenance: "car_maintenance",
+};
+
+function getMonthCategoryValue(
+  pt: MonthlyConsolidatedPoint,
+  cat: ConsolidatedCategory,
+): number {
+  if (cat === "gas") return pt.gas;
+  if (cat === "water") return pt.water;
+  if (cat === "energy") return pt.energy;
+  if (cat === "car_fuel") return pt.carFuel;
+  return pt.carMaintenance;
+}
+
+function formatAxisCurrency(value: number): string {
+  if (value <= 0) return "0";
+  if (value >= 1000) {
+    return `${(value / 1000).toFixed(1).replace(".", ",")}k`;
+  }
+  return String(Math.round(value));
+}
+
+function polarToCartesian(
+  cx: number,
+  cy: number,
+  r: number,
+  angleDeg: number,
+) {
+  const rad = ((angleDeg - 90) * Math.PI) / 180;
+  return {
+    x: cx + r * Math.cos(rad),
+    y: cy + r * Math.sin(rad),
+  };
+}
+
+function describeArc(
+  cx: number,
+  cy: number,
+  r: number,
+  startAngle: number,
+  endAngle: number,
+): string {
+  const span = Math.min(359.6, endAngle - startAngle);
+  const start = polarToCartesian(cx, cy, r, startAngle);
+  const end = polarToCartesian(cx, cy, r, startAngle + span);
+  const largeArc = span > 180 ? 1 : 0;
+  return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${r} ${r} 0 ${largeArc} 1 ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
+}
+
+function ControlsStackedBarChart({
   series,
   period,
+  categoryList,
 }: {
   series: MonthlyConsolidatedPoint[];
   period: PeriodOption;
+  categoryList: CategoryBreakdownItem[];
 }) {
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
+  const [focusedControl, setFocusedControl] =
+    useState<ConsolidatedCategory | null>(null);
 
   if (series.length === 0) {
     return null;
   }
 
   const displaySeries = series.slice(-12);
-  const maxVal = Math.max(...displaySeries.map((m) => m.total), 1);
+  const activeLegendCategories = CONTROL_ORDER.filter((cat) => {
+    const item = categoryList.find((c) => c.category === cat);
+    return (item?.total ?? 0) > 0;
+  });
+  const visibleCategories: ConsolidatedCategory[] =
+    focusedControl && activeLegendCategories.includes(focusedControl)
+      ? [focusedControl]
+      : activeLegendCategories.length > 0
+        ? activeLegendCategories
+        : CONTROL_ORDER;
+
+  const barTotals = displaySeries.map((pt) =>
+    visibleCategories.reduce(
+      (sum, cat) => sum + getMonthCategoryValue(pt, cat),
+      0,
+    ),
+  );
+  const rawMax = Math.max(...barTotals, 1);
+  const niceMax =
+    rawMax <= 100
+      ? Math.ceil(rawMax / 20) * 20
+      : rawMax <= 500
+        ? Math.ceil(rawMax / 50) * 50
+        : Math.ceil(rawMax / 100) * 100;
+
   const safeIdx =
     selectedIdx !== null && selectedIdx < displaySeries.length
       ? selectedIdx
       : displaySeries.length - 1;
-  const active = displaySeries[safeIdx];
+  const activeMonth = displaySeries[safeIdx];
+  const activeMonthTotal = barTotals[safeIdx] ?? 0;
+
+  const width = 580;
+  const height = 228;
+  const padLeft = 46;
+  const padRight = 14;
+  const padTop = 18;
+  const padBottom = 30;
+  const plotW = width - padLeft - padRight;
+  const plotH = height - padTop - padBottom;
+
+  const slotW = plotW / Math.max(displaySeries.length, 1);
+  const barW = Math.min(28, Math.max(10, slotW * 0.46));
+
+  const yTicks = [0, 0.5, 1].map((ratio) => ({
+    val: niceMax * ratio,
+    y: padTop + plotH - ratio * plotH,
+  }));
+
+  const activeMonthItems = activeMonth
+    ? visibleCategories
+        .map((cat) => ({
+          cat,
+          label: CONSOLIDATED_CATEGORY_LABELS[cat],
+          amount: getMonthCategoryValue(activeMonth, cat),
+        }))
+        .filter((item) => item.amount > 0)
+        .sort((a, b) => b.amount - a.amount)
+    : [];
 
   return (
-    <article className="chart-card overview-chart-card">
+    <article className="chart-card carbon-panel">
       <div className="chart-header">
         <div>
-          <h2>Evolução mensal (Casa + Carro)</h2>
+          <h2>Evolução mensal por controle</h2>
           <span className="chart-period">
-            {period} · Toque em um mês para detalhar
+            {focusedControl
+              ? `Filtrado: ${CONSOLIDATED_CATEGORY_LABELS[focusedControl]} · clique na legenda para ver todos`
+              : `${period} · toque em um mês ou controle na legenda`}
           </span>
         </div>
-        {active && (
+        {activeMonth && (
           <div className="chart-selected">
-            <strong>{brl(active.total)}</strong>
-            <span>{active.label}</span>
+            <strong>{brl(activeMonthTotal)}</strong>
+            <span>{activeMonth.label}</span>
           </div>
         )}
       </div>
 
-      <div className="overview-bars" role="list" aria-label="Gastos por mês">
-        {displaySeries.map((pt, idx) => {
-          const totalPct = Math.max(4, (pt.total / maxVal) * 100);
-          const casaShare = pt.total > 0 ? (pt.casaTotal / pt.total) * 100 : 0;
-          const carroShare =
-            pt.total > 0 ? (pt.carroTotal / pt.total) * 100 : 0;
-          const isSelected = idx === safeIdx;
+      <div className="carbon-legend" role="group" aria-label="Filtrar controle">
+        {activeLegendCategories.map((cat) => {
+          const isFocused = focusedControl === cat;
+          const isDimmed = focusedControl !== null && !isFocused;
           return (
             <button
-              key={pt.month}
+              key={cat}
               type="button"
-              className={
-                isSelected ? "overview-bar-col active" : "overview-bar-col"
+              className={`carbon-legend-item${isFocused ? " active" : ""}${isDimmed ? " dimmed" : ""}`}
+              onClick={() =>
+                setFocusedControl((prev) => (prev === cat ? null : cat))
               }
-              onClick={() => setSelectedIdx(idx)}
-              aria-label={`${pt.label}: ${brl(pt.total)}`}
+              aria-pressed={isFocused}
             >
-              <div className="overview-bar-track">
-                <div
-                  className="overview-bar-stack"
-                  style={{ height: `${totalPct}%` }}
-                >
-                  {carroShare > 0 && (
-                    <span
-                      className="bar-seg bar-seg-carro"
-                      style={{ height: `${carroShare}%` }}
-                    />
-                  )}
-                  {casaShare > 0 && (
-                    <span
-                      className="bar-seg bar-seg-casa"
-                      style={{ height: `${casaShare}%` }}
-                    />
-                  )}
-                </div>
-              </div>
-              <small>{pt.label.split("/")[0]}</small>
+              <i
+                className="carbon-swatch"
+                style={{ backgroundColor: CONTROL_COLOR[cat] }}
+              />
+              <span>{CONSOLIDATED_CATEGORY_LABELS[cat]}</span>
             </button>
           );
         })}
       </div>
 
-      <div className="overview-legend">
-        <span>
-          <i className="legend-dot legend-casa" /> Casa
-        </span>
-        <span>
-          <i className="legend-dot legend-carro" /> Carro
-        </span>
+      <div className="chart-canvas">
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          role="img"
+          aria-label="Evolução mensal por controle"
+        >
+          {yTicks.map((tick, idx) => (
+            <g key={idx}>
+              <line
+                className={idx === 0 ? "chart-axis-baseline" : "chart-grid-line"}
+                x1={padLeft}
+                x2={width - padRight}
+                y1={tick.y}
+                y2={tick.y}
+              />
+              <text
+                className="chart-y-label"
+                x={padLeft - 8}
+                y={tick.y + 3.5}
+                textAnchor="end"
+              >
+                {formatAxisCurrency(tick.val)}
+              </text>
+            </g>
+          ))}
+
+          {displaySeries.map((pt, idx) => {
+            const centerX = padLeft + idx * slotW + slotW / 2;
+            const barX = centerX - barW / 2;
+            const isSelected = idx === safeIdx;
+            const monthTotal = barTotals[idx];
+
+            let cursorY = padTop + plotH;
+            const segments = visibleCategories
+              .map((cat) => ({
+                cat,
+                value: getMonthCategoryValue(pt, cat),
+              }))
+              .filter((s) => s.value > 0);
+
+            return (
+              <g
+                key={pt.month}
+                className={`carbon-bar-group${isSelected ? " active" : ""}`}
+                onClick={() => setSelectedIdx(idx)}
+                role="button"
+                tabIndex={0}
+                aria-label={`${pt.label}: ${brl(monthTotal)}`}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setSelectedIdx(idx);
+                  }
+                }}
+              >
+                {isSelected && (
+                  <rect
+                    className="carbon-col-highlight"
+                    x={centerX - Math.min(slotW * 0.42, barW * 0.85)}
+                    y={padTop}
+                    width={Math.min(slotW * 0.84, barW * 1.7)}
+                    height={plotH}
+                  />
+                )}
+
+                {segments.map((seg, sIdx) => {
+                  const rawH = (seg.value / niceMax) * plotH;
+                  const segH = Math.max(2.5, rawH);
+                  const gap = sIdx > 0 ? 1.5 : 0;
+                  const y = Math.max(padTop, cursorY - segH - gap);
+                  const actualH = Math.max(1.5, cursorY - gap - y);
+                  cursorY = y;
+                  return (
+                    <rect
+                      key={seg.cat}
+                      x={barX}
+                      y={y}
+                      width={barW}
+                      height={actualH}
+                      rx={1.5}
+                      fill={CONTROL_COLOR[seg.cat]}
+                      opacity={isSelected ? 1 : 0.62}
+                      className="carbon-bar-seg"
+                    />
+                  );
+                })}
+
+                <rect
+                  x={padLeft + idx * slotW}
+                  y={padTop}
+                  width={slotW}
+                  height={plotH + padBottom}
+                  fill="transparent"
+                />
+
+                <text
+                  x={centerX}
+                  y={height - 10}
+                  textAnchor="middle"
+                  className={
+                    isSelected
+                      ? "chart-axis-label chart-axis-label-active"
+                      : "chart-axis-label"
+                  }
+                >
+                  {pt.label.split("/")[0]}
+                </text>
+              </g>
+            );
+          })}
+        </svg>
       </div>
 
-      {active && (
-        <div className="overview-month-detail">
-          <div>
-            <span>Casa</span>
-            <b>{brl(active.casaTotal)}</b>
+      {activeMonth && (
+        <div className="carbon-month-strip">
+          {activeMonthItems.length === 0 ? (
+            <span className="carbon-month-empty">
+              Sem lançamentos em {activeMonth.label}
+              {focusedControl
+                ? ` para ${CONSOLIDATED_CATEGORY_LABELS[focusedControl]}`
+                : ""}
+              .
+            </span>
+          ) : (
+            activeMonthItems.map((item) => {
+              const pct =
+                activeMonthTotal > 0
+                  ? (item.amount / activeMonthTotal) * 100
+                  : 0;
+              return (
+                <div className="carbon-month-chip" key={item.cat}>
+                  <span className="carbon-month-chip-label">
+                    <i
+                      className="carbon-swatch"
+                      style={{ backgroundColor: CONTROL_COLOR[item.cat] }}
+                    />
+                    {item.label}
+                  </span>
+                  <b>
+                    {brl(item.amount)}
+                    <small>{Math.round(pct)}%</small>
+                  </b>
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+    </article>
+  );
+}
+
+function ControlsShareCard({
+  categoryList,
+  totalSpent,
+  period,
+  onSelectCategory,
+}: {
+  categoryList: CategoryBreakdownItem[];
+  totalSpent: number;
+  period: PeriodOption;
+  onSelectCategory: (cat: AppCategory) => void;
+}) {
+  const [activeCat, setActiveCat] = useState<ConsolidatedCategory | null>(null);
+
+  const sorted = useMemo(
+    () =>
+      [...categoryList].sort((a, b) => {
+        if (b.total !== a.total) return b.total - a.total;
+        return (
+          CONTROL_ORDER.indexOf(a.category) - CONTROL_ORDER.indexOf(b.category)
+        );
+      }),
+    [categoryList],
+  );
+
+  const activeSlices = sorted.filter((c) => c.total > 0);
+  const focusedItem =
+    activeCat !== null
+      ? (sorted.find((c) => c.category === activeCat) ?? null)
+      : null;
+
+  const categoryTarget = (
+    cat: ConsolidatedCategory,
+  ): Exclude<AppCategory, "overview"> => {
+    if (cat === "gas") return "gas";
+    if (cat === "water") return "water";
+    if (cat === "energy") return "energy";
+    return "car";
+  };
+
+  const cx = 92;
+  const cy = 92;
+  const radius = 68;
+  const gapDeg = activeSlices.length > 1 ? 2.4 : 0;
+
+  const arcs = useMemo(() => {
+    const result: Array<{ slice: CategoryBreakdownItem; path: string }> = [];
+    let angle = 0;
+    for (const slice of activeSlices) {
+      const sweep = (slice.percent / 100) * 360;
+      const startAngle = angle + gapDeg / 2;
+      const endAngle = angle + Math.max(sweep - gapDeg / 2, gapDeg / 2 + 1);
+      angle += sweep;
+      result.push({
+        slice,
+        path: describeArc(cx, cy, radius, startAngle, endAngle),
+      });
+    }
+    return result;
+  }, [activeSlices, gapDeg]);
+
+  return (
+    <article className="stats-card carbon-panel">
+      <div className="stats-head">
+        <div>
+          <h2>Participação por controle</h2>
+          <span className="chart-period">
+            {period} · toque em um controle para abrir o painel
+          </span>
+        </div>
+      </div>
+
+      <div className="carbon-share-layout">
+        <div className="carbon-donut-wrap">
+          <svg
+            viewBox="0 0 184 184"
+            className="carbon-donut-svg"
+            role="img"
+            aria-label="Distribuição de gastos por controle"
+          >
+            <circle
+              cx={cx}
+              cy={cy}
+              r={radius}
+              fill="none"
+              className="carbon-donut-track"
+              strokeWidth={14}
+            />
+            {arcs.map(({ slice, path }) => {
+              const isHighlighted = activeCat === slice.category;
+              const isDimmed = activeCat !== null && !isHighlighted;
+              return (
+                <path
+                  key={slice.category}
+                  d={path}
+                  fill="none"
+                  stroke={CONTROL_COLOR[slice.category]}
+                  strokeWidth={isHighlighted ? 18 : 14}
+                  strokeLinecap="butt"
+                  opacity={isDimmed ? 0.35 : 1}
+                  className="carbon-donut-slice"
+                  onMouseEnter={() => setActiveCat(slice.category)}
+                  onMouseLeave={() => setActiveCat(null)}
+                  onClick={() =>
+                    setActiveCat((prev) =>
+                      prev === slice.category ? null : slice.category,
+                    )
+                  }
+                />
+              );
+            })}
+          </svg>
+          <div className="carbon-donut-center">
+            <span>
+              {focusedItem ? focusedItem.label : "TOTAL"}
+            </span>
+            <strong>
+              {brl(focusedItem ? focusedItem.total : totalSpent)}
+            </strong>
             <small>
-              {[
-                active.gas > 0 ? `Gás ${brl(active.gas)}` : null,
-                active.water > 0 ? `Água ${brl(active.water)}` : null,
-                active.energy > 0 ? `Energia ${brl(active.energy)}` : null,
-              ]
-                .filter(Boolean)
-                .join(" · ") || "Sem gastos"}
-            </small>
-          </div>
-          <div>
-            <span>Carro</span>
-            <b>{brl(active.carroTotal)}</b>
-            <small>
-              {[
-                active.carFuel > 0 ? `Comb. ${brl(active.carFuel)}` : null,
-                active.carMaintenance > 0
-                  ? `Manut. ${brl(active.carMaintenance)}`
-                  : null,
-              ]
-                .filter(Boolean)
-                .join(" · ") || "Sem gastos"}
+              {focusedItem
+                ? `${fmtDecimal(focusedItem.percent, 1)}% do total`
+                : `${activeSlices.length} ${activeSlices.length === 1 ? "controle ativo" : "controles ativos"}`}
             </small>
           </div>
         </div>
-      )}
+
+        <div className="carbon-control-list">
+          {sorted.map((cat) => {
+            const isZero = cat.total <= 0;
+            const isHighlighted = activeCat === cat.category;
+            return (
+              <button
+                key={cat.category}
+                type="button"
+                className={`carbon-control-row${isZero ? " muted" : ""}${isHighlighted ? " active" : ""}`}
+                onMouseEnter={() => !isZero && setActiveCat(cat.category)}
+                onMouseLeave={() => setActiveCat(null)}
+                onClick={() => onSelectCategory(categoryTarget(cat.category))}
+              >
+                <div className="carbon-control-top">
+                  <span className="carbon-control-name">
+                    <i
+                      className="carbon-swatch"
+                      style={{ backgroundColor: CONTROL_COLOR[cat.category] }}
+                    />
+                    <ControlIcon
+                      name={CONTROL_ICON[cat.category]}
+                      size={15}
+                      className="carbon-control-icon"
+                    />
+                    <strong>{cat.label}</strong>
+                  </span>
+                  <span className="carbon-control-values">
+                    <b>{brl(cat.total)}</b>
+                    <small>{fmtDecimal(cat.percent, 1)}%</small>
+                    <ControlIcon
+                      name="chevron_right"
+                      size={14}
+                      className="carbon-row-chevron"
+                    />
+                  </span>
+                </div>
+                <div className="carbon-meter-track">
+                  <div
+                    className="carbon-meter-fill"
+                    style={{
+                      width: `${cat.total > 0 ? Math.max(2, cat.percent) : 0}%`,
+                      backgroundColor: CONTROL_COLOR[cat.category],
+                    }}
+                  />
+                </div>
+                <small className="carbon-control-meta">
+                  {cat.count} {cat.count === 1 ? "registro" : "registros"}
+                  {cat.lastDate ? ` · último em ${brDate(cat.lastDate)}` : ""}
+                </small>
+              </button>
+            );
+          })}
+        </div>
+      </div>
     </article>
   );
 }
@@ -167,7 +569,10 @@ export function OverviewDashboard({
   expenses: ConsolidatedExpenseItem[];
   alerts: OverviewAlert[];
   onSelectCategory: (cat: AppCategory) => void;
-  onQuickAdd: (cat: Exclude<AppCategory, "overview">, carMode?: CarAddMode) => void;
+  onQuickAdd: (
+    cat: Exclude<AppCategory, "overview">,
+    carMode?: CarAddMode,
+  ) => void;
 }) {
   const [period, setPeriod] = useState<PeriodOption>("6 meses");
   const swipeHandlers = usePeriodSwipe(period, setPeriod);
@@ -178,21 +583,20 @@ export function OverviewDashboard({
     [expenses, period, todayIso],
   );
 
-  const categoryTarget = (
-    cat: ConsolidatedCategory,
-  ): Exclude<AppCategory, "overview"> => {
-    if (cat === "gas") return "gas";
-    if (cat === "water") return "water";
-    if (cat === "energy") return "energy";
-    return "car";
-  };
+  const topControl = useMemo(() => {
+    const active = metrics.categoryList.filter((c) => c.total > 0);
+    if (active.length === 0) return null;
+    return active.reduce((best, item) =>
+      item.total > best.total ? item : best,
+    );
+  }, [metrics.categoryList]);
 
   return (
     <section className="dashboard overview-dashboard" {...swipeHandlers}>
       <div className="title-row">
         <div>
           <h1>Visão Geral</h1>
-          <p>Gastos consolidados da Casa e do Automóvel</p>
+          <p>Comparativo consolidado entre seus controles</p>
         </div>
         <div className="period-control">
           <Chips
@@ -234,144 +638,83 @@ export function OverviewDashboard({
 
       {expenses.length === 0 ? (
         <Empty
-          icon="📊"
+          icon={<ControlIcon name="chart" size={34} />}
           title="Nenhum gasto registrado ainda."
-          text="Comece registrando compras de gás ou água, contas de energia ou abastecimentos e manutenções do carro."
+          text="Comece registrando compras de gás ou água, contas de energia ou abastecimentos e manutenções."
           actionLabel="Fazer primeiro registro"
           onAction={() => onQuickAdd("gas")}
         />
       ) : (
         <>
-          <article className="panel overview-hero-card">
-            <div className="overview-hero-top">
-              <div>
-                <span className="eyebrow">TOTAL CONSOLIDADO · {period}</span>
-                <strong className="overview-hero-total">
-                  {brl(metrics.totalSpent)}
-                </strong>
-                <p className="overview-hero-sub">
-                  {metrics.averageMonthlySpend !== null
-                    ? `Média de ${brl(metrics.averageMonthlySpend)}/mês (${metrics.activeMonthCount} ${metrics.activeMonthCount === 1 ? "mês" : "meses"})`
-                    : `${metrics.count} registros`}
-                </p>
-              </div>
-              <div className="overview-month-badge">
-                <span>Mês atual ({shortMonthLabel(metrics.currentMonthKey)})</span>
-                <b>{brl(metrics.currentMonthTotal)}</b>
-                {metrics.momPercent !== null && (
-                  <small
-                    className={
-                      metrics.momPercent > 0 ? "text-danger" : "text-good"
-                    }
-                  >
-                    {metrics.momPercent >= 0 ? "↑ +" : "↓ "}
-                    {fmtDecimal(Math.abs(metrics.momPercent), 1)}% vs. mês ant.
-                  </small>
-                )}
-              </div>
-            </div>
-
-            <div className="split-bar-block">
-              <div className="split-bar-labels">
-                <span>
-                  <i className="legend-dot legend-casa" /> Casa:{" "}
-                  <b>{brl(metrics.casaTotal)}</b> (
-                  {Math.round(metrics.casaPercent)}%)
-                </span>
-                <span>
-                  <i className="legend-dot legend-carro" /> Carro:{" "}
-                  <b>{brl(metrics.carroTotal)}</b> (
-                  {Math.round(metrics.carroPercent)}%)
-                </span>
-              </div>
-              <div className="split-track">
-                <div
-                  className="split-seg split-casa"
-                  style={{ width: `${metrics.casaPercent}%` }}
-                />
-                <div
-                  className="split-seg split-carro"
-                  style={{ width: `${metrics.carroPercent}%` }}
-                />
-              </div>
-            </div>
-          </article>
-
-          <div className="cards">
-            <article className="kpi">
-              <span>Casa ({period})</span>
-              <strong>{brl(metrics.casaTotal)}</strong>
-              <small>Gás + Água 20L + Energia</small>
+          <div className="carbon-kpi-strip">
+            <article className="carbon-kpi-tile carbon-kpi-primary">
+              <span className="eyebrow">TOTAL CONSOLIDADO · {period}</span>
+              <strong>{brl(metrics.totalSpent)}</strong>
+              <small>
+                {metrics.count}{" "}
+                {metrics.count === 1 ? "lançamento" : "lançamentos"} em{" "}
+                {metrics.activeMonthCount}{" "}
+                {metrics.activeMonthCount === 1 ? "mês" : "meses"}
+              </small>
             </article>
 
-            <article className="kpi">
-              <span>Carro ({period})</span>
-              <strong>{brl(metrics.carroTotal)}</strong>
-              <small>Combustível + Manutenções</small>
+            <article className="carbon-kpi-tile">
+              <span className="eyebrow">
+                MÊS ATUAL · {shortMonthLabel(metrics.currentMonthKey)}
+              </span>
+              <strong>{brl(metrics.currentMonthTotal)}</strong>
+              {metrics.momPercent !== null ? (
+                <small
+                  className={
+                    metrics.momPercent > 0 ? "text-danger" : "text-good"
+                  }
+                >
+                  {metrics.momPercent >= 0 ? "↑ +" : "↓ "}
+                  {fmtDecimal(Math.abs(metrics.momPercent), 1)}% vs. mês ant.
+                </small>
+              ) : (
+                <small>Sem comparativo no mês anterior</small>
+              )}
             </article>
 
-            <article className="kpi">
-              <span>Média mensal geral</span>
+            <article className="carbon-kpi-tile">
+              <span className="eyebrow">MÉDIA MENSAL</span>
               <strong>
                 {metrics.averageMonthlySpend !== null
                   ? brl(metrics.averageMonthlySpend)
                   : "—"}
               </strong>
-              <small>nos meses com registros</small>
-            </article>
-
-            <article className="kpi">
-              <span>Lançamentos</span>
-              <strong>{metrics.count}</strong>
-              <small>
-                Mês atual: {brl(metrics.currentMonthCasa)} casa ·{" "}
-                {brl(metrics.currentMonthCarro)} carro
+              <small className="carbon-kpi-lead">
+                {topControl ? (
+                  <>
+                    <i
+                      className="carbon-swatch"
+                      style={{
+                        backgroundColor: CONTROL_COLOR[topControl.category],
+                      }}
+                    />
+                    Maior peso: {topControl.label} (
+                    {Math.round(topControl.percent)}%)
+                  </>
+                ) : (
+                  "nos meses com registros"
+                )}
               </small>
             </article>
           </div>
 
-          <StackedMonthlyChart series={metrics.monthlySeries} period={period} />
+          <ControlsStackedBarChart
+            series={metrics.monthlySeries}
+            period={period}
+            categoryList={metrics.categoryList}
+          />
 
-          <article className="stats-card">
-            <div className="stats-head">
-              <h2>Distribuição por controle ({period})</h2>
-            </div>
-            <div className="overview-cat-list">
-              {metrics.categoryList.map((cat) => (
-                <button
-                  key={cat.category}
-                  type="button"
-                  className="overview-cat-row"
-                  onClick={() => onSelectCategory(categoryTarget(cat.category))}
-                >
-                  <div className="overview-cat-head">
-                    <span>
-                      {CATEGORY_BADGE_ICONS[cat.category]} {cat.label}
-                      <small className="overview-group-tag">
-                        {cat.group === "casa" ? "Casa" : "Carro"}
-                      </small>
-                    </span>
-                    <b>
-                      {brl(cat.total)}{" "}
-                      <small>{Math.round(cat.percent)}%</small>
-                    </b>
-                  </div>
-                  <div className="progress-track">
-                    <div
-                      className={`progress-fill cat-fill-${cat.category}`}
-                      style={{
-                        width: `${cat.total > 0 ? Math.max(4, cat.percent) : 0}%`,
-                      }}
-                    />
-                  </div>
-                  <small className="overview-cat-meta">
-                    {cat.count} {cat.count === 1 ? "registro" : "registros"}
-                    {cat.lastDate ? ` · último em ${brDate(cat.lastDate)}` : ""}
-                  </small>
-                </button>
-              ))}
-            </div>
-          </article>
+          <ControlsShareCard
+            categoryList={metrics.categoryList}
+            totalSpent={metrics.totalSpent}
+            period={period}
+            onSelectCategory={onSelectCategory}
+          />
         </>
       )}
     </section>
@@ -381,67 +724,75 @@ export function OverviewDashboard({
 export function OverviewQuickAdd({
   onQuickAdd,
 }: {
-  onQuickAdd: (cat: Exclude<AppCategory, "overview">, carMode?: CarAddMode) => void;
+  onQuickAdd: (
+    cat: Exclude<AppCategory, "overview">,
+    carMode?: CarAddMode,
+  ) => void;
 }) {
+  const items: Array<{
+    key: ConsolidatedCategory;
+    title: string;
+    desc: string;
+    target: Exclude<AppCategory, "overview">;
+    carMode?: CarAddMode;
+  }> = [
+    {
+      key: "energy",
+      title: "Conta de Energia",
+      desc: "Valor, kWh, ciclo, bandeira e composição",
+      target: "energy",
+    },
+    {
+      key: "gas",
+      title: "Compra de Gás",
+      desc: "Registrar troca de botijão",
+      target: "gas",
+    },
+    {
+      key: "water",
+      title: "Água 20L",
+      desc: "Registrar compra de garrafões",
+      target: "water",
+    },
+    {
+      key: "car_fuel",
+      title: "Abastecimento",
+      desc: "Litros, R$/L, odômetro e posto",
+      target: "car",
+      carMode: "fuel",
+    },
+    {
+      key: "car_maintenance",
+      title: "Manutenção",
+      desc: "Óleo, revisão, pneus, IPVA, seguro",
+      target: "car",
+      carMode: "maintenance",
+    },
+  ];
+
   return (
     <section>
       <h1>Novo registro</h1>
       <p>Escolha o controle que deseja atualizar agora</p>
 
-      <h2 className="section-title">CASA</h2>
       <div className="quick-add-grid">
-        <button
-          type="button"
-          className="quick-add-card"
-          onClick={() => onQuickAdd("gas")}
-        >
-          <span className="quick-add-icon">🔥</span>
-          <strong>Compra de Gás</strong>
-          <small>Registrar troca de botijão</small>
-        </button>
-
-        <button
-          type="button"
-          className="quick-add-card"
-          onClick={() => onQuickAdd("water")}
-        >
-          <span className="quick-add-icon">💧</span>
-          <strong>Água 20L</strong>
-          <small>Registrar compra de garrafões</small>
-        </button>
-
-        <button
-          type="button"
-          className="quick-add-card"
-          onClick={() => onQuickAdd("energy")}
-        >
-          <span className="quick-add-icon">⚡</span>
-          <strong>Conta de Energia</strong>
-          <small>Valor, kWh, bandeira e vencimento</small>
-        </button>
-      </div>
-
-      <h2 className="section-title">AUTOMÓVEL</h2>
-      <div className="quick-add-grid">
-        <button
-          type="button"
-          className="quick-add-card"
-          onClick={() => onQuickAdd("car", "fuel")}
-        >
-          <span className="quick-add-icon">⛽</span>
-          <strong>Abastecimento</strong>
-          <small>Litros, R$/L, odômetro e posto</small>
-        </button>
-
-        <button
-          type="button"
-          className="quick-add-card"
-          onClick={() => onQuickAdd("car", "maintenance")}
-        >
-          <span className="quick-add-icon">🔧</span>
-          <strong>Manutenção</strong>
-          <small>Óleo, revisão, pneus, IPVA, seguro</small>
-        </button>
+        {items.map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            className="quick-add-card"
+            onClick={() => onQuickAdd(item.target, item.carMode)}
+          >
+            <span
+              className="quick-add-icon-box"
+              style={{ color: CONTROL_COLOR[item.key] }}
+            >
+              <ControlIcon name={CONTROL_ICON[item.key]} size={20} />
+            </span>
+            <strong>{item.title}</strong>
+            <small>{item.desc}</small>
+          </button>
+        ))}
       </div>
     </section>
   );
@@ -457,9 +808,7 @@ export function OverviewHistory({
   onExportPdf: (period: PeriodOption) => void;
 }) {
   const [period, setPeriod] = useState<PeriodOption>("Tudo");
-  const [filter, setFilter] = useState<
-    "all" | "casa" | "carro" | ConsolidatedCategory
-  >("all");
+  const [filter, setFilter] = useState<"all" | ConsolidatedCategory>("all");
   const swipeHandlers = usePeriodSwipe(period, setPeriod);
 
   const filtered = useMemo(() => {
@@ -470,7 +819,6 @@ export function OverviewHistory({
     );
     return [...byPeriod].reverse().filter((item) => {
       if (filter === "all") return true;
-      if (filter === "casa" || filter === "carro") return item.group === filter;
       return item.category === filter;
     });
   }, [expenses, period, filter]);
@@ -505,25 +853,19 @@ export function OverviewHistory({
         <Chips
           values={[
             "all",
-            "casa",
-            "carro",
+            "energy",
             "gas",
             "water",
-            "energy",
             "car_fuel",
             "car_maintenance",
           ]}
           value={filter}
-          onChange={(v) =>
-            setFilter(v as "all" | "casa" | "carro" | ConsolidatedCategory)
-          }
+          onChange={(v) => setFilter(v as "all" | ConsolidatedCategory)}
           labels={{
-            all: "Tudo",
-            casa: "Casa",
-            carro: "Carro",
+            all: "Todos",
+            energy: "Energia",
             gas: "Gás",
             water: "Água",
-            energy: "Energia",
             car_fuel: "Combustível",
             car_maintenance: "Manutenção",
           }}
@@ -546,7 +888,7 @@ export function OverviewHistory({
 
       {filtered.length === 0 ? (
         <Empty
-          icon="🧾"
+          icon={<ControlIcon name="receipt" size={34} />}
           title="Nenhum lançamento encontrado."
           text="Ajuste os filtros ou registre despesas em Gás, Água, Energia ou Carro."
         />
@@ -556,9 +898,13 @@ export function OverviewHistory({
             <article className="row overview-row" key={item.id}>
               <div className="row-main">
                 <div className="row-title-line">
-                  <strong>
-                    {CATEGORY_BADGE_ICONS[item.category]} {item.title}
-                  </strong>
+                  <span
+                    className="carbon-inline-icon"
+                    style={{ color: CONTROL_COLOR[item.category] }}
+                  >
+                    <ControlIcon name={CONTROL_ICON[item.category]} size={15} />
+                  </span>
+                  <strong>{item.title}</strong>
                   <span className={`cat-pill cat-pill-${item.category}`}>
                     {CONSOLIDATED_CATEGORY_LABELS[item.category]}
                   </span>
@@ -596,7 +942,15 @@ export function OverviewPlaces({
         <article className="vendor-card">
           <div className="vendor-top">
             <div className="vendor-info">
-              <strong>🔥 Fornecedores de Gás e Água 20L</strong>
+              <strong className="carbon-vendor-title">
+                <span
+                  className="carbon-inline-icon"
+                  style={{ color: CONTROL_COLOR.gas }}
+                >
+                  <ControlIcon name="gas" size={16} />
+                </span>
+                Fornecedores de Gás e Água 20L
+              </strong>
               <span>
                 {vendorCount}{" "}
                 {vendorCount === 1
@@ -618,7 +972,15 @@ export function OverviewPlaces({
         <article className="vendor-card">
           <div className="vendor-top">
             <div className="vendor-info">
-              <strong>⚡ Concessionária de Energia</strong>
+              <strong className="carbon-vendor-title">
+                <span
+                  className="carbon-inline-icon"
+                  style={{ color: CONTROL_COLOR.energy }}
+                >
+                  <ControlIcon name="energy" size={16} />
+                </span>
+                Concessionária de Energia
+              </strong>
               <span>
                 {energyProfile.providerName || "Não configurada"}
                 {energyProfile.installationCode
@@ -640,7 +1002,15 @@ export function OverviewPlaces({
         <article className="vendor-card">
           <div className="vendor-top">
             <div className="vendor-info">
-              <strong>🚗 Veículo, Postos & Oficinas</strong>
+              <strong className="carbon-vendor-title">
+                <span
+                  className="carbon-inline-icon"
+                  style={{ color: CONTROL_COLOR.car_fuel }}
+                >
+                  <ControlIcon name="car" size={16} />
+                </span>
+                Veículo, Postos & Oficinas
+              </strong>
               <span>
                 {carProfile.name}
                 {carProfile.plate ? ` · ${carProfile.plate}` : ""}

@@ -50,8 +50,8 @@ const CONTROL_COLOR: Record<ConsolidatedCategory, string> = {
   energy: "var(--cat-energy)",
   car_fuel: "var(--cat-car-fuel)",
   car_maintenance: "var(--cat-car-maint)",
-  subscription: "var(--accent)",
-  condo: "var(--cat-energy)",
+  subscription: "var(--cat-subscription)",
+  condo: "var(--cat-condo)",
 };
 
 const CONTROL_ICON: Record<ConsolidatedCategory, ControlIconName> = {
@@ -60,8 +60,8 @@ const CONTROL_ICON: Record<ConsolidatedCategory, ControlIconName> = {
   energy: "energy",
   car_fuel: "car_fuel",
   car_maintenance: "car_maintenance",
-  subscription: "receipt",
-  condo: "energy",
+  subscription: "subscription",
+  condo: "condo",
 };
 
 function getMonthCategoryValue(
@@ -422,6 +422,8 @@ function ControlsShareCard({
     if (cat === "gas") return "gas";
     if (cat === "water") return "water";
     if (cat === "energy") return "energy";
+    if (cat === "condo") return "condo";
+    if (cat === "subscription") return "subscriptions";
     return "car";
   };
 
@@ -780,6 +782,18 @@ export function OverviewQuickAdd({
       target: "car",
       carMode: "maintenance",
     },
+    {
+      key: "condo",
+      title: "Condomínio",
+      desc: "Taxa mensal, extra, esgoto e fundo",
+      target: "condo",
+    },
+    {
+      key: "subscription",
+      title: "Assinatura",
+      desc: "Internet, streaming e serviços fixos",
+      target: "subscriptions",
+    },
   ];
 
   return (
@@ -870,6 +884,8 @@ export function OverviewHistory({
             "water",
             "car_fuel",
             "car_maintenance",
+            "condo",
+            "subscription",
           ]}
           value={filter}
           onChange={(v) => setFilter(v as "all" | ConsolidatedCategory)}
@@ -880,6 +896,8 @@ export function OverviewHistory({
             water: "Água",
             car_fuel: "Combustível",
             car_maintenance: "Manutenção",
+            condo: "Condomínio",
+            subscription: "Assinaturas",
           }}
         />
       </div>
@@ -902,7 +920,7 @@ export function OverviewHistory({
         <Empty
           icon={<ControlIcon name="receipt" size={34} />}
           title="Nenhum lançamento encontrado."
-          text="Ajuste os filtros ou registre despesas em Gás, Água, Energia ou Carro."
+          text="Ajuste os filtros ou registre despesas em qualquer controle."
         />
       ) : (
         <div className="list">

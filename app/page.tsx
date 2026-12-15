@@ -117,7 +117,11 @@ import {
   OverviewQuickAdd,
   type OverviewAlert,
 } from "@/components/overview-module";
-import { CountUpValue } from "@/components/ui-primitives";
+import {
+  Chips,
+  CountUpValue,
+  useSlidingIndicator,
+} from "@/components/ui-primitives";
 
 type Entry = GasEntry;
 type Vendor = GasVendor;
@@ -331,33 +335,6 @@ function usePeriodSwipe(
   };
 }
 
-function Chips({
-  values,
-  value,
-  onChange,
-  labels,
-}: {
-  values: string[];
-  value: string;
-  onChange: (v: string) => void;
-  labels?: Record<string, string>;
-}) {
-  return (
-    <div className="chips">
-      {values.map((v) => (
-        <button
-          key={v}
-          type="button"
-          className={value === v ? "chip active" : "chip"}
-          onClick={() => onChange(v)}
-        >
-          {labels?.[v] ?? v}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 function ThemeSlider({
   value,
   onChange,
@@ -384,20 +361,20 @@ function ThemeSlider({
         className={`theme-slider${dark ? " is-dark" : ""}`}
         onClick={() => onChange(dark ? "light" : "dark")}
       >
-        <span className="theme-slider-label">Claro</span>
-        <span className="theme-slider-thumb" aria-hidden="true">
-          {dark ? (
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-              <path d="M20.2 15.1A8.3 8.3 0 0 1 8.9 3.8a8.5 8.5 0 1 0 11.3 11.3Z" />
-            </svg>
-          ) : (
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-              <circle cx="12" cy="12" r="4" />
-              <path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" />
-            </svg>
-          )}
+        <span className="theme-slider-thumb" aria-hidden="true" />
+        <span className="theme-slider-label">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" />
+          </svg>
+          Claro
         </span>
-        <span className="theme-slider-label">Escuro</span>
+        <span className="theme-slider-label">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <path d="M20.2 15.1A8.3 8.3 0 0 1 8.9 3.8a8.5 8.5 0 1 0 11.3 11.3Z" />
+          </svg>
+          Escuro
+        </span>
       </button>
       <button
         type="button"
@@ -450,6 +427,8 @@ export default function Home() {
   const [error, setError] = useState(false);
   const [ready, setReady] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
+  const categoryBarRef = useRef<HTMLDivElement>(null);
+  const navRef = useRef<HTMLElement>(null);
   const categoryTouchStart = useRef<{
     x: number;
     y: number;
@@ -817,6 +796,9 @@ export default function Home() {
 
   const selectCategory = async (next: AppCategory) => {
     setCategory(next);
+    if ((next === "condo" || next === "subscriptions") && tab === "vendors") {
+      setTab("dashboard");
+    }
     try {
       await db.put("settings", { key: "category", value: next });
     } catch {
@@ -916,7 +898,11 @@ export default function Home() {
 
   const exportReportCsv = (period: PeriodOption) => {
     const slug = period.toLowerCase().replace(/\s+/g, "-");
-    if (category === "overview") {
+    if (
+      category === "overview" ||
+      category === "condo" ||
+      category === "subscriptions"
+    ) {
       const csv = buildConsolidatedReportCsv(
         consolidatedExpenses,
         period,
@@ -971,7 +957,11 @@ export default function Home() {
   };
 
   const exportReportPdf = (period: PeriodOption) => {
-    if (category === "overview") {
+    if (
+      category === "overview" ||
+      category === "condo" ||
+      category === "subscriptions"
+    ) {
       const html = buildConsolidatedPrintableReportHtml(
         consolidatedExpenses,
         period,
@@ -1336,6 +1326,24 @@ export default function Home() {
     }
   };
 
+  const visibleTabs: Tab[] =
+    category === "condo" || category === "subscriptions"
+      ? ["dashboard", "add", "history", "settings"]
+      : ["dashboard", "add", "history", "vendors", "settings"];
+
+  const categoryIndicator = useSlidingIndicator(
+    categoryBarRef,
+    ".category-pill.active",
+    `${ready}|${category}`,
+    true,
+  );
+  const navIndicator = useSlidingIndicator(
+    navRef,
+    "button.selected",
+    `${ready}|${tab}|${visibleTabs.length}`,
+    false,
+  );
+
   if (!ready) {
     return <main className="loading">Abrindo Meus Controles…</main>;
   }
@@ -1347,10 +1355,6 @@ export default function Home() {
     vendors: { full: "Fornecedores", short: "Locais" },
     settings: { full: "Ajustes", short: "Ajustes" },
   };
-  const visibleTabs: Tab[] =
-    category === "condo" || category === "subscriptions"
-      ? ["dashboard", "add", "history", "settings"]
-      : ["dashboard", "add", "history", "vendors", "settings"];
 
   const tabAriaLabel = (t: Tab): string => {
     if (category === "subscriptions" && t === "add") return "Cadastrar assinatura";
@@ -1398,10 +1402,25 @@ export default function Home() {
         onTouchCancelCapture={() => { categoryTouchStart.current = null; }}
       >
         <div
-          className="category-bar"
+          ref={categoryBarRef}
+          className={
+            categoryIndicator.ready
+              ? "category-bar has-indicator"
+              : "category-bar"
+          }
           role="tablist"
           aria-label="Selecionar controle"
         >
+          {categoryIndicator.ready && (
+            <span
+              className="category-pill-indicator"
+              aria-hidden="true"
+              style={{
+                width: `${categoryIndicator.width}px`,
+                transform: `translateX(${categoryIndicator.left}px)`,
+              }}
+            />
+          )}
           <button
             type="button"
             role="tab"
@@ -1501,9 +1520,9 @@ export default function Home() {
         <Message text={message} error={error} />
         {tab === "dashboard" &&
           (category === "condo" ? (
-            <CondoExpensesModule tab={tab} bills={condoBills} refresh={refresh} notify={notify} />
+            <CondoExpensesModule tab={tab} bills={condoBills} refresh={refresh} notify={notify} onNavigate={setTab} />
           ) : category === "subscriptions" ? (
-            <FixedExpensesModule tab={tab} items={fixedItems} payments={fixedPayments} refresh={refresh} notify={notify} />
+            <FixedExpensesModule tab={tab} items={fixedItems} payments={fixedPayments} refresh={refresh} notify={notify} onNavigate={setTab} />
           ) : category === "overview" ? (
             <OverviewDashboard
               expenses={consolidatedExpenses}
@@ -1556,9 +1575,9 @@ export default function Home() {
           ))}
         {tab === "add" &&
           (category === "condo" ? (
-            <CondoExpensesModule tab={tab} bills={condoBills} refresh={refresh} notify={notify} />
+            <CondoExpensesModule tab={tab} bills={condoBills} refresh={refresh} notify={notify} onNavigate={setTab} />
           ) : category === "subscriptions" ? (
-            <FixedExpensesModule tab={tab} items={fixedItems} payments={fixedPayments} refresh={refresh} notify={notify} />
+            <FixedExpensesModule tab={tab} items={fixedItems} payments={fixedPayments} refresh={refresh} notify={notify} onNavigate={setTab} />
           ) : category === "overview" ? (
             <OverviewQuickAdd onQuickAdd={openQuickAdd} />
           ) : category === "energy" ? (
@@ -1594,9 +1613,9 @@ export default function Home() {
           ))}
         {tab === "history" &&
           (category === "condo" ? (
-            <CondoExpensesModule tab={tab} bills={condoBills} refresh={refresh} notify={notify} />
+            <CondoExpensesModule tab={tab} bills={condoBills} refresh={refresh} notify={notify} onNavigate={setTab} />
           ) : category === "subscriptions" ? (
-            <FixedExpensesModule tab={tab} items={fixedItems} payments={fixedPayments} refresh={refresh} notify={notify} />
+            <FixedExpensesModule tab={tab} items={fixedItems} payments={fixedPayments} refresh={refresh} notify={notify} onNavigate={setTab} />
           ) : category === "overview" ? (
             <OverviewHistory
               expenses={consolidatedExpenses}
@@ -1637,9 +1656,9 @@ export default function Home() {
           ))}
         {tab === "vendors" &&
           (category === "condo" ? (
-            <CondoExpensesModule tab={tab} bills={condoBills} refresh={refresh} notify={notify} />
+            <CondoExpensesModule tab={tab} bills={condoBills} refresh={refresh} notify={notify} onNavigate={setTab} />
           ) : category === "subscriptions" ? (
-            <FixedExpensesModule tab={tab} items={fixedItems} payments={fixedPayments} refresh={refresh} notify={notify} />
+            <FixedExpensesModule tab={tab} items={fixedItems} payments={fixedPayments} refresh={refresh} notify={notify} onNavigate={setTab} />
           ) : category === "overview" ? (
             <OverviewPlaces
               vendorCount={vendors.length}
@@ -1684,6 +1703,8 @@ export default function Home() {
             carMaintenances={carMaintenances}
             carReminder={carReminder}
             setCarReminder={saveCarReminder}
+            condoCount={condoBills.length}
+            subscriptionCount={fixedItems.filter((item) => item.active && item.category === "subscription").length}
             waterMetrics={waterMetrics}
             waterReminderEval={waterReminderEval}
             theme={theme}
@@ -1702,7 +1723,21 @@ export default function Home() {
         )}
       </main>
 
-      <nav aria-label="Navegação principal">
+      <nav
+        ref={navRef}
+        className={navIndicator.ready ? "has-indicator" : undefined}
+        aria-label="Navegação principal"
+      >
+        {navIndicator.ready && (
+          <span
+            className="nav-active-indicator"
+            aria-hidden="true"
+            style={{
+              width: `${navIndicator.width}px`,
+              transform: `translateX(${navIndicator.left}px)`,
+            }}
+          />
+        )}
         {visibleTabs.map(
           (t) => (
             <button
@@ -4648,6 +4683,8 @@ function Settings({
   carMaintenances,
   carReminder,
   setCarReminder,
+  condoCount,
+  subscriptionCount,
   waterMetrics,
   waterReminderEval,
   theme,
@@ -4673,6 +4710,8 @@ function Settings({
   carMaintenances: CarMaintenanceEntry[];
   carReminder: CarReminderSettings;
   setCarReminder: (r: CarReminderSettings) => Promise<void>;
+  condoCount: number;
+  subscriptionCount: number;
   waterMetrics: WaterConsumptionMetrics;
   waterReminderEval: ReminderEvaluation;
   theme: Theme;
@@ -4692,6 +4731,7 @@ function Settings({
   const isEnergy = category === "energy";
   const isCar = category === "car";
   const isOverview = category === "overview";
+  const isRecurringModule = category === "condo" || category === "subscriptions";
   const supplyCategory: SupplyCategory = isWater ? "water" : "gas";
   const [reportPeriod, setReportPeriod] = useState<PeriodOption>("Tudo");
   const [notifPerm, setNotifPerm] = useState<string>(() =>
@@ -4829,7 +4869,7 @@ function Settings({
         <ThemeSlider value={theme} onChange={setTheme} />
       </article>
 
-      {isCar ? (
+      {isRecurringModule ? null : isCar ? (
         <>
           <h2 className="section-title">LEMBRETES DE MANUTENÇÃO (AUTOMÓVEL)</h2>
           <article className="panel reminder-settings">
@@ -5012,7 +5052,7 @@ function Settings({
       )}
 
       <h2 className="section-title">
-        RELATÓRIOS ({reportCategoryLabel[category]})
+        RELATÓRIOS ({isRecurringModule ? "CONSOLIDADO CASA + CARRO" : reportCategoryLabel[category]})
       </h2>
       <article className="panel report-settings">
         <div className="setting">
@@ -5032,7 +5072,12 @@ function Settings({
             className="setting-button"
             onClick={() => onExportPdf(reportPeriod)}
           >
-            <b>📄</b>
+            <b>
+              <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={1.85} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
+                <path d="M14 2v6h6M8 13h8M8 17h5" />
+              </svg>
+            </b>
             <div>
               <strong>Exportar relatório PDF</strong>
               <span>Pronto para imprimir ou salvar em PDF</span>
@@ -5044,7 +5089,12 @@ function Settings({
             className="setting-button"
             onClick={() => onExportCsv(reportPeriod)}
           >
-            <b>⊞</b>
+            <b>
+              <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={1.85} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="2" />
+                <path d="M3 10h18M9 4v16" />
+              </svg>
+            </b>
             <div>
               <strong>Exportar planilha Excel (.csv)</strong>
               <span>Compatível com Excel e planilhas</span>
@@ -5060,7 +5110,7 @@ function Settings({
           <div>
             <strong>Salvar backup JSON</strong>
             <span>
-              {`${gasCount} gás · ${waterCount} água · ${energyBills.length} energia · ${carFuels.length} abast. · ${carMaintenances.length} manut.`}
+              {`${gasCount} gás · ${waterCount} água · ${energyBills.length} energia · ${carFuels.length} abast. · ${carMaintenances.length} manut. · ${condoCount} cond. · ${subscriptionCount} assin.`}
             </span>
           </div>
         </button>
@@ -5086,7 +5136,7 @@ function Settings({
         <div>
           <strong>Meus Controles</strong>
           <span>
-            Casa & Carro · Gás, Água 20L, Energia e Automóvel · Versão 2.0.0
+            Casa & Carro · Gás, Água 20L, Energia, Automóvel, Condomínio e Assinaturas · Versão 2.1.0
           </span>
         </div>
       </article>

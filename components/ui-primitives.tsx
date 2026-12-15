@@ -2,9 +2,11 @@
 
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
   type TouchEvent as ReactTouchEvent,
 } from "react";
 import type { PeriodOption } from "@/lib/gas-metrics";
@@ -67,9 +69,67 @@ export type ControlIconName =
   | "car"
   | "car_fuel"
   | "car_maintenance"
+  | "condo"
+  | "subscription"
   | "receipt"
   | "chart"
   | "chevron_right";
+
+export function useSlidingIndicator(
+  containerRef: RefObject<HTMLElement | null>,
+  activeSelector: string,
+  depKey: string,
+  autoScroll = false,
+) {
+  const [indicator, setIndicator] = useState<{
+    left: number;
+    width: number;
+    ready: boolean;
+  }>({ left: 0, width: 0, ready: false });
+
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const measure = () => {
+      const activeEl = container.querySelector<HTMLElement>(activeSelector);
+      if (!activeEl) {
+        setIndicator((prev) => (prev.ready ? { ...prev, ready: false } : prev));
+        return;
+      }
+      const nextLeft = activeEl.offsetLeft;
+      const nextWidth = activeEl.offsetWidth;
+      setIndicator((prev) =>
+        prev.ready && prev.left === nextLeft && prev.width === nextWidth
+          ? prev
+          : { left: nextLeft, width: nextWidth, ready: nextWidth > 0 },
+      );
+    };
+
+    measure();
+    if (autoScroll) {
+      const activeEl = container.querySelector<HTMLElement>(activeSelector);
+      activeEl?.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+        inline: "center",
+      });
+    }
+
+    const observer =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => measure())
+        : null;
+    observer?.observe(container);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [containerRef, activeSelector, depKey, autoScroll]);
+
+  return indicator;
+}
 
 export function ControlIcon({
   name,
@@ -95,11 +155,11 @@ export function ControlIcon({
 
   if (name === "overview") {
     return (
-      <svg {...common}>
-        <rect x="3" y="3" width="7.5" height="7.5" />
-        <rect x="13.5" y="3" width="7.5" height="7.5" />
-        <rect x="3" y="13.5" width="7.5" height="7.5" />
-        <rect x="13.5" y="13.5" width="7.5" height="7.5" />
+      <svg {...common} strokeLinecap="round" strokeLinejoin="round">
+        <rect x="3" y="3" width="7.5" height="7.5" rx="1.6" />
+        <rect x="13.5" y="3" width="7.5" height="7.5" rx="1.6" />
+        <rect x="3" y="13.5" width="7.5" height="7.5" rx="1.6" />
+        <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.6" />
       </svg>
     );
   }
@@ -151,6 +211,21 @@ export function ControlIcon({
         <path d="M6 18v1.75M18 18v1.75" />
         <circle cx="6.75" cy="15.5" r="0.9" fill="currentColor" stroke="none" />
         <circle cx="17.25" cy="15.5" r="0.9" fill="currentColor" stroke="none" />
+      </svg>
+    );
+  }
+  if (name === "condo") {
+    return (
+      <svg {...common} strokeLinecap="round" strokeLinejoin="round">
+        <path d="M3 21h18M5 21V6l7-3 7 3v15M9 9h1m4 0h1m-6 4h1m4 0h1m-5 8v-4h4v4" />
+      </svg>
+    );
+  }
+  if (name === "subscription") {
+    return (
+      <svg {...common} strokeLinecap="round" strokeLinejoin="round">
+        <rect x="4" y="3" width="16" height="18" rx="2" />
+        <path d="M8 8h8M8 12h8M8 16h5" />
       </svg>
     );
   }
@@ -231,8 +306,29 @@ export function Chips({
   onChange: (v: string) => void;
   labels?: Record<string, string>;
 }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const indicator = useSlidingIndicator(
+    containerRef,
+    ".chip.active",
+    `${value}|${values.join(",")}`,
+    false,
+  );
+
   return (
-    <div className="chips">
+    <div
+      ref={containerRef}
+      className={indicator.ready ? "chips has-indicator" : "chips"}
+    >
+      {indicator.ready && (
+        <span
+          className="chips-indicator"
+          aria-hidden="true"
+          style={{
+            width: `${indicator.width}px`,
+            transform: `translateX(${indicator.left}px)`,
+          }}
+        />
+      )}
       {values.map((v) => (
         <button
           key={v}

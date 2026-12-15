@@ -1,6 +1,7 @@
 import type { GasEntry } from "./gas-metrics";
 import type { EnergyBill } from "./energy-metrics";
 import type { CarFuelEntry, CarMaintenanceEntry } from "./car-metrics";
+import type { FixedPayment } from "./storage";
 
 export type OverviewPeriodOption = "6 meses" | "1 ano" | "Tudo";
 
@@ -11,7 +12,9 @@ export type ConsolidatedCategory =
   | "water"
   | "energy"
   | "car_fuel"
-  | "car_maintenance";
+  | "car_maintenance"
+  | "subscription"
+  | "condo";
 
 export type ConsolidatedExpenseItem = {
   id: string;
@@ -33,6 +36,8 @@ export type MonthlyConsolidatedPoint = {
   energy: number;
   carFuel: number;
   carMaintenance: number;
+  subscriptions: number;
+  condo: number;
   casaTotal: number;
   carroTotal: number;
   total: number;
@@ -76,6 +81,8 @@ export const CONSOLIDATED_CATEGORY_LABELS: Record<ConsolidatedCategory, string> 
   energy: "Energia",
   car_fuel: "Combustível",
   car_maintenance: "Manutenção",
+  subscription: "Assinaturas",
+  condo: "Condomínio",
 };
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -168,6 +175,7 @@ export function buildConsolidatedExpenses(params: {
   energyBills: EnergyBill[];
   carFuels: CarFuelEntry[];
   carMaintenances: CarMaintenanceEntry[];
+  fixedPayments?: FixedPayment[];
 }): ConsolidatedExpenseItem[] {
   const items: ConsolidatedExpenseItem[] = [];
 
@@ -257,6 +265,20 @@ export function buildConsolidatedExpenses(params: {
     });
   }
 
+  for (const p of params.fixedPayments ?? []) {
+    if (!p?.paidDate || !isValidIsoDate(p.paidDate) || !(p.amount > 0)) continue;
+    items.push({
+      id: `fixed-${p.id}`,
+      date: p.paidDate,
+      month: p.paidDate.slice(0, 7),
+      group: "casa",
+      category: p.category === "condo" ? "condo" : "subscription",
+      title: p.itemName,
+      subtitle: `Vencimento ${formatBrDate(p.dueDate)}`,
+      amount: p.amount,
+    });
+  }
+
   return items.sort((a, b) => {
     const dDiff = a.date.localeCompare(b.date);
     if (dDiff !== 0) return dDiff;
@@ -332,6 +354,8 @@ export function computeConsolidatedMetrics(
       percent: 0,
       lastDate: null,
     },
+    subscription: { category: "subscription", group: "casa", label: "Assinaturas", total: 0, count: 0, percent: 0, lastDate: null },
+    condo: { category: "condo", group: "casa", label: "Condomínio", total: 0, count: 0, percent: 0, lastDate: null },
   };
 
   let totalSpent = 0;
@@ -360,6 +384,8 @@ export function computeConsolidatedMetrics(
       energy: 0,
       carFuel: 0,
       carMaintenance: 0,
+      subscriptions: 0,
+      condo: 0,
       casaTotal: 0,
       carroTotal: 0,
       total: 0,
@@ -368,7 +394,9 @@ export function computeConsolidatedMetrics(
     else if (item.category === "water") mp.water += item.amount;
     else if (item.category === "energy") mp.energy += item.amount;
     else if (item.category === "car_fuel") mp.carFuel += item.amount;
-    else mp.carMaintenance += item.amount;
+    else if (item.category === "car_maintenance") mp.carMaintenance += item.amount;
+    else if (item.category === "subscription") mp.subscriptions += item.amount;
+    else mp.condo += item.amount;
 
     if (item.group === "casa") mp.casaTotal += item.amount;
     else mp.carroTotal += item.amount;
@@ -417,6 +445,8 @@ export function computeConsolidatedMetrics(
       "energy",
       "car_fuel",
       "car_maintenance",
+      "subscription",
+      "condo",
     ] as ConsolidatedCategory[]
   ).map((c) => byCategory[c]);
 

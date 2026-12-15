@@ -83,7 +83,8 @@ import {
   buildConsolidatedPrintableReportHtml,
   buildConsolidatedReportCsv,
 } from "@/lib/overview-metrics";
-import { db, type AppCategory, type Theme } from "@/lib/storage";
+import { db, type AppCategory, type Theme, type FixedItem, type FixedPayment } from "@/lib/storage";
+import { FixedExpensesModule } from "@/components/fixed-expenses-module";
 import {
   BASE_PATH,
   brDate,
@@ -210,6 +211,10 @@ function CategoryIcon({
         <circle cx="16.5" cy="17.5" r="1.5" />
       </svg>
     );
+  }
+
+  if (category === "fixed") {
+    return <svg {...common}><rect x="4" y="3" width="16" height="18" rx="2" /><path d="M8 8h8M8 12h8M8 16h5" /></svg>;
   }
 
   return (
@@ -416,6 +421,8 @@ export default function Home() {
   const [carMaintenances, setCarMaintenances] = useState<CarMaintenanceEntry[]>(
     [],
   );
+  const [fixedItems, setFixedItems] = useState<FixedItem[]>([]);
+  const [fixedPayments, setFixedPayments] = useState<FixedPayment[]>([]);
   const [theme, setTheme] = useState<Theme>("auto");
   const [reminder, setReminder] = useState<ReminderSettings>(DEFAULT_REMINDER);
   const [waterReminder, setWaterReminder] = useState<ReminderSettings>(
@@ -449,18 +456,22 @@ export default function Home() {
   } | null>(null);
 
   const refresh = async () => {
-    const [eList, vList, ebList, cfList, cmList] = await Promise.all([
+    const [eList, vList, ebList, cfList, cmList, fiList, fpList] = await Promise.all([
       db.all<Entry>("entries"),
       db.all<Vendor>("vendors"),
       db.all<EnergyBill>("energyBills"),
       db.all<CarFuelEntry>("carFuels"),
       db.all<CarMaintenanceEntry>("carMaintenances"),
+      db.all<FixedItem>("fixedItems"),
+      db.all<FixedPayment>("fixedPayments"),
     ]);
     setEntries(eList);
     setVendors(vList);
     setEnergyBills(ebList);
     setCarFuels(cfList);
     setCarMaintenances(cmList);
+    setFixedItems(fiList);
+    setFixedPayments(fpList);
   };
 
   useEffect(() => {
@@ -482,7 +493,8 @@ export default function Home() {
           savedCategory === "gas" ||
           savedCategory === "water" ||
           savedCategory === "energy" ||
-          savedCategory === "car"
+          savedCategory === "car" ||
+          savedCategory === "fixed"
         ) {
           setCategory(savedCategory);
         }
@@ -655,8 +667,9 @@ export default function Home() {
         energyBills,
         carFuels,
         carMaintenances,
+        fixedPayments,
       }),
-    [gasEntries, waterEntries, energyBills, carFuels, carMaintenances],
+    [gasEntries, waterEntries, energyBills, carFuels, carMaintenances, fixedPayments],
   );
 
   const overviewAlerts = useMemo<OverviewAlert[]>(() => {
@@ -839,7 +852,7 @@ export default function Home() {
     const dy = touch.clientY - origin.y;
     if (Math.abs(dx) < 64 || Math.abs(dx) <= Math.abs(dy) * 1.35) return;
 
-    const categories: AppCategory[] = ["overview", "gas", "water", "energy", "car"];
+    const categories: AppCategory[] = ["overview", "gas", "water", "energy", "car", "fixed"];
     const index = categories.indexOf(category);
     const next = categories[(index + (dx < 0 ? 1 : -1) + categories.length) % categories.length];
     event.stopPropagation();
@@ -1145,13 +1158,15 @@ export default function Home() {
       JSON.stringify(
         {
           format: "meus-controles-backup",
-          version: 3,
+          version: 4,
           exportedAt: new Date().toISOString(),
           entries,
           vendors,
           energyBills,
           carFuels,
           carMaintenances,
+          fixedItems,
+          fixedPayments,
           settings: {
             theme,
             reminder,
@@ -1176,7 +1191,7 @@ export default function Home() {
       const isLegacy = data.format === "gastracker-backup" && data.version === 1;
       const isCurrent =
         data.format === "meus-controles-backup" &&
-        (data.version === 1 || data.version === 2 || data.version === 3);
+        (data.version === 1 || data.version === 2 || data.version === 3 || data.version === 4);
       if (
         (!isLegacy && !isCurrent) ||
         !Array.isArray(data.entries) ||
@@ -1196,6 +1211,8 @@ export default function Home() {
       )
         ? data.carMaintenances
         : [];
+      const importedFixedItems: FixedItem[] = Array.isArray(data.fixedItems) ? data.fixedItems : [];
+      const importedFixedPayments: FixedPayment[] = Array.isArray(data.fixedPayments) ? data.fixedPayments : [];
 
       const extraSummary =
         importedEnergy.length + importedFuels.length + importedMaint.length > 0
@@ -1261,6 +1278,8 @@ export default function Home() {
           energyBills: importedEnergy,
           carFuels: importedFuels,
           carMaintenances: importedMaint,
+          fixedItems: importedFixedItems,
+          fixedPayments: importedFixedPayments,
         },
       );
       if (
@@ -1320,6 +1339,8 @@ export default function Home() {
   };
 
   const tabAriaLabel = (t: Tab): string => {
+    if (category === "fixed" && t === "add") return "Cadastrar conta fixa";
+    if (category === "fixed" && t === "history") return "Pagamentos de contas fixas";
     if (category === "energy" && t === "vendors") return "Concessionária e Metas";
     if (category === "car" && t === "vendors") return "Veículo, Postos e Oficinas";
     if (category === "overview" && t === "vendors") return "Contatos e Locais";
@@ -1335,6 +1356,7 @@ export default function Home() {
     water: "Água 20L · Controle de garrafões",
     energy: "Energia · Contas e consumo kWh",
     car: `${carProfile.name || "Automóvel"} · Combustível e manutenções`,
+    fixed: "Assinaturas · Condomínio · Despesas recorrentes",
   };
 
   return (
@@ -1448,6 +1470,9 @@ export default function Home() {
               <i className="category-alert-dot" aria-label="Lembrete ativo" />
             )}
           </button>
+          <button type="button" role="tab" aria-selected={category === "fixed"} className={category === "fixed" ? "category-pill category-pill-fixed active" : "category-pill category-pill-fixed"} onClick={() => selectCategory("fixed")}>
+            <CategoryIcon category="fixed" size={16} /><span>Contas fixas</span>
+          </button>
         </div>
         <p className="mobile-swipe-hint" aria-hidden="true">
           Deslize para os lados para mudar de categoria
@@ -1455,7 +1480,9 @@ export default function Home() {
 
         <Message text={message} error={error} />
         {tab === "dashboard" &&
-          (category === "overview" ? (
+          (category === "fixed" ? (
+            <FixedExpensesModule tab={tab} items={fixedItems} payments={fixedPayments} refresh={refresh} notify={notify} />
+          ) : category === "overview" ? (
             <OverviewDashboard
               expenses={consolidatedExpenses}
               alerts={overviewAlerts}
@@ -1506,7 +1533,9 @@ export default function Home() {
             />
           ))}
         {tab === "add" &&
-          (category === "overview" ? (
+          (category === "fixed" ? (
+            <FixedExpensesModule tab={tab} items={fixedItems} payments={fixedPayments} refresh={refresh} notify={notify} />
+          ) : category === "overview" ? (
             <OverviewQuickAdd onQuickAdd={openQuickAdd} />
           ) : category === "energy" ? (
             <EnergyAdd
@@ -1540,7 +1569,9 @@ export default function Home() {
             />
           ))}
         {tab === "history" &&
-          (category === "overview" ? (
+          (category === "fixed" ? (
+            <FixedExpensesModule tab={tab} items={fixedItems} payments={fixedPayments} refresh={refresh} notify={notify} />
+          ) : category === "overview" ? (
             <OverviewHistory
               expenses={consolidatedExpenses}
               onExportCsv={exportReportCsv}
@@ -1579,7 +1610,9 @@ export default function Home() {
             />
           ))}
         {tab === "vendors" &&
-          (category === "overview" ? (
+          (category === "fixed" ? (
+            <FixedExpensesModule tab={tab} items={fixedItems} payments={fixedPayments} refresh={refresh} notify={notify} />
+          ) : category === "overview" ? (
             <OverviewPlaces
               vendorCount={vendors.length}
               energyProfile={energyProfile}
@@ -4709,6 +4742,7 @@ function Settings({
     water: "ÁGUA 20L",
     energy: "ENERGIA",
     car: "AUTOMÓVEL",
+    fixed: "CONTAS FIXAS",
   };
 
   const requestNotifications = async () => {

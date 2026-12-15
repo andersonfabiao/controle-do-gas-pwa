@@ -40,6 +40,8 @@ const CONTROL_ORDER: ConsolidatedCategory[] = [
   "water",
   "car_fuel",
   "car_maintenance",
+  "subscription",
+  "condo",
 ];
 
 const CONTROL_COLOR: Record<ConsolidatedCategory, string> = {
@@ -48,6 +50,8 @@ const CONTROL_COLOR: Record<ConsolidatedCategory, string> = {
   energy: "var(--cat-energy)",
   car_fuel: "var(--cat-car-fuel)",
   car_maintenance: "var(--cat-car-maint)",
+  subscription: "var(--accent)",
+  condo: "var(--cat-energy)",
 };
 
 const CONTROL_ICON: Record<ConsolidatedCategory, ControlIconName> = {
@@ -56,6 +60,8 @@ const CONTROL_ICON: Record<ConsolidatedCategory, ControlIconName> = {
   energy: "energy",
   car_fuel: "car_fuel",
   car_maintenance: "car_maintenance",
+  subscription: "receipt",
+  condo: "energy",
 };
 
 function getMonthCategoryValue(
@@ -66,7 +72,9 @@ function getMonthCategoryValue(
   if (cat === "water") return pt.water;
   if (cat === "energy") return pt.energy;
   if (cat === "car_fuel") return pt.carFuel;
-  return pt.carMaintenance;
+  if (cat === "car_maintenance") return pt.carMaintenance;
+  if (cat === "subscription") return pt.subscriptions;
+  return pt.condo;
 }
 
 function formatAxisCurrency(value: number): string {

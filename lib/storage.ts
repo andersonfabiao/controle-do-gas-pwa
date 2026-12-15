@@ -13,7 +13,10 @@ import type {
   CarReminderSettings,
 } from "@/lib/car-metrics";
 
-export type AppCategory = "overview" | "gas" | "water" | "energy" | "car";
+export type AppCategory = "overview" | "gas" | "water" | "energy" | "car" | "fixed";
+export type FixedCategory = "subscription" | "condo";
+export type FixedItem = { id: number; name: string; category: FixedCategory; amount: number; dueDay: number; includesSewage?: boolean; active: boolean };
+export type FixedPayment = { id: number; itemId: number; itemName: string; category: FixedCategory; amount: number; dueDate: string; paidDate: string };
 export type Theme = "auto" | "light" | "dark";
 
 export type AppBackupSettings = {
@@ -36,12 +39,14 @@ export const STORE_NAMES = [
   "energyBills",
   "carFuels",
   "carMaintenances",
+  "fixedItems",
+  "fixedPayments",
 ] as const;
 
 export const db = {
   open: () =>
     new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open("gastracker", 2);
+      const request = indexedDB.open("gastracker", 3);
       request.onupgradeneeded = () => {
         const database = request.result;
         if (!database.objectStoreNames.contains("entries")) {
@@ -77,6 +82,8 @@ export const db = {
             autoIncrement: true,
           });
         }
+        if (!database.objectStoreNames.contains("fixedItems")) database.createObjectStore("fixedItems", { keyPath: "id", autoIncrement: true });
+        if (!database.objectStoreNames.contains("fixedPayments")) database.createObjectStore("fixedPayments", { keyPath: "id", autoIncrement: true });
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
@@ -123,6 +130,8 @@ export const db = {
       energyBills?: EnergyBill[];
       carFuels?: CarFuelEntry[];
       carMaintenances?: CarMaintenanceEntry[];
+      fixedItems?: FixedItem[];
+      fixedPayments?: FixedPayment[];
     },
   ) => {
     const database = await db.open();
@@ -135,6 +144,8 @@ export const db = {
           "energyBills",
           "carFuels",
           "carMaintenances",
+          "fixedItems",
+          "fixedPayments",
         ],
         "readwrite",
       );
@@ -144,18 +155,24 @@ export const db = {
       const eb = tx.objectStore("energyBills");
       const cf = tx.objectStore("carFuels");
       const cm = tx.objectStore("carMaintenances");
+      const fi = tx.objectStore("fixedItems");
+      const fp = tx.objectStore("fixedPayments");
 
       es.clear();
       vs.clear();
       eb.clear();
       cf.clear();
       cm.clear();
+      fi.clear();
+      fp.clear();
 
       entries.forEach((e) => es.put(e));
       vendors.forEach((v) => vs.put(v));
       (extra?.energyBills ?? []).forEach((b) => eb.put(b));
       (extra?.carFuels ?? []).forEach((f) => cf.put(f));
       (extra?.carMaintenances ?? []).forEach((m) => cm.put(m));
+      (extra?.fixedItems ?? []).forEach((item) => fi.put(item));
+      (extra?.fixedPayments ?? []).forEach((payment) => fp.put(payment));
 
       if (settings?.theme) {
         ss.put({ key: "theme", value: settings.theme });

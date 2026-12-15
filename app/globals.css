@@ -4324,3 +4324,212 @@ a:active {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* MEUS CONTROLES — MODERN ANALYTICS */
+@font-face { font-family: "IBM Plex Sans"; src: url("/controle-do-gas-pwa/fonts/plex-sans-400-latin.woff2") format("woff2"); font-style: normal; font-weight: 400; font-display: swap; }
+@font-face { font-family: "IBM Plex Sans"; src: url("/controle-do-gas-pwa/fonts/plex-sans-500-latin.woff2") format("woff2"); font-style: normal; font-weight: 500; font-display: swap; }
+@font-face { font-family: "IBM Plex Sans"; src: url("/controle-do-gas-pwa/fonts/plex-sans-600-latin.woff2") format("woff2"); font-style: normal; font-weight: 600; font-display: swap; }
+@font-face { font-family: "IBM Plex Sans"; src: url("/controle-do-gas-pwa/fonts/plex-sans-700-latin.woff2") format("woff2"); font-style: normal; font-weight: 700; font-display: swap; }
+@font-face { font-family: "IBM Plex Sans"; src: url("/controle-do-gas-pwa/fonts/plex-sans-400.woff2") format("woff2"); font-style: normal; font-weight: 400; font-display: swap; unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "IBM Plex Sans"; src: url("/controle-do-gas-pwa/fonts/plex-sans-500.woff2") format("woff2"); font-style: normal; font-weight: 500; font-display: swap; unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "IBM Plex Sans"; src: url("/controle-do-gas-pwa/fonts/plex-sans-600.woff2") format("woff2"); font-style: normal; font-weight: 600; font-display: swap; unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "IBM Plex Sans"; src: url("/controle-do-gas-pwa/fonts/plex-sans-700.woff2") format("woff2"); font-style: normal; font-weight: 700; font-display: swap; unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "IBM Plex Mono"; src: url("/controle-do-gas-pwa/fonts/plex-mono-400-latin.woff2") format("woff2"); font-style: normal; font-weight: 400; font-display: swap; }
+@font-face { font-family: "IBM Plex Mono"; src: url("/controle-do-gas-pwa/fonts/plex-mono-500-latin.woff2") format("woff2"); font-style: normal; font-weight: 500; font-display: swap; }
+@font-face { font-family: "IBM Plex Mono"; src: url("/controle-do-gas-pwa/fonts/plex-mono-600-latin.woff2") format("woff2"); font-style: normal; font-weight: 600; font-display: swap; }
+@font-face { font-family: "IBM Plex Mono"; src: url("/controle-do-gas-pwa/fonts/plex-mono-400.woff2") format("woff2"); font-style: normal; font-weight: 400; font-display: swap; unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "IBM Plex Mono"; src: url("/controle-do-gas-pwa/fonts/plex-mono-500.woff2") format("woff2"); font-style: normal; font-weight: 500; font-display: swap; unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "IBM Plex Mono"; src: url("/controle-do-gas-pwa/fonts/plex-mono-600.woff2") format("woff2"); font-style: normal; font-weight: 600; font-display: swap; unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+
+:root {
+  --bg: #f4f4f4;
+  --bg-elevated: #ffffff;
+  --bg-grad-1: transparent;
+  --bg-grad-2: transparent;
+  --glass-fill: #ffffff;
+  --glass-stroke-top: #ffffff;
+  --glass-stroke: #e0e0e0;
+  --glass-shadow: rgba(22, 22, 22, 0.05);
+  --header-bg: rgba(244, 244, 244, 0.94);
+  --nav-bg: rgba(255, 255, 255, 0.96);
+  --modal-bg: #ffffff;
+  --modal-backdrop: rgba(22, 22, 22, 0.48);
+  --fallback-bg: #ffffff;
+  --chips-bg: #f4f4f4;
+  --input-bg: #ffffff;
+  --divider: #e0e0e0;
+  --accent: #0f62fe;
+  --accent-tint: rgba(15, 98, 254, 0.1);
+  --primary-text: #ffffff;
+  --danger: #da1e28;
+  --amber: #8a6500;
+  --label: #161616;
+  --label-2: #525252;
+  --label-3: #8d8d8d;
+  --surface: #ffffff;
+  --surface2: #f4f4f4;
+  --text: #161616;
+  --muted: #525252;
+  --border: #e0e0e0;
+  --green: #24a148;
+  --green-dark: #198038;
+  --green-soft: rgba(36, 161, 72, 0.12);
+  --red: #da1e28;
+  --tank-border: #c6c6c6;
+  --tank-shadow: inset 0 0 14px rgba(22, 22, 22, 0.04), 0 4px 14px rgba(22, 22, 22, 0.06);
+  --toast-bg: #262626;
+  --toast-error-bg: #a2191f;
+  color-scheme: light;
+  font-family: "IBM Plex Sans", Arial, sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+:root[data-theme="dark"],
+:root[data-theme="auto"] {
+  --bg: #161616;
+  --bg-elevated: #262626;
+  --glass-fill: #262626;
+  --glass-stroke-top: #393939;
+  --glass-stroke: #393939;
+  --glass-shadow: rgba(0, 0, 0, 0.22);
+  --header-bg: rgba(22, 22, 22, 0.94);
+  --nav-bg: rgba(38, 38, 38, 0.96);
+  --modal-bg: #262626;
+  --modal-backdrop: rgba(0, 0, 0, 0.64);
+  --fallback-bg: #262626;
+  --chips-bg: #393939;
+  --input-bg: #262626;
+  --divider: #393939;
+  --accent: #78a9ff;
+  --accent-tint: rgba(120, 169, 255, 0.14);
+  --primary-text: #161616;
+  --danger: #ff8389;
+  --amber: #f1c21b;
+  --label: #f4f4f4;
+  --label-2: #c6c6c6;
+  --label-3: #8d8d8d;
+  --surface: #262626;
+  --surface2: #393939;
+  --text: #f4f4f4;
+  --muted: #c6c6c6;
+  --border: #393939;
+  --green: #42be65;
+  --green-dark: #24a148;
+  --green-soft: rgba(66, 190, 101, 0.14);
+  --red: #ff8389;
+  --tank-border: #525252;
+  --tank-shadow: inset 0 0 14px rgba(0, 0, 0, 0.2), 0 4px 14px rgba(0, 0, 0, 0.18);
+  --toast-bg: #393939;
+  --toast-error-bg: #a2191f;
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg: #f4f4f4;
+  --bg-elevated: #ffffff;
+  --glass-fill: #ffffff;
+  --glass-stroke-top: #ffffff;
+  --glass-stroke: #e0e0e0;
+  --glass-shadow: rgba(22, 22, 22, 0.05);
+  --header-bg: rgba(244, 244, 244, 0.94);
+  --nav-bg: rgba(255, 255, 255, 0.96);
+  --modal-bg: #ffffff;
+  --modal-backdrop: rgba(22, 22, 22, 0.48);
+  --fallback-bg: #ffffff;
+  --chips-bg: #f4f4f4;
+  --input-bg: #ffffff;
+  --divider: #e0e0e0;
+  --accent: #0f62fe;
+  --accent-tint: rgba(15, 98, 254, 0.1);
+  --primary-text: #ffffff;
+  --danger: #da1e28;
+  --amber: #8a6500;
+  --label: #161616;
+  --label-2: #525252;
+  --label-3: #8d8d8d;
+  --surface: #ffffff;
+  --surface2: #f4f4f4;
+  --text: #161616;
+  --muted: #525252;
+  --border: #e0e0e0;
+  --green: #24a148;
+  --green-dark: #198038;
+  --green-soft: rgba(36, 161, 72, 0.12);
+  --red: #da1e28;
+  --tank-border: #c6c6c6;
+  --tank-shadow: inset 0 0 14px rgba(22, 22, 22, 0.04), 0 4px 14px rgba(22, 22, 22, 0.06);
+  --toast-bg: #262626;
+  --toast-error-bg: #a2191f;
+  color-scheme: light;
+}
+
+:root[data-theme="auto"] { color-scheme: light; }
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="auto"] { color-scheme: dark; }
+}
+
+html, body { background: var(--bg); font-family: "IBM Plex Sans", Arial, sans-serif; }
+body { color: var(--label); }
+button, input, select, textarea { font-family: inherit; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible,
+textarea:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.app-shell { background: var(--bg); }
+header { border-bottom-color: var(--divider); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+.flame, .app-shell[data-category] .flame { color: var(--primary-text); background: var(--accent); box-shadow: none; }
+.category-bar { background: var(--bg-elevated); border-color: var(--divider); box-shadow: 0 2px 8px var(--glass-shadow); backdrop-filter: none; -webkit-backdrop-filter: none; }
+.category-pill.active { background: var(--accent); color: var(--primary-text); box-shadow: none; }
+.category-pill.active svg { color: currentColor; }
+.local-pill { background: var(--bg-elevated); border-color: var(--divider); }
+.metric, .panel, .chart-card, .entry, .vendor, .setting-button, .gas-card,
+.water-fleet-card, .savings-card, .stats-card, .reminder-banner,
+.best-vendor-card, .vendor-card, .kpi, .carbon-panel, .carbon-kpi-tile {
+  background: var(--bg-elevated);
+  border: 1px solid var(--glass-stroke);
+  border-radius: 4px;
+  box-shadow: 0 2px 8px var(--glass-shadow);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.metric strong, .kpi > strong, .carbon-kpi-tile > strong,
+.metric .number, .stat-box strong {
+  font-family: "IBM Plex Mono", "Courier New", monospace;
+  font-variant-numeric: tabular-nums;
+}
+.carbon-kpi-primary { position: relative; overflow: hidden; border-top: 3px solid var(--accent); }
+.carbon-kpi-primary::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(110deg, transparent 28%, rgba(120, 169, 255, 0.08) 48%, transparent 68%);
+  background-size: 220% 100%; background-position: 100% 0;
+  transition: background-position 650ms ease;
+}
+.chips, .chip { border-radius: 4px; }
+.chip.active, .primary, .empty-cta { background: var(--accent); color: var(--primary-text); box-shadow: none; }
+.primary:hover, .empty-cta:hover { background: #0043ce; color: #fff; }
+.content { max-width: 1100px; }
+.content section > h1, .title-row h1 { letter-spacing: -0.025em; }
+.chart-card svg, .stats-card svg { font-family: "IBM Plex Sans", Arial, sans-serif; }
+
+@media (hover: hover) and (pointer: fine) {
+  .kpi, .metric, .carbon-kpi-tile, .setting-button, .vendor-card {
+    transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+  }
+  .kpi:hover, .metric:hover, .carbon-kpi-tile:hover, .setting-button:hover, .vendor-card:hover {
+    transform: translateY(-2px);
+    border-color: color-mix(in srgb, var(--accent) 38%, var(--glass-stroke));
+    box-shadow: 0 6px 16px var(--glass-shadow);
+  }
+  .carbon-kpi-primary:hover::after { background-position: -100% 0; }
+}
+
+@media (max-width: 700px) {
+  .content { width: min(calc(100% - 28px), 1100px); padding-top: 18px; }
+  header { padding-left: max(14px, env(safe-area-inset-left)); padding-right: max(14px, env(safe-area-inset-right)); }
+  .content section > h1, .title-row h1 { font-size: clamp(25px, 7vw, 32px); line-height: 1.2; }
+  .cards { gap: 8px; }
+  .kpi { padding: 13px 12px; }
+  .kpi > strong { font-size: clamp(16px, 4.4vw, 20px); }
+}

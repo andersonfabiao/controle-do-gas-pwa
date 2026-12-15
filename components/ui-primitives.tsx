@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  useEffect,
   useRef,
   useState,
   type ReactNode,
@@ -9,6 +10,53 @@ import {
 import type { PeriodOption } from "@/lib/gas-metrics";
 
 export const PERIOD_ORDER: PeriodOption[] = ["6 meses", "1 ano", "Tudo"];
+
+export function CountUpValue({
+  value,
+  format,
+  duration = 650,
+  className,
+}: {
+  value: number;
+  format: (value: number) => string;
+  duration?: number;
+  className?: string;
+}) {
+  const [displayValue, setDisplayValue] = useState(value);
+  const previous = useRef(value);
+  const mounted = useRef(false);
+
+  useEffect(() => {
+    const from = mounted.current ? previous.current : 0;
+    mounted.current = true;
+    previous.current = value;
+    if (!Number.isFinite(value)) return;
+
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced || from === value) {
+      setDisplayValue(value);
+      return;
+    }
+
+    let frame = 0;
+    let start: number | null = null;
+    const animate = (now: number) => {
+      if (start === null) start = now;
+      const progress = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      setDisplayValue(from + (value - from) * eased);
+      if (progress < 1) frame = window.requestAnimationFrame(animate);
+    };
+    frame = window.requestAnimationFrame(animate);
+    return () => window.cancelAnimationFrame(frame);
+  }, [duration, value]);
+
+  return (
+    <span className={className} aria-label={format(value)} aria-live="off">
+      {format(displayValue)}
+    </span>
+  );
+}
 
 export type ControlIconName =
   | "overview"

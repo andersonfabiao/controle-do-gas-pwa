@@ -1,11 +1,18 @@
 const BASE = "/controle-do-gas-pwa";
-const CACHE = "meus-controles-v12";
+const CACHE = "meus-controles-v13";
 const ASSETS = [
   `${BASE}/`,
   `${BASE}/manifest.json`,
   `${BASE}/icons/apple-touch-icon.png`,
   `${BASE}/icons/icon-192.png`,
   `${BASE}/icons/icon-512.png`,
+  `${BASE}/fonts/plex-sans-400-latin.woff2`,
+  `${BASE}/fonts/plex-sans-500-latin.woff2`,
+  `${BASE}/fonts/plex-sans-600-latin.woff2`,
+  `${BASE}/fonts/plex-sans-700-latin.woff2`,
+  `${BASE}/fonts/plex-mono-400-latin.woff2`,
+  `${BASE}/fonts/plex-mono-500-latin.woff2`,
+  `${BASE}/fonts/plex-mono-600-latin.woff2`,
 ];
 
 self.addEventListener("install", (event) => {

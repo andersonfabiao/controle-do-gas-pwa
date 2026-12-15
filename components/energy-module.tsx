@@ -36,6 +36,7 @@ import {
 import { db } from "@/lib/storage";
 import {
   Chips,
+  CountUpValue,
   ControlIcon,
   Empty,
   TrendLineChart,
@@ -380,7 +381,7 @@ export function EnergyDashboard({
 
             <article className="kpi">
               <span>Total no período</span>
-              <strong>{brl(metrics.totalSpent)}</strong>
+              <strong><CountUpValue value={metrics.totalSpent} format={brl} /></strong>
               <small>
                 {metrics.minAmount !== null && metrics.maxAmount !== null
                   ? `${brl(metrics.minAmount)} a ${brl(metrics.maxAmount)}`

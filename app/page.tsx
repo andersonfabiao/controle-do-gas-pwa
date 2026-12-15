@@ -714,24 +714,14 @@ export default function Home() {
   ]);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    document.documentElement.dataset.category = category;
     const media = window.matchMedia("(prefers-color-scheme: light)");
     const syncThemeColor = () => {
       const isLight = theme === "light" || (theme === "auto" && media.matches);
+      document.documentElement.dataset.theme = isLight ? "light" : "dark";
+      document.documentElement.dataset.category = category;
       const meta = document.querySelector('meta[name="theme-color"]');
       if (meta) {
-        const bgMap: Record<AppCategory, { light: string; dark: string }> = {
-          overview: { light: "#eef0fa", dark: "#0b0d17" },
-          gas: { light: "#eef4f1", dark: "#0a0f0d" },
-          water: { light: "#edf4fa", dark: "#091017" },
-          energy: { light: "#fbf5e8", dark: "#141008" },
-          car: { light: "#faf0f2", dark: "#150b0e" },
-        };
-        meta.setAttribute(
-          "content",
-          isLight ? bgMap[category].light : bgMap[category].dark,
-        );
+        meta.setAttribute("content", isLight ? "#F4F4F4" : "#161616");
       }
     };
     syncThemeColor();

@@ -18,6 +18,7 @@ import type { CarAddMode } from "@/components/car-module";
 import { brDate, brl, fmtDecimal, shortMonthLabel } from "@/lib/format";
 import {
   Chips,
+  CountUpValue,
   ControlIcon,
   Empty,
   usePeriodSwipe,
@@ -649,7 +650,7 @@ export function OverviewDashboard({
           <div className="carbon-kpi-strip">
             <article className="carbon-kpi-tile carbon-kpi-primary">
               <span className="eyebrow">TOTAL CONSOLIDADO · {period}</span>
-              <strong>{brl(metrics.totalSpent)}</strong>
+              <strong><CountUpValue value={metrics.totalSpent} format={brl} /></strong>
               <small>
                 {metrics.count}{" "}
                 {metrics.count === 1 ? "lançamento" : "lançamentos"} em{" "}
@@ -662,7 +663,7 @@ export function OverviewDashboard({
               <span className="eyebrow">
                 MÊS ATUAL · {shortMonthLabel(metrics.currentMonthKey)}
               </span>
-              <strong>{brl(metrics.currentMonthTotal)}</strong>
+              <strong><CountUpValue value={metrics.currentMonthTotal} format={brl} /></strong>
               {metrics.momPercent !== null ? (
                 <small
                   className={

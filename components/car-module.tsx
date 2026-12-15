@@ -32,6 +32,7 @@ import {
 import { db } from "@/lib/storage";
 import {
   Chips,
+  CountUpValue,
   ControlIcon,
   Empty,
   TrendLineChart,
@@ -248,7 +249,7 @@ export function CarDashboard({
           <div className="cards">
             <article className="kpi">
               <span>Total no carro</span>
-              <strong>{brl(totalCarSpent)}</strong>
+              <strong><CountUpValue value={totalCarSpent} format={brl} /></strong>
               <small>
                 {fuelMetrics.count} abast. · {maintMetrics.count} manut.
               </small>

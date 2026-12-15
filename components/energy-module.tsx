@@ -2,18 +2,26 @@
 
 import { useMemo, useState } from "react";
 import {
+  buildEnergyBreakdownSummary,
   computeEnergyMetrics,
   ENERGY_FLAG_LABELS,
   evaluateEnergyReminder,
   filterEnergyBillsByPeriod,
   getCostPerKwh,
+  getDailyCost,
+  getDailyKwh,
+  hasAnyEnergyBreakdown,
   isValidIsoDate,
   isValidYearMonth,
+  normalizeEnergyBreakdown,
+  parseEnergisaBillText,
   sanitizeAndSortEnergyBills,
   type EnergyBill,
+  type EnergyBillBreakdown,
   type EnergyProfile,
   type EnergyReminderSettings,
   type EnergyTariffFlag,
+  type EnergyTariffFlagPeriod,
 } from "@/lib/energy-metrics";
 import { getTodayIso, type PeriodOption } from "@/lib/gas-metrics";
 import {
@@ -74,7 +82,8 @@ export function EnergyDashboard({
   onDownloadCalendar: () => void;
 }) {
   const [period, setPeriod] = useState<PeriodOption>("6 meses");
-  const [chartMode, setChartMode] = useState<"amount" | "kwh">("amount");
+  const [chartMode, setChartMode] = useState<"amount" | "kwh" | "daily">("amount");
+  const [breakdownScope, setBreakdownScope] = useState<"period" | "last">("period");
   const swipeHandlers = usePeriodSwipe(period, setPeriod);
 
   const todayIso = getTodayIso();
@@ -93,6 +102,22 @@ export function EnergyDashboard({
 
   const last = metrics.lastBill;
   const lastRate = last ? getCostPerKwh(last) : null;
+  const lastDailyKwh = last ? getDailyKwh(last) : null;
+  const lastBreakdownSummary = useMemo(
+    () => (last ? buildEnergyBreakdownSummary([last]) : null),
+    [last],
+  );
+  const activeBreakdown =
+    breakdownScope === "last" && lastBreakdownSummary
+      ? lastBreakdownSummary
+      : metrics.breakdownSummary;
+  const hasDailyChartData = useMemo(
+    () => filtered.some((b) => getDailyKwh(b) !== null),
+    [filtered],
+  );
+  const effectiveChartMode =
+    chartMode === "daily" && !hasDailyChartData ? "kwh" : chartMode;
+
   const goalKwhPercent =
     last && profile.monthlyKwhGoal && profile.monthlyKwhGoal > 0
       ? Math.round((last.kwh / profile.monthlyKwhGoal) * 100)
@@ -102,19 +127,31 @@ export function EnergyDashboard({
       ? Math.round((last.amount / profile.monthlyBudgetGoal) * 100)
       : null;
 
-  const chartPoints = useMemo(
-    () =>
-      filtered.map((b) => ({
+  const chartPoints = useMemo(() => {
+    const source =
+      effectiveChartMode === "daily"
+        ? filtered.filter((b) => getDailyKwh(b) !== null)
+        : filtered;
+    return source.map((b) => {
+      const daily = getDailyKwh(b);
+      return {
         key: String(b.id ?? b.month),
         label: shortMonthLabel(b.month),
-        value: chartMode === "amount" ? b.amount : b.kwh,
+        value:
+          effectiveChartMode === "amount"
+            ? b.amount
+            : effectiveChartMode === "kwh"
+              ? b.kwh
+              : (daily ?? 0),
         sublabel:
-          chartMode === "amount"
-            ? `${b.kwh} kWh · ${ENERGY_FLAG_LABELS[b.tariffFlag]}`
-            : `${brl(b.amount)} · ${ENERGY_FLAG_LABELS[b.tariffFlag]}`,
-      })),
-    [filtered, chartMode],
-  );
+          effectiveChartMode === "amount"
+            ? `${b.kwh} kWh${b.billingDays ? ` (${b.billingDays}d)` : ""} · ${ENERGY_FLAG_LABELS[b.tariffFlag]}`
+            : effectiveChartMode === "kwh"
+              ? `${brl(b.amount)}${daily !== null ? ` · ${fmtDecimal(daily, 1)} kWh/d` : ""} · ${ENERGY_FLAG_LABELS[b.tariffFlag]}`
+              : `${b.kwh} kWh em ${b.billingDays}d · ${brl(b.amount)}`,
+      };
+    });
+  }, [filtered, effectiveChartMode]);
 
   const momLabel =
     metrics.momAmountDelta !== null && metrics.momAmountPercent !== null
@@ -203,11 +240,24 @@ export function EnergyDashboard({
                 </div>
                 <p className="energy-hero-sub">
                   {last.kwh} kWh
+                  {lastDailyKwh !== null
+                    ? ` (${fmtDecimal(lastDailyKwh, 1)}/dia · ${last.billingDays}d)`
+                    : ""}
                   {lastRate !== null
                     ? ` · R$ ${fmtDecimal(lastRate, 2)}/kWh`
                     : ""}
                   {` · Venc. ${shortBrDate(last.dueDate)}`}
                 </p>
+                {typeof last.previousReading === "number" &&
+                  typeof last.meterReading === "number" && (
+                    <p className="energy-hero-meta">
+                      Medidor: {last.previousReading.toLocaleString("pt-BR")} →{" "}
+                      {last.meterReading.toLocaleString("pt-BR")} kWh
+                      {last.readingDate
+                        ? ` · Leitura ${shortBrDate(last.readingDate)}`
+                        : ""}
+                    </p>
+                  )}
               </div>
               <div className="energy-hero-status">
                 <span
@@ -288,7 +338,9 @@ export function EnergyDashboard({
                   : "—"}
               </strong>
               <small>
-                {metrics.count} {metrics.count === 1 ? "fatura" : "faturas"} no período
+                {metrics.averageDailyCost !== null
+                  ? `${brl(metrics.averageDailyCost)}/dia · ${metrics.count} ${metrics.count === 1 ? "fatura" : "faturas"}`
+                  : `${metrics.count} ${metrics.count === 1 ? "fatura" : "faturas"} no período`}
               </small>
             </article>
 
@@ -300,9 +352,11 @@ export function EnergyDashboard({
                   : "—"}
               </strong>
               <small>
-                {metrics.totalKwh > 0
-                  ? `total: ${metrics.totalKwh.toLocaleString("pt-BR")} kWh`
-                  : "informe os kWh"}
+                {metrics.averageDailyKwh !== null
+                  ? `${fmtDecimal(metrics.averageDailyKwh, 1)} kWh/dia · total: ${metrics.totalKwh.toLocaleString("pt-BR")}`
+                  : metrics.totalKwh > 0
+                    ? `total: ${metrics.totalKwh.toLocaleString("pt-BR")} kWh`
+                    : "informe os kWh"}
               </small>
             </article>
 
@@ -405,29 +459,122 @@ export function EnergyDashboard({
 
           <TrendLineChart
             title={
-              chartMode === "amount"
+              effectiveChartMode === "amount"
                 ? "Evolução da conta (R$)"
-                : "Evolução do consumo (kWh)"
+                : effectiveChartMode === "kwh"
+                  ? "Evolução do consumo (kWh)"
+                  : "Consumo médio diário (kWh/dia)"
             }
             subtitle={`${period} · Toque nos pontos para inspecionar`}
             points={chartPoints}
             formatValue={(v) =>
-              chartMode === "amount" ? brl(v) : `${Math.round(v)} kWh`
+              effectiveChartMode === "amount"
+                ? brl(v)
+                : effectiveChartMode === "kwh"
+                  ? `${Math.round(v)} kWh`
+                  : `${fmtDecimal(v, 1)} kWh/d`
             }
             gradientId="energyChartGrad"
             headerExtra={
               <Chips
-                values={["amount", "kwh"]}
-                value={chartMode}
-                onChange={(v) => setChartMode(v as "amount" | "kwh")}
-                labels={{ amount: "R$", kwh: "kWh" }}
+                values={
+                  hasDailyChartData
+                    ? ["amount", "kwh", "daily"]
+                    : ["amount", "kwh"]
+                }
+                value={effectiveChartMode}
+                onChange={(v) =>
+                  setChartMode(v as "amount" | "kwh" | "daily")
+                }
+                labels={{ amount: "R$", kwh: "kWh", daily: "kWh/d" }}
               />
             }
           />
+
+          {activeBreakdown && activeBreakdown.items.length > 0 && (
+            <article className="stats-card energy-breakdown-card">
+              <div className="stats-head">
+                <div>
+                  <h2>Composição da fatura</h2>
+                  <p className="energy-breakdown-sub">
+                    {breakdownScope === "last" && last
+                      ? `Ref. ${brMonth(last.month)} · ${brl(activeBreakdown.totalAmount)}`
+                      : `${activeBreakdown.billsWithBreakdown} ${activeBreakdown.billsWithBreakdown === 1 ? "fatura" : "faturas"} com detalhamento · ${brl(activeBreakdown.totalAmount)}`}
+                  </p>
+                </div>
+                {lastBreakdownSummary && metrics.count > 1 && (
+                  <Chips
+                    values={["period", "last"]}
+                    value={breakdownScope}
+                    onChange={(v) => setBreakdownScope(v as "period" | "last")}
+                    labels={{ period: period, last: "Última" }}
+                  />
+                )}
+              </div>
+
+              <div className="breakdown-list">
+                {activeBreakdown.items.map((item) => (
+                  <div className="breakdown-row" key={item.key}>
+                    <div className="breakdown-row-head">
+                      <span>{item.label}</span>
+                      <b className={item.isCredit ? "text-good" : ""}>
+                        {brl(item.amount)}
+                        <small>
+                          ({item.isCredit ? "-" : ""}
+                          {fmtDecimal(item.percent, 1)}%)
+                        </small>
+                      </b>
+                    </div>
+                    <div className="progress-track">
+                      <div
+                        className={`progress-fill energy-bd-${item.key}`}
+                        style={{
+                          width: `${Math.min(100, Math.max(2, item.percent))}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <p className="energy-breakdown-footnote">
+                Impostos + Iluminação pública somam{" "}
+                <b>
+                  {brl(
+                    activeBreakdown.taxesTotal +
+                      activeBreakdown.publicLightingTotal,
+                  )}
+                </b>{" "}
+                (
+                {fmtDecimal(
+                  activeBreakdown.taxesPercent +
+                    activeBreakdown.publicLightingPercent,
+                  1,
+                )}
+                % da conta)
+                {activeBreakdown.otherServicesTotal < -0.01
+                  ? ` · Créditos/bônus abatidos: ${brl(Math.abs(activeBreakdown.otherServicesTotal))}`
+                  : ""}
+                .
+              </p>
+            </article>
+          )}
         </>
       )}
     </section>
   );
+}
+
+function parseOptionalDecimal(value: string): number | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const parsed = Number(trimmed.replace(",", "."));
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function parseOptionalInt(value: string): number | null {
+  const n = parseOptionalDecimal(value);
+  return n !== null ? Math.round(n) : null;
 }
 
 export function EnergyAdd({
@@ -456,18 +603,113 @@ export function EnergyAdd({
     profile.providerName || last?.provider || "",
   );
   const [meterReading, setMeterReading] = useState("");
+  const [previousReading, setPreviousReading] = useState("");
+  const [previousReadingDate, setPreviousReadingDate] = useState("");
+  const [readingDate, setReadingDate] = useState("");
+  const [billingDays, setBillingDays] = useState("");
+  const [energyPurchase, setEnergyPurchase] = useState("");
+  const [distribution, setDistribution] = useState("");
+  const [transmission, setTransmission] = useState("");
+  const [sectorCharges, setSectorCharges] = useState("");
+  const [taxes, setTaxes] = useState("");
+  const [publicLighting, setPublicLighting] = useState("");
+  const [otherServices, setOtherServices] = useState("");
+  const [tariffFlagPeriods, setTariffFlagPeriods] = useState<
+    EnergyTariffFlagPeriod[]
+  >([]);
   const [notes, setNotes] = useState("");
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteText, setPasteText] = useState("");
 
   const parsedAmount = Number(amount.replace(",", "."));
   const parsedKwh = Number(kwh.replace(",", "."));
+  const parsedDays = parseOptionalInt(billingDays);
   const previewRate =
     parsedAmount > 0 && parsedKwh > 0 ? parsedAmount / parsedKwh : null;
+  const previewDailyKwh =
+    parsedKwh > 0 && parsedDays !== null && parsedDays > 0
+      ? parsedKwh / parsedDays
+      : null;
 
   const handleMonthChange = (nextMonth: string) => {
     setMonth(nextMonth);
     if (isValidYearMonth(nextMonth)) {
       setDueDate(defaultDueDateForMonth(nextMonth, profile.dueDay));
     }
+  };
+
+  const applyEnergisaPaste = () => {
+    const parsed = parseEnergisaBillText(pasteText);
+    if (!parsed) {
+      return notify(
+        "Não foi possível reconhecer os dados. Cole o bloco 'Entenda seu consumo' da Energisa.",
+        true,
+      );
+    }
+    if (parsed.month) {
+      setMonth(parsed.month);
+      setDueDate(defaultDueDateForMonth(parsed.month, profile.dueDay));
+    }
+    setAmount(String(parsed.amount).replace(".", ","));
+    setKwh(String(parsed.kwh));
+    setTariffFlag(parsed.tariffFlag);
+    setTariffFlagPeriods(parsed.tariffFlagPeriods);
+    setProvider(parsed.provider);
+    setMeterReading(
+      parsed.meterReading !== null ? String(parsed.meterReading) : "",
+    );
+    setPreviousReading(
+      parsed.previousReading !== null ? String(parsed.previousReading) : "",
+    );
+    setPreviousReadingDate(parsed.previousReadingDate ?? "");
+    setReadingDate(parsed.readingDate ?? "");
+    setBillingDays(
+      parsed.billingDays !== null ? String(parsed.billingDays) : "",
+    );
+    setEnergyPurchase(
+      parsed.breakdown.energyPurchase !== undefined &&
+        parsed.breakdown.energyPurchase !== null
+        ? String(parsed.breakdown.energyPurchase).replace(".", ",")
+        : "",
+    );
+    setDistribution(
+      parsed.breakdown.distribution !== undefined &&
+        parsed.breakdown.distribution !== null
+        ? String(parsed.breakdown.distribution).replace(".", ",")
+        : "",
+    );
+    setTransmission(
+      parsed.breakdown.transmission !== undefined &&
+        parsed.breakdown.transmission !== null
+        ? String(parsed.breakdown.transmission).replace(".", ",")
+        : "",
+    );
+    setSectorCharges(
+      parsed.breakdown.sectorCharges !== undefined &&
+        parsed.breakdown.sectorCharges !== null
+        ? String(parsed.breakdown.sectorCharges).replace(".", ",")
+        : "",
+    );
+    setTaxes(
+      parsed.breakdown.taxes !== undefined && parsed.breakdown.taxes !== null
+        ? String(parsed.breakdown.taxes).replace(".", ",")
+        : "",
+    );
+    setPublicLighting(
+      parsed.breakdown.publicLighting !== undefined &&
+        parsed.breakdown.publicLighting !== null
+        ? String(parsed.breakdown.publicLighting).replace(".", ",")
+        : "",
+    );
+    setOtherServices(
+      parsed.breakdown.otherServices !== undefined &&
+        parsed.breakdown.otherServices !== null
+        ? String(parsed.breakdown.otherServices).replace(".", ",")
+        : "",
+    );
+    setPasteText("");
+    setPasteOpen(false);
+    notify("Campos preenchidos com os dados da Energisa.");
   };
 
   const submit = async (e: React.FormEvent) => {
@@ -486,9 +728,17 @@ export function EnergyAdd({
     const safeDue = isValidIsoDate(dueDate)
       ? dueDate
       : defaultDueDateForMonth(month, profile.dueDay);
-    const parsedMeter = meterReading.trim()
-      ? Number(meterReading.replace(",", "."))
-      : null;
+    const parsedMeter = parseOptionalInt(meterReading);
+    const parsedPrevMeter = parseOptionalInt(previousReading);
+    const breakdown = normalizeEnergyBreakdown({
+      energyPurchase: parseOptionalDecimal(energyPurchase),
+      distribution: parseOptionalDecimal(distribution),
+      transmission: parseOptionalDecimal(transmission),
+      sectorCharges: parseOptionalDecimal(sectorCharges),
+      taxes: parseOptionalDecimal(taxes),
+      publicLighting: parseOptionalDecimal(publicLighting),
+      otherServices: parseOptionalDecimal(otherServices),
+    } satisfies EnergyBillBreakdown);
 
     await db.put("energyBills", {
       month,
@@ -500,15 +750,37 @@ export function EnergyAdd({
       tariffFlag,
       provider: provider.trim() || undefined,
       meterReading:
-        parsedMeter !== null && Number.isFinite(parsedMeter) && parsedMeter > 0
-          ? Math.round(parsedMeter)
-          : null,
+        parsedMeter !== null && parsedMeter > 0 ? parsedMeter : null,
+      ...(parsedPrevMeter !== null && parsedPrevMeter >= 0
+        ? { previousReading: parsedPrevMeter }
+        : {}),
+      ...(previousReadingDate && isValidIsoDate(previousReadingDate)
+        ? { previousReadingDate }
+        : {}),
+      ...(readingDate && isValidIsoDate(readingDate) ? { readingDate } : {}),
+      ...(parsedDays !== null && parsedDays > 0
+        ? { billingDays: parsedDays }
+        : {}),
+      ...(breakdown ? { breakdown } : {}),
+      ...(tariffFlagPeriods.length > 0 ? { tariffFlagPeriods } : {}),
       notes: notes.trim() || undefined,
     } satisfies EnergyBill);
 
     setAmount("");
     setKwh("");
     setMeterReading("");
+    setPreviousReading("");
+    setPreviousReadingDate("");
+    setReadingDate("");
+    setBillingDays("");
+    setEnergyPurchase("");
+    setDistribution("");
+    setTransmission("");
+    setSectorCharges("");
+    setTaxes("");
+    setPublicLighting("");
+    setOtherServices("");
+    setTariffFlagPeriods([]);
     setNotes("");
     await refresh();
     notify("Conta de energia registrada.");
@@ -518,6 +790,41 @@ export function EnergyAdd({
     <section>
       <h1>Registrar energia</h1>
       <p>Informe o mês, consumo em kWh, valor e bandeira da fatura</p>
+
+      <div className="energy-paste-bar">
+        <button
+          type="button"
+          className="secondary-btn"
+          onClick={() => setPasteOpen((prev) => !prev)}
+        >
+          {pasteOpen
+            ? "Fechar importação rápida"
+            : "⚡ Colar detalhes da Energisa"}
+        </button>
+      </div>
+
+      {pasteOpen && (
+        <div className="panel energy-paste-panel">
+          <label>
+            Cole o texto &ldquo;Entenda seu consumo&rdquo; do site da Energisa
+            <textarea
+              rows={5}
+              placeholder="Entenda seu consumo&#10;R$297.06&#10;307Kwh&#10;..."
+              value={pasteText}
+              onChange={(e) => setPasteText(e.target.value)}
+            />
+          </label>
+          <div className="energy-paste-actions">
+            <button
+              type="button"
+              className="primary"
+              onClick={applyEnergisaPaste}
+            >
+              Preencher campos
+            </button>
+          </div>
+        </div>
+      )}
 
       <form className="panel form" onSubmit={submit}>
         <div className="form-row-2">
@@ -565,10 +872,18 @@ export function EnergyAdd({
           </label>
         </div>
 
-        {previewRate !== null && (
+        {(previewRate !== null || previewDailyKwh !== null) && (
           <div className="form-live-preview">
-            <span>Tarifa efetiva estimada</span>
-            <strong>R$ {fmtDecimal(previewRate, 2)} / kWh</strong>
+            <span>
+              {previewDailyKwh !== null
+                ? `Média diária: ${fmtDecimal(previewDailyKwh, 1)} kWh/dia`
+                : "Tarifa efetiva estimada"}
+            </span>
+            <strong>
+              {previewRate !== null
+                ? `R$ ${fmtDecimal(previewRate, 2)} / kWh`
+                : `${fmtDecimal(previewDailyKwh ?? 0, 1)} kWh/dia`}
+            </strong>
           </div>
         )}
 
@@ -597,13 +912,13 @@ export function EnergyAdd({
             Concessionária (opcional)
             <input
               type="text"
-              placeholder="Ex.: Enel, CPFL, Cemig"
+              placeholder="Ex.: Energisa, Enel, CPFL"
               value={provider}
               onChange={(e) => setProvider(e.target.value)}
             />
           </label>
           <label>
-            Leitura do medidor (opcional)
+            Leitura atual (opcional)
             <input
               type="text"
               inputMode="numeric"
@@ -613,6 +928,116 @@ export function EnergyAdd({
             />
           </label>
         </div>
+
+        <details className="energy-extra-details">
+          <summary>Ciclo de leitura e composição da fatura (opcional)</summary>
+          <div className="form-row-3">
+            <label>
+              Dias do ciclo
+              <input
+                type="text"
+                inputMode="numeric"
+                placeholder="Ex.: 30"
+                value={billingDays}
+                onChange={(e) => setBillingDays(e.target.value)}
+              />
+            </label>
+            <label>
+              Leitura anterior
+              <input
+                type="text"
+                inputMode="numeric"
+                placeholder="Ex.: 13787"
+                value={previousReading}
+                onChange={(e) => setPreviousReading(e.target.value)}
+              />
+            </label>
+            <label>
+              Data da leitura
+              <input
+                type="date"
+                value={readingDate}
+                onChange={(e) => setReadingDate(e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="form-row-2">
+            <label>
+              Compra de energia (R$)
+              <input
+                type="text"
+                inputMode="decimal"
+                placeholder="0,00"
+                value={energyPurchase}
+                onChange={(e) => setEnergyPurchase(e.target.value)}
+              />
+            </label>
+            <label>
+              Distribuição (R$)
+              <input
+                type="text"
+                inputMode="decimal"
+                placeholder="0,00"
+                value={distribution}
+                onChange={(e) => setDistribution(e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="form-row-2">
+            <label>
+              Transmissão (R$)
+              <input
+                type="text"
+                inputMode="decimal"
+                placeholder="0,00"
+                value={transmission}
+                onChange={(e) => setTransmission(e.target.value)}
+              />
+            </label>
+            <label>
+              Encargos setoriais (R$)
+              <input
+                type="text"
+                inputMode="decimal"
+                placeholder="0,00"
+                value={sectorCharges}
+                onChange={(e) => setSectorCharges(e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="form-row-3">
+            <label>
+              Impostos (R$)
+              <input
+                type="text"
+                inputMode="decimal"
+                placeholder="0,00"
+                value={taxes}
+                onChange={(e) => setTaxes(e.target.value)}
+              />
+            </label>
+            <label>
+              Ilum. pública (R$)
+              <input
+                type="text"
+                inputMode="decimal"
+                placeholder="0,00"
+                value={publicLighting}
+                onChange={(e) => setPublicLighting(e.target.value)}
+              />
+            </label>
+            <label>
+              Outros/Crédito (R$)
+              <input
+                type="text"
+                inputMode="decimal"
+                placeholder="0,00"
+                value={otherServices}
+                onChange={(e) => setOtherServices(e.target.value)}
+              />
+            </label>
+          </div>
+        </details>
 
         <label>
           Observações (opcional)
@@ -652,6 +1077,7 @@ export function EnergyHistory({
     "all",
   );
   const [editing, setEditing] = useState<EnergyBill | null>(null);
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const swipeHandlers = usePeriodSwipe(period, setPeriod);
 
   const filtered = useMemo(() => {
@@ -719,54 +1145,160 @@ export function EnergyHistory({
       ) : (
         <div className="list">
           {filtered.map((b) => {
+            const rowKey = String(b.id ?? `${b.month}-${b.amount}`);
             const rate = getCostPerKwh(b);
+            const dailyKwh = getDailyKwh(b);
+            const dailyCost = getDailyCost(b);
+            const billBreakdown = buildEnergyBreakdownSummary([b]);
+            const hasExtra =
+              Boolean(billBreakdown) ||
+              typeof b.billingDays === "number" ||
+              typeof b.previousReading === "number" ||
+              (b.tariffFlagPeriods && b.tariffFlagPeriods.length > 0);
+            const isExpanded = expandedKey === rowKey;
+
             return (
-              <article className="row energy-row" key={b.id ?? `${b.month}-${b.amount}`}>
-                <div className="row-main">
-                  <div className="row-title-line">
-                    <strong>Ref. {brMonth(b.month)}</strong>
-                    <span className={`flag-pill flag-${b.tariffFlag}`}>
-                      {ENERGY_FLAG_LABELS[b.tariffFlag]}
+              <article
+                className={`row energy-row${isExpanded ? " energy-row-expanded" : ""}`}
+                key={rowKey}
+              >
+                <div className="energy-row-header">
+                  <div className="row-main">
+                    <div className="row-title-line">
+                      <strong>Ref. {brMonth(b.month)}</strong>
+                      <span className={`flag-pill flag-${b.tariffFlag}`}>
+                        {ENERGY_FLAG_LABELS[b.tariffFlag]}
+                      </span>
+                      <span
+                        className={
+                          b.paid
+                            ? "status-pill status-paid"
+                            : "status-pill status-open"
+                        }
+                      >
+                        {b.paid ? "Paga" : "Aberta"}
+                      </span>
+                    </div>
+                    <span>
+                      {b.kwh} kWh
+                      {dailyKwh !== null
+                        ? ` (${fmtDecimal(dailyKwh, 1)}/d · ${b.billingDays}d)`
+                        : ""}
+                      {rate !== null ? ` · R$ ${fmtDecimal(rate, 2)}/kWh` : ""}
+                      {` · Venc. ${brDate(b.dueDate)}`}
+                      {b.provider ? ` · ${b.provider}` : ""}
                     </span>
-                    <span
-                      className={
-                        b.paid
-                          ? "status-pill status-paid"
-                          : "status-pill status-open"
-                      }
-                    >
-                      {b.paid ? "Paga" : "Aberta"}
-                    </span>
+                    {b.notes && <small className="row-notes">{b.notes}</small>}
                   </div>
-                  <span>
-                    {b.kwh} kWh
-                    {rate !== null ? ` · R$ ${fmtDecimal(rate, 2)}/kWh` : ""}
-                    {` · Venc. ${brDate(b.dueDate)}`}
-                    {b.provider ? ` · ${b.provider}` : ""}
-                  </span>
-                  {b.notes && <small className="row-notes">{b.notes}</small>}
-                </div>
-                <div className="row-right">
-                  <b>{brl(b.amount)}</b>
-                  <div className="row-actions">
-                    <button
-                      type="button"
-                      className="mini-btn"
-                      onClick={() => onTogglePaid(b)}
-                      title={b.paid ? "Marcar como em aberto" : "Marcar como paga"}
-                    >
-                      {b.paid ? "↺" : "✓"}
-                    </button>
-                    <button
-                      type="button"
-                      className="mini-btn"
-                      onClick={() => setEditing(b)}
-                      aria-label={`Editar fatura ${brMonth(b.month)}`}
-                    >
-                      ✎
-                    </button>
+                  <div className="row-right">
+                    <b>{brl(b.amount)}</b>
+                    <div className="row-actions">
+                      {hasExtra && (
+                        <button
+                          type="button"
+                          className="mini-btn"
+                          onClick={() =>
+                            setExpandedKey(isExpanded ? null : rowKey)
+                          }
+                          title={
+                            isExpanded ? "Ocultar detalhes" : "Ver composição"
+                          }
+                          aria-expanded={isExpanded}
+                          aria-label={`Detalhes da fatura ${brMonth(b.month)}`}
+                        >
+                          {isExpanded ? "▴" : "▾"}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="mini-btn"
+                        onClick={() => onTogglePaid(b)}
+                        title={
+                          b.paid
+                            ? "Marcar como em aberto"
+                            : "Marcar como paga"
+                        }
+                      >
+                        {b.paid ? "↺" : "✓"}
+                      </button>
+                      <button
+                        type="button"
+                        className="mini-btn"
+                        onClick={() => setEditing(b)}
+                        aria-label={`Editar fatura ${brMonth(b.month)}`}
+                      >
+                        ✎
+                      </button>
+                    </div>
                   </div>
                 </div>
+
+                {isExpanded && (
+                  <div className="energy-row-detail">
+                    {(typeof b.previousReading === "number" ||
+                      typeof b.meterReading === "number" ||
+                      typeof b.billingDays === "number") && (
+                      <div className="energy-detail-meta">
+                        {typeof b.previousReading === "number" &&
+                          typeof b.meterReading === "number" && (
+                            <span>
+                              Medidor:{" "}
+                              <b>
+                                {b.previousReading.toLocaleString("pt-BR")} →{" "}
+                                {b.meterReading.toLocaleString("pt-BR")} kWh
+                              </b>
+                            </span>
+                          )}
+                        {b.previousReadingDate && b.readingDate && (
+                          <span>
+                            Leitura:{" "}
+                            <b>
+                              {shortBrDate(b.previousReadingDate)} a{" "}
+                              {shortBrDate(b.readingDate)}
+                            </b>
+                          </span>
+                        )}
+                        {dailyCost !== null && (
+                          <span>
+                            Custo/dia: <b>{brl(dailyCost)}</b>
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {b.tariffFlagPeriods && b.tariffFlagPeriods.length > 0 && (
+                      <div className="energy-flag-periods">
+                        {b.tariffFlagPeriods.map((fp, idx) => (
+                          <span
+                            key={`${fp.startDate}-${fp.endDate}-${idx}`}
+                            className={`flag-pill flag-${fp.flag}`}
+                          >
+                            {ENERGY_FLAG_LABELS[fp.flag]}{" "}
+                            {shortBrDate(fp.startDate)}–
+                            {shortBrDate(fp.endDate)}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {billBreakdown && hasAnyEnergyBreakdown(b.breakdown) && (
+                      <div className="energy-detail-breakdown">
+                        {billBreakdown.items.map((item) => (
+                          <div className="energy-detail-line" key={item.key}>
+                            <span>{item.label}</span>
+                            <b className={item.isCredit ? "text-good" : ""}>
+                              {brl(item.amount)}{" "}
+                              <small>
+                                ({item.isCredit ? "-" : ""}
+                                {fmtDecimal(item.percent, 1)}%)
+                              </small>
+                            </b>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </article>
             );
           })}
@@ -807,6 +1339,35 @@ function EditEnergyModal({
   const [tariffFlag, setTariffFlag] = useState<EnergyTariffFlag>(bill.tariffFlag);
   const [paid, setPaid] = useState(bill.paid);
   const [provider, setProvider] = useState(bill.provider || "");
+  const [meterReading, setMeterReading] = useState(
+    bill.meterReading ? String(bill.meterReading) : "",
+  );
+  const [previousReading, setPreviousReading] = useState(
+    bill.previousReading !== undefined && bill.previousReading !== null
+      ? String(bill.previousReading)
+      : "",
+  );
+  const [billingDays, setBillingDays] = useState(
+    bill.billingDays ? String(bill.billingDays) : "",
+  );
+  const [readingDate, setReadingDate] = useState(bill.readingDate || "");
+  const [taxes, setTaxes] = useState(
+    bill.breakdown?.taxes !== undefined && bill.breakdown?.taxes !== null
+      ? String(bill.breakdown.taxes)
+      : "",
+  );
+  const [publicLighting, setPublicLighting] = useState(
+    bill.breakdown?.publicLighting !== undefined &&
+      bill.breakdown?.publicLighting !== null
+      ? String(bill.breakdown.publicLighting)
+      : "",
+  );
+  const [otherServices, setOtherServices] = useState(
+    bill.breakdown?.otherServices !== undefined &&
+      bill.breakdown?.otherServices !== null
+      ? String(bill.breakdown.otherServices)
+      : "",
+  );
   const [notes, setNotes] = useState(bill.notes || "");
 
   return (
@@ -876,6 +1437,77 @@ function EditEnergyModal({
             onChange={(e) => setProvider(e.target.value)}
           />
         </label>
+        <details className="energy-extra-details">
+          <summary>Ciclo de leitura e impostos</summary>
+          <div className="form-row-3">
+            <label>
+              Dias
+              <input
+                type="text"
+                inputMode="numeric"
+                value={billingDays}
+                onChange={(e) => setBillingDays(e.target.value)}
+              />
+            </label>
+            <label>
+              Leit. ant.
+              <input
+                type="text"
+                inputMode="numeric"
+                value={previousReading}
+                onChange={(e) => setPreviousReading(e.target.value)}
+              />
+            </label>
+            <label>
+              Leit. atual
+              <input
+                type="text"
+                inputMode="numeric"
+                value={meterReading}
+                onChange={(e) => setMeterReading(e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="form-row-2">
+            <label>
+              Data leitura
+              <input
+                type="date"
+                value={readingDate}
+                onChange={(e) => setReadingDate(e.target.value)}
+              />
+            </label>
+            <label>
+              Impostos (R$)
+              <input
+                type="text"
+                inputMode="decimal"
+                value={taxes}
+                onChange={(e) => setTaxes(e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="form-row-2">
+            <label>
+              Ilum. pública (R$)
+              <input
+                type="text"
+                inputMode="decimal"
+                value={publicLighting}
+                onChange={(e) => setPublicLighting(e.target.value)}
+              />
+            </label>
+            <label>
+              Outros/Crédito (R$)
+              <input
+                type="text"
+                inputMode="decimal"
+                value={otherServices}
+                onChange={(e) => setOtherServices(e.target.value)}
+              />
+            </label>
+          </div>
+        </details>
         <label>
           Observações
           <textarea
@@ -911,6 +1543,15 @@ function EditEnergyModal({
               if (!isValidYearMonth(month) || !(pAmount > 0) || pKwh < 0) {
                 return notify("Verifique os dados da conta.", true);
               }
+              const pMeter = parseOptionalInt(meterReading);
+              const pPrev = parseOptionalInt(previousReading);
+              const pDays = parseOptionalInt(billingDays);
+              const nextBreakdown = normalizeEnergyBreakdown({
+                ...bill.breakdown,
+                taxes: parseOptionalDecimal(taxes),
+                publicLighting: parseOptionalDecimal(publicLighting),
+                otherServices: parseOptionalDecimal(otherServices),
+              });
               await db.put("energyBills", {
                 ...bill,
                 month,
@@ -921,6 +1562,14 @@ function EditEnergyModal({
                 paid,
                 paidDate: paid ? bill.paidDate || getTodayIso() : undefined,
                 provider: provider.trim() || undefined,
+                meterReading: pMeter !== null && pMeter > 0 ? pMeter : null,
+                previousReading: pPrev !== null && pPrev >= 0 ? pPrev : null,
+                billingDays: pDays !== null && pDays > 0 ? pDays : null,
+                readingDate:
+                  readingDate && isValidIsoDate(readingDate)
+                    ? readingDate
+                    : undefined,
+                breakdown: nextBreakdown,
                 notes: notes.trim() || undefined,
               });
               done("Conta atualizada.");

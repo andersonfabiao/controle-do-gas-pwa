@@ -3651,7 +3651,199 @@ a:active {
   color: var(--label-2);
 }
 
+.energy-hero-meta {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--label-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.energy-breakdown-sub {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--label-2);
+}
+
+.energy-breakdown-footnote {
+  margin: 14px 0 0;
+  padding-top: 12px;
+  border-top: 0.5px solid var(--divider);
+  font-size: 12.5px;
+  color: var(--label-2);
+  line-height: 1.45;
+}
+
+.energy-breakdown-footnote b {
+  color: var(--label);
+  font-variant-numeric: tabular-nums;
+}
+
+.energy-bd-energyPurchase,
+.energy-bd-energyAndGrid {
+  background: #f59e0b;
+}
+
+.energy-bd-distribution {
+  background: #fb923c;
+}
+
+.energy-bd-transmission {
+  background: #38bdf8;
+}
+
+.energy-bd-sectorCharges {
+  background: #a855f7;
+}
+
+.energy-bd-taxes {
+  background: var(--danger);
+}
+
+.energy-bd-publicLighting {
+  background: #facc15;
+}
+
+.energy-bd-otherServices {
+  background: #22c58a;
+}
+
+.energy-paste-bar {
+  margin-bottom: 12px;
+}
+
+.energy-paste-panel {
+  padding: 14px 16px;
+  margin-bottom: 14px;
+  display: grid;
+  gap: 10px;
+}
+
+.energy-paste-panel label {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--label-2);
+}
+
+.energy-paste-panel textarea {
+  width: 100%;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 0.5px solid var(--divider);
+  background: var(--input-bg);
+  color: var(--label);
+}
+
+.energy-paste-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.energy-extra-details {
+  border-bottom: 0.5px solid var(--divider);
+}
+
+.energy-extra-details > summary {
+  padding: 12px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+  list-style: none;
+}
+
+.energy-extra-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.energy-extra-details > summary::before {
+  content: "▸ ";
+}
+
+.energy-extra-details[open] > summary::before {
+  content: "▾ ";
+}
+
+.energy-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+}
+
+.energy-row-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+
+.energy-row-detail {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 0.5px solid var(--divider);
+  display: grid;
+  gap: 10px;
+}
+
+.energy-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 12px;
+  color: var(--label-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.energy-detail-meta b {
+  color: var(--label);
+  font-weight: 600;
+}
+
+.energy-flag-periods {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.energy-detail-breakdown {
+  display: grid;
+  gap: 5px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--chips-bg);
+}
+
+.energy-detail-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+}
+
+.energy-detail-line span {
+  color: var(--label-2);
+}
+
+.energy-detail-line b {
+  color: var(--label);
+  font-variant-numeric: tabular-nums;
+}
+
+.energy-detail-line b small {
+  color: var(--label-2);
+  font-weight: 500;
+}
+
 @media (max-width: 700px) {
+  .energy-row-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
   .category-bar {
     gap: 2px;
     padding: 4px;

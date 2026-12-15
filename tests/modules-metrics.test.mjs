@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  buildEnergyBreakdownSummary,
   buildEnergyPrintableReportHtml,
   buildEnergyReminderIcs,
   buildEnergyReportCsv,
@@ -8,6 +9,9 @@ import {
   DEFAULT_ENERGY_PROFILE,
   evaluateEnergyReminder,
   getCostPerKwh,
+  getDailyCost,
+  getDailyKwh,
+  parseEnergisaBillText,
   sanitizeAndSortEnergyBills,
 } from "../lib/energy-metrics.ts";
 import {
@@ -114,6 +118,170 @@ test("energy: computes kWh rate, MoM, YoY, unpaid alerts, ICS and reports", () =
   const html = buildEnergyPrintableReportHtml(bills, "Tudo", "2026-12-15");
   assert.match(html, /Relatório de Energia Elétrica/);
   assert.match(html, /250 kWh/);
+});
+
+test("energy: computes daily metrics, breakdown summary (full & mixed) and parses Energisa text", () => {
+  const sampleFull = `
+Entenda seu consumo
+
+R$297.06
+
+307Kwh
+
+Serviço de distribuição de energia
+
+R$72.43
+Compra de energia (307 kWh)
+
+R$103.85
+Serviço de transmissão
+
+R$13.97
+Encargos setoriais
+
+R$27.65
+Impostos diretos e encargos
+
+R$65.03
+Iluminação pública
+
+R$14.14
+Outros serviços
+
+R$0
+Bandeira
+Verde
+12/11/2026 a 30/11/2026
+
+Bandeira
+Verde
+01/12/2026 a 14/12/2026
+
+Faturado por:
+
+Consumo
+Período
+
+32 dias
+Data da leitura anterior
+
+12/11/2026
+Leitura Anterior
+
+13787 kWh
+Data da leitura atual
+
+14/12/2026
+Leitura atual
+
+14094 kWh
+`;
+
+  const parsedFull = parseEnergisaBillText(sampleFull);
+  assert.ok(parsedFull);
+  assert.equal(parsedFull.month, "2026-12");
+  assert.equal(parsedFull.amount, 297.06);
+  assert.equal(parsedFull.kwh, 307);
+  assert.equal(parsedFull.billingDays, 32);
+  assert.equal(parsedFull.previousReading, 13787);
+  assert.equal(parsedFull.meterReading, 14094);
+  assert.equal(parsedFull.previousReadingDate, "2026-11-12");
+  assert.equal(parsedFull.readingDate, "2026-12-14");
+  assert.equal(parsedFull.tariffFlag, "verde");
+  assert.equal(parsedFull.tariffFlagPeriods.length, 2);
+  assert.equal(parsedFull.breakdown.energyPurchase, 103.85);
+  assert.equal(parsedFull.breakdown.taxes, 65.03);
+  assert.equal(parsedFull.breakdown.publicLighting, 14.14);
+
+  const samplePartialCredit = `
+Entenda seu consumo
+R$219.06
+314Kwh
+Serviço de distribuição de energia
+R$
+Compra de energia (314 kWh)
+R$
+Impostos diretos e encargos
+R$61.11
+Iluminação pública
+R$12.29
+Outros serviços
+R$-39.07
+Bandeira
+Amarela
+20/12/2024 a 31/12/2024
+Bandeira
+Verde
+01/01/2025 a 21/01/2025
+Período
+32 dias
+Leitura Anterior
+7443 kWh
+Data da leitura atual
+21/01/2025
+Leitura atual
+7757 kWh
+`;
+
+  const parsedPartial = parseEnergisaBillText(samplePartialCredit);
+  assert.ok(parsedPartial);
+  assert.equal(parsedPartial.month, "2025-01");
+  assert.equal(parsedPartial.tariffFlag, "amarela");
+  assert.equal(parsedPartial.previousReadingDate, "2024-12-20");
+  assert.equal(parsedPartial.breakdown.otherServices, -39.07);
+  assert.equal(parsedPartial.breakdown.energyPurchase, undefined);
+
+  const bills = [
+    {
+      id: 1,
+      month: parsedPartial.month,
+      dueDate: "2025-02-11",
+      paid: true,
+      kwh: parsedPartial.kwh,
+      amount: parsedPartial.amount,
+      tariffFlag: parsedPartial.tariffFlag,
+      billingDays: parsedPartial.billingDays,
+      previousReading: parsedPartial.previousReading,
+      meterReading: parsedPartial.meterReading,
+      breakdown: parsedPartial.breakdown,
+      provider: "Energisa",
+    },
+    {
+      id: 2,
+      month: parsedFull.month,
+      dueDate: "2027-01-11",
+      paid: true,
+      kwh: parsedFull.kwh,
+      amount: parsedFull.amount,
+      tariffFlag: parsedFull.tariffFlag,
+      billingDays: parsedFull.billingDays,
+      previousReading: parsedFull.previousReading,
+      meterReading: parsedFull.meterReading,
+      breakdown: parsedFull.breakdown,
+      provider: "Energisa",
+    },
+  ];
+
+  assert.equal(getDailyKwh(bills[1]), 307 / 32);
+  assert.equal(getDailyCost(bills[1]), 297.06 / 32);
+
+  const fullSummary = buildEnergyBreakdownSummary([bills[1]]);
+  assert.ok(fullSummary);
+  assert.equal(fullSummary.isFullBreakdown, true);
+  assert.equal(fullSummary.taxesTotal, 65.03);
+  assert.equal(fullSummary.items[0].key, "energyPurchase");
+
+  const mixedMetrics = computeEnergyMetrics(bills, "Tudo", "2026-12-15");
+  assert.ok(mixedMetrics.averageDailyKwh !== null);
+  assert.ok(Math.abs(mixedMetrics.averageDailyKwh - (314 + 307) / 64) < 0.001);
+  assert.ok(mixedMetrics.breakdownSummary);
+  assert.equal(mixedMetrics.breakdownSummary.isFullBreakdown, false);
+  assert.equal(mixedMetrics.breakdownSummary.otherServicesTotal, -39.07);
+  const creditItem = mixedMetrics.breakdownSummary.items.find(
+    (i) => i.key === "otherServices",
+  );
+  assert.ok(creditItem);
+  assert.equal(creditItem.isCredit, true);
 });
 
 test("car: computes full-tank + partial km/L segments, ethanol vs gasoline, stations and reports", () => {

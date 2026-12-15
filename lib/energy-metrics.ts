@@ -2,6 +2,31 @@ export type EnergyTariffFlag = "verde" | "amarela" | "vermelha1" | "vermelha2";
 
 export type EnergyPeriodOption = "6 meses" | "1 ano" | "Tudo";
 
+export type EnergyBillBreakdown = {
+  /** Compra de energia (R$) */
+  energyPurchase?: number | null;
+  /** Serviço de distribuição de energia (R$) */
+  distribution?: number | null;
+  /** Serviço de transmissão (R$) */
+  transmission?: number | null;
+  /** Encargos setoriais (R$) */
+  sectorCharges?: number | null;
+  /** Impostos diretos e encargos (R$) */
+  taxes?: number | null;
+  /** Iluminação pública / COSIP (R$) */
+  publicLighting?: number | null;
+  /** Outros serviços, créditos ou ajustes (R$, pode ser negativo) */
+  otherServices?: number | null;
+};
+
+export type EnergyTariffFlagPeriod = {
+  flag: EnergyTariffFlag;
+  /** Data inicial no formato YYYY-MM-DD */
+  startDate: string;
+  /** Data final no formato YYYY-MM-DD */
+  endDate: string;
+};
+
 export type EnergyBill = {
   id?: number;
   /** Mês de referência no formato YYYY-MM */
@@ -16,14 +41,70 @@ export type EnergyBill = {
   kwh: number;
   /** Valor total da fatura em R$ */
   amount: number;
-  /** Bandeira tarifária */
+  /** Bandeira tarifária predominante / mais severa */
   tariffFlag: EnergyTariffFlag;
-  /** Concessionária (ex.: Enel, CPFL, Cemig) */
+  /** Concessionária (ex.: Energisa, Enel, CPFL, Cemig) */
   provider?: string;
-  /** Leitura do medidor (opcional) */
+  /** Leitura atual do medidor (opcional) */
   meterReading?: number | null;
+  /** Leitura anterior do medidor (opcional) */
+  previousReading?: number | null;
+  /** Data da leitura anterior no formato YYYY-MM-DD (opcional) */
+  previousReadingDate?: string;
+  /** Data da leitura atual no formato YYYY-MM-DD (opcional) */
+  readingDate?: string;
+  /** Quantidade de dias do ciclo de leitura (opcional) */
+  billingDays?: number | null;
+  /** Composição detalhada da fatura em R$ (opcional) */
+  breakdown?: EnergyBillBreakdown;
+  /** Bandeiras tarifárias por subperíodo do ciclo (opcional) */
+  tariffFlagPeriods?: EnergyTariffFlagPeriod[];
   /** Observações */
   notes?: string;
+};
+
+export type EnergyBreakdownItem = {
+  key:
+    | "energyPurchase"
+    | "distribution"
+    | "transmission"
+    | "sectorCharges"
+    | "energyAndGrid"
+    | "taxes"
+    | "publicLighting"
+    | "otherServices";
+  label: string;
+  amount: number;
+  percent: number;
+  isCredit?: boolean;
+};
+
+export type EnergyBreakdownSummary = {
+  billsWithBreakdown: number;
+  billsWithFullBreakdown: number;
+  isFullBreakdown: boolean;
+  totalAmount: number;
+  taxesTotal: number;
+  taxesPercent: number;
+  publicLightingTotal: number;
+  publicLightingPercent: number;
+  otherServicesTotal: number;
+  items: EnergyBreakdownItem[];
+};
+
+export type ParsedEnergisaBill = {
+  month: string | null;
+  amount: number;
+  kwh: number;
+  tariffFlag: EnergyTariffFlag;
+  tariffFlagPeriods: EnergyTariffFlagPeriod[];
+  billingDays: number | null;
+  previousReading: number | null;
+  previousReadingDate: string | null;
+  meterReading: number | null;
+  readingDate: string | null;
+  breakdown: EnergyBillBreakdown;
+  provider: string;
 };
 
 export type EnergyProfile = {
@@ -76,6 +157,10 @@ export type EnergyMetrics = {
   unpaidBills: EnergyBill[];
   unpaidTotal: number;
   flagCounts: Record<EnergyTariffFlag, number>;
+  averageDailyKwh: number | null;
+  averageDailyCost: number | null;
+  averageBillingDays: number | null;
+  breakdownSummary: EnergyBreakdownSummary | null;
 };
 
 export const ENERGY_FLAG_LABELS: Record<EnergyTariffFlag, string> = {
@@ -220,6 +305,69 @@ export function normalizeEnergyProfile(raw: unknown): EnergyProfile {
   };
 }
 
+function roundMoney(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function finiteOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value)
+    ? roundMoney(value)
+    : null;
+}
+
+export function normalizeEnergyBreakdown(
+  raw: unknown,
+): EnergyBillBreakdown | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const obj = raw as Partial<EnergyBillBreakdown>;
+  const normalized: EnergyBillBreakdown = {};
+
+  const energyPurchase = finiteOrNull(obj.energyPurchase);
+  const distribution = finiteOrNull(obj.distribution);
+  const transmission = finiteOrNull(obj.transmission);
+  const sectorCharges = finiteOrNull(obj.sectorCharges);
+  const taxes = finiteOrNull(obj.taxes);
+  const publicLighting = finiteOrNull(obj.publicLighting);
+  const otherServices = finiteOrNull(obj.otherServices);
+
+  if (energyPurchase !== null) normalized.energyPurchase = energyPurchase;
+  if (distribution !== null) normalized.distribution = distribution;
+  if (transmission !== null) normalized.transmission = transmission;
+  if (sectorCharges !== null) normalized.sectorCharges = sectorCharges;
+  if (taxes !== null) normalized.taxes = taxes;
+  if (publicLighting !== null) normalized.publicLighting = publicLighting;
+  if (otherServices !== null) normalized.otherServices = otherServices;
+
+  return Object.keys(normalized).length > 0 ? normalized : undefined;
+}
+
+export function hasFullEnergyBreakdown(
+  breakdown?: EnergyBillBreakdown,
+): boolean {
+  if (!breakdown) return false;
+  return (
+    typeof breakdown.energyPurchase === "number" &&
+    typeof breakdown.distribution === "number" &&
+    typeof breakdown.transmission === "number" &&
+    typeof breakdown.sectorCharges === "number"
+  );
+}
+
+export function hasAnyEnergyBreakdown(
+  breakdown?: EnergyBillBreakdown,
+): boolean {
+  if (!breakdown) return false;
+  return (
+    typeof breakdown.energyPurchase === "number" ||
+    typeof breakdown.distribution === "number" ||
+    typeof breakdown.transmission === "number" ||
+    typeof breakdown.sectorCharges === "number" ||
+    typeof breakdown.taxes === "number" ||
+    typeof breakdown.publicLighting === "number" ||
+    typeof breakdown.otherServices === "number"
+  );
+}
+
 export function getCostPerKwh(bill: EnergyBill): number | null {
   if (
     typeof bill.kwh !== "number" ||
@@ -232,6 +380,323 @@ export function getCostPerKwh(bill: EnergyBill): number | null {
     return null;
   }
   return bill.amount / bill.kwh;
+}
+
+export function getDailyKwh(bill: EnergyBill): number | null {
+  if (
+    typeof bill.billingDays !== "number" ||
+    !Number.isFinite(bill.billingDays) ||
+    bill.billingDays <= 0 ||
+    typeof bill.kwh !== "number" ||
+    !Number.isFinite(bill.kwh) ||
+    bill.kwh <= 0
+  ) {
+    return null;
+  }
+  return bill.kwh / bill.billingDays;
+}
+
+export function getDailyCost(bill: EnergyBill): number | null {
+  if (
+    typeof bill.billingDays !== "number" ||
+    !Number.isFinite(bill.billingDays) ||
+    bill.billingDays <= 0 ||
+    typeof bill.amount !== "number" ||
+    !Number.isFinite(bill.amount) ||
+    bill.amount <= 0
+  ) {
+    return null;
+  }
+  return bill.amount / bill.billingDays;
+}
+
+export function buildEnergyBreakdownSummary(
+  bills: EnergyBill[],
+): EnergyBreakdownSummary | null {
+  const withBreakdown = bills.filter((b) => hasAnyEnergyBreakdown(b.breakdown));
+  if (withBreakdown.length === 0) return null;
+
+  const totalAmount = withBreakdown.reduce((s, b) => s + b.amount, 0);
+  if (!(totalAmount > 0)) return null;
+
+  const billsWithFullBreakdown = withBreakdown.filter((b) =>
+    hasFullEnergyBreakdown(b.breakdown),
+  ).length;
+  const isFullBreakdown = billsWithFullBreakdown === withBreakdown.length;
+
+  let energyPurchase = 0;
+  let distribution = 0;
+  let transmission = 0;
+  let sectorCharges = 0;
+  let energyAndGrid = 0;
+  let taxes = 0;
+  let publicLighting = 0;
+  let otherServices = 0;
+
+  for (const b of withBreakdown) {
+    const bd = b.breakdown!;
+    const t = bd.taxes ?? 0;
+    const pl = bd.publicLighting ?? 0;
+    const os = bd.otherServices ?? 0;
+    taxes += t;
+    publicLighting += pl;
+    otherServices += os;
+
+    if (isFullBreakdown) {
+      energyPurchase += bd.energyPurchase ?? 0;
+      distribution += bd.distribution ?? 0;
+      transmission += bd.transmission ?? 0;
+      sectorCharges += bd.sectorCharges ?? 0;
+    } else if (hasFullEnergyBreakdown(bd)) {
+      energyAndGrid +=
+        (bd.energyPurchase ?? 0) +
+        (bd.distribution ?? 0) +
+        (bd.transmission ?? 0) +
+        (bd.sectorCharges ?? 0);
+    } else {
+      energyAndGrid += Math.max(0, b.amount - t - pl - os);
+    }
+  }
+
+  const positiveBase = isFullBreakdown
+    ? energyPurchase +
+      distribution +
+      transmission +
+      sectorCharges +
+      taxes +
+      publicLighting +
+      Math.max(0, otherServices)
+    : energyAndGrid + taxes + publicLighting + Math.max(0, otherServices);
+  const denom = positiveBase > 0 ? positiveBase : totalAmount;
+
+  const rawItems: EnergyBreakdownItem[] = isFullBreakdown
+    ? [
+        {
+          key: "energyPurchase",
+          label: "Compra de energia",
+          amount: roundMoney(energyPurchase),
+          percent: (energyPurchase / denom) * 100,
+        },
+        {
+          key: "taxes",
+          label: "Impostos e encargos diretos",
+          amount: roundMoney(taxes),
+          percent: (taxes / denom) * 100,
+        },
+        {
+          key: "distribution",
+          label: "Distribuição",
+          amount: roundMoney(distribution),
+          percent: (distribution / denom) * 100,
+        },
+        {
+          key: "sectorCharges",
+          label: "Encargos setoriais",
+          amount: roundMoney(sectorCharges),
+          percent: (sectorCharges / denom) * 100,
+        },
+        {
+          key: "transmission",
+          label: "Transmissão",
+          amount: roundMoney(transmission),
+          percent: (transmission / denom) * 100,
+        },
+        {
+          key: "publicLighting",
+          label: "Iluminação pública",
+          amount: roundMoney(publicLighting),
+          percent: (publicLighting / denom) * 100,
+        },
+      ]
+    : [
+        {
+          key: "energyAndGrid",
+          label: "Energia e rede",
+          amount: roundMoney(energyAndGrid),
+          percent: (energyAndGrid / denom) * 100,
+        },
+        {
+          key: "taxes",
+          label: "Impostos e encargos diretos",
+          amount: roundMoney(taxes),
+          percent: (taxes / denom) * 100,
+        },
+        {
+          key: "publicLighting",
+          label: "Iluminação pública",
+          amount: roundMoney(publicLighting),
+          percent: (publicLighting / denom) * 100,
+        },
+      ];
+
+  const items = rawItems
+    .filter((i) => Math.abs(i.amount) > 0.005)
+    .sort((a, b) => b.amount - a.amount);
+
+  if (Math.abs(otherServices) > 0.005) {
+    items.push({
+      key: "otherServices",
+      label: otherServices < 0 ? "Créditos / bônus" : "Outros serviços",
+      amount: roundMoney(otherServices),
+      percent: (Math.abs(otherServices) / denom) * 100,
+      isCredit: otherServices < 0,
+    });
+  }
+
+  return {
+    billsWithBreakdown: withBreakdown.length,
+    billsWithFullBreakdown,
+    isFullBreakdown,
+    totalAmount: roundMoney(totalAmount),
+    taxesTotal: roundMoney(taxes),
+    taxesPercent: (taxes / denom) * 100,
+    publicLightingTotal: roundMoney(publicLighting),
+    publicLightingPercent: (publicLighting / denom) * 100,
+    otherServicesTotal: roundMoney(otherServices),
+    items,
+  };
+}
+
+function parseBrDateToIso(value: string): string | null {
+  const m = value.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (!m) return null;
+  const iso = `${m[3]}-${m[2]}-${m[1]}`;
+  return isValidIsoDate(iso) ? iso : null;
+}
+
+function parseMoneyValue(value: string | undefined): number | null {
+  if (!value) return null;
+  const m = value.match(/R\$\s*(-?\d+(?:[.,]\d+)?)/i);
+  if (!m) return null;
+  const n = Number(m[1].replace(",", "."));
+  return Number.isFinite(n) ? roundMoney(n) : null;
+}
+
+function mapFlagName(raw: string): EnergyTariffFlag {
+  const clean = raw.trim().toLowerCase();
+  if (clean.includes("vermelha") && clean.includes("2")) return "vermelha2";
+  if (clean.includes("vermelha")) return "vermelha1";
+  if (clean.includes("amarela")) return "amarela";
+  return "verde";
+}
+
+const FLAG_SEVERITY: Record<EnergyTariffFlag, number> = {
+  verde: 0,
+  amarela: 1,
+  vermelha1: 2,
+  vermelha2: 3,
+};
+
+/**
+ * Interpreta um bloco "Entenda seu consumo" copiado do site/app da Energisa.
+ */
+export function parseEnergisaBillText(rawText: string): ParsedEnergisaBill | null {
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return null;
+
+  const startIdx = lines.findIndex((l) =>
+    l.toLowerCase().includes("entenda seu consumo"),
+  );
+  const slice = startIdx >= 0 ? lines.slice(startIdx + 1) : lines;
+
+  const amountLine = slice.find((l) => /^R\$\s*-?\d/i.test(l));
+  const amount = parseMoneyValue(amountLine);
+  const kwhLine = slice.find((l) => /^\d+\s*kwh$/i.test(l));
+  const kwhMatch = kwhLine?.match(/(\d+)/);
+  const kwh = kwhMatch ? Number(kwhMatch[1]) : null;
+
+  if (amount === null || amount <= 0 || kwh === null || kwh < 0) {
+    return null;
+  }
+
+  const getAfter = (prefix: string): string | undefined => {
+    const idx = slice.findIndex((l) =>
+      l.toLowerCase().startsWith(prefix.toLowerCase()),
+    );
+    return idx >= 0 ? slice[idx + 1] : undefined;
+  };
+
+  const breakdown: EnergyBillBreakdown = {};
+  const distribution = parseMoneyValue(
+    getAfter("Serviço de distribuição de energia"),
+  );
+  const energyPurchase = parseMoneyValue(getAfter("Compra de energia"));
+  const transmission = parseMoneyValue(getAfter("Serviço de transmissão"));
+  const sectorCharges = parseMoneyValue(getAfter("Encargos setoriais"));
+  const taxes = parseMoneyValue(getAfter("Impostos diretos e encargos"));
+  const publicLighting = parseMoneyValue(getAfter("Iluminação pública"));
+  const otherServices = parseMoneyValue(getAfter("Outros serviços"));
+
+  if (energyPurchase !== null) breakdown.energyPurchase = energyPurchase;
+  if (distribution !== null) breakdown.distribution = distribution;
+  if (transmission !== null) breakdown.transmission = transmission;
+  if (sectorCharges !== null) breakdown.sectorCharges = sectorCharges;
+  if (taxes !== null) breakdown.taxes = taxes;
+  if (publicLighting !== null) breakdown.publicLighting = publicLighting;
+  if (otherServices !== null) breakdown.otherServices = otherServices;
+
+  const tariffFlagPeriods: EnergyTariffFlagPeriod[] = [];
+  for (let i = 0; i < slice.length; i++) {
+    if (slice[i].toLowerCase() === "bandeira" && slice[i + 1] && slice[i + 2]) {
+      const range = slice[i + 2].match(
+        /(\d{2}\/\d{2}\/\d{4})\s*a\s*(\d{2}\/\d{2}\/\d{4})/i,
+      );
+      if (range) {
+        const startDate = parseBrDateToIso(range[1]);
+        const endDate = parseBrDateToIso(range[2]);
+        if (startDate && endDate) {
+          tariffFlagPeriods.push({
+            flag: mapFlagName(slice[i + 1]),
+            startDate,
+            endDate,
+          });
+        }
+      }
+    }
+  }
+
+  const tariffFlag: EnergyTariffFlag = tariffFlagPeriods.reduce<EnergyTariffFlag>(
+    (worst, p) =>
+      FLAG_SEVERITY[p.flag] > FLAG_SEVERITY[worst] ? p.flag : worst,
+    "verde",
+  );
+
+  const daysMatch = getAfter("Período")?.match(/(\d+)\s*dias?/i);
+  const billingDays = daysMatch ? Number(daysMatch[1]) : null;
+
+  const prevReadMatch = getAfter("Leitura Anterior")?.match(/(\d+)/);
+  const previousReading = prevReadMatch ? Number(prevReadMatch[1]) : null;
+
+  const curReadMatch = getAfter("Leitura atual")?.match(/(\d+)/);
+  const meterReading = curReadMatch ? Number(curReadMatch[1]) : null;
+
+  const rawPrevDate = getAfter("Data da leitura anterior");
+  const previousReadingDate =
+    (rawPrevDate ? parseBrDateToIso(rawPrevDate) : null) ??
+    tariffFlagPeriods[0]?.startDate ??
+    null;
+
+  const rawCurDate = getAfter("Data da leitura atual");
+  const readingDate = rawCurDate ? parseBrDateToIso(rawCurDate) : null;
+  const month = readingDate ? readingDate.slice(0, 7) : null;
+
+  return {
+    month,
+    amount,
+    kwh,
+    tariffFlag,
+    tariffFlagPeriods,
+    billingDays,
+    previousReading,
+    previousReadingDate,
+    meterReading,
+    readingDate,
+    breakdown,
+    provider: "Energisa",
+  };
 }
 
 export function sanitizeAndSortEnergyBills(bills: EnergyBill[]): EnergyBill[] {
@@ -254,11 +719,49 @@ export function sanitizeAndSortEnergyBills(bills: EnergyBill[]): EnergyBill[] {
         b.tariffFlag === "vermelha2"
           ? b.tariffFlag
           : "verde";
+      const breakdown = normalizeEnergyBreakdown(b.breakdown);
+      const billingDays =
+        typeof b.billingDays === "number" &&
+        Number.isFinite(b.billingDays) &&
+        b.billingDays > 0
+          ? Math.round(b.billingDays)
+          : null;
+      const previousReading =
+        typeof b.previousReading === "number" &&
+        Number.isFinite(b.previousReading) &&
+        b.previousReading >= 0
+          ? Math.round(b.previousReading)
+          : null;
+      const tariffFlagPeriods = Array.isArray(b.tariffFlagPeriods)
+        ? b.tariffFlagPeriods.filter(
+            (p) =>
+              p &&
+              isValidIsoDate(p.startDate) &&
+              isValidIsoDate(p.endDate) &&
+              (p.flag === "verde" ||
+                p.flag === "amarela" ||
+                p.flag === "vermelha1" ||
+                p.flag === "vermelha2"),
+          )
+        : undefined;
+
       return {
         ...b,
         dueDate: isValidIsoDate(b.dueDate) ? b.dueDate : `${b.month}-10`,
         paid: Boolean(b.paid),
         tariffFlag,
+        ...(billingDays !== null ? { billingDays } : {}),
+        ...(previousReading !== null ? { previousReading } : {}),
+        ...(b.previousReadingDate && isValidIsoDate(b.previousReadingDate)
+          ? { previousReadingDate: b.previousReadingDate }
+          : {}),
+        ...(b.readingDate && isValidIsoDate(b.readingDate)
+          ? { readingDate: b.readingDate }
+          : {}),
+        ...(breakdown ? { breakdown } : {}),
+        ...(tariffFlagPeriods && tariffFlagPeriods.length > 0
+          ? { tariffFlagPeriods }
+          : {}),
       };
     })
     .sort((a, b) => {
@@ -330,6 +833,10 @@ export function computeEnergyMetrics(
       unpaidBills,
       unpaidTotal,
       flagCounts,
+      averageDailyKwh: null,
+      averageDailyCost: null,
+      averageBillingDays: null,
+      breakdownSummary: null,
     };
   }
 
@@ -390,6 +897,30 @@ export function computeEnergyMetrics(
         }
       : null;
 
+  const billsWithDays = filtered.filter(
+    (b) => typeof b.billingDays === "number" && b.billingDays > 0,
+  );
+  const totalBillingDays = billsWithDays.reduce(
+    (s, b) => s + (b.billingDays ?? 0),
+    0,
+  );
+  const billsWithDaysAndKwh = billsWithDays.filter((b) => b.kwh > 0);
+  const daysForKwh = billsWithDaysAndKwh.reduce(
+    (s, b) => s + (b.billingDays ?? 0),
+    0,
+  );
+  const averageDailyKwh =
+    daysForKwh > 0
+      ? billsWithDaysAndKwh.reduce((s, b) => s + b.kwh, 0) / daysForKwh
+      : null;
+  const averageDailyCost =
+    totalBillingDays > 0
+      ? billsWithDays.reduce((s, b) => s + b.amount, 0) / totalBillingDays
+      : null;
+  const averageBillingDays =
+    billsWithDays.length > 0 ? totalBillingDays / billsWithDays.length : null;
+  const breakdownSummary = buildEnergyBreakdownSummary(filtered);
+
   return {
     count: filtered.length,
     lastBill,
@@ -411,6 +942,10 @@ export function computeEnergyMetrics(
     unpaidBills,
     unpaidTotal,
     flagCounts,
+    averageDailyKwh,
+    averageDailyCost,
+    averageBillingDays,
+    breakdownSummary,
   };
 }
 
@@ -643,22 +1178,44 @@ export function buildEnergyReportCsv(
   lines.push(
     `Custo médio por kWh (R$);${metrics.averageCostPerKwh !== null ? metrics.averageCostPerKwh.toFixed(3).replace(".", ",") : "-"}`,
   );
+  if (metrics.averageDailyKwh !== null) {
+    lines.push(
+      `Consumo médio diário (kWh/dia);${metrics.averageDailyKwh.toFixed(2).replace(".", ",")}`,
+    );
+  }
+  if (metrics.breakdownSummary) {
+    lines.push(
+      `Impostos diretos no período (R$);${metrics.breakdownSummary.taxesTotal.toFixed(2).replace(".", ",")}`,
+    );
+    lines.push(
+      `Iluminação pública no período (R$);${metrics.breakdownSummary.publicLightingTotal.toFixed(2).replace(".", ",")}`,
+    );
+  }
   lines.push("");
 
   lines.push("HISTÓRICO DE CONTAS NO PERÍODO");
   lines.push(
-    "Mês Ref.;Vencimento;Status;Consumo (kWh);Valor (R$);R$/kWh;Bandeira;Concessionária;Observações",
+    "Mês Ref.;Vencimento;Status;Dias;Consumo (kWh);kWh/dia;Valor (R$);R$/kWh;Impostos (R$);Ilum. Pública (R$);Bandeira;Concessionária;Observações",
   );
   for (const b of [...filtered].reverse()) {
     const costPerKwh = getCostPerKwh(b);
+    const dailyKwh = getDailyKwh(b);
     lines.push(
       [
         formatBrMonth(b.month),
         formatBrDate(b.dueDate),
         b.paid ? "Paga" : "Em aberto",
+        b.billingDays ? String(b.billingDays) : "-",
         String(b.kwh),
+        dailyKwh !== null ? dailyKwh.toFixed(2).replace(".", ",") : "-",
         b.amount.toFixed(2).replace(".", ","),
         costPerKwh !== null ? costPerKwh.toFixed(3).replace(".", ",") : "-",
+        typeof b.breakdown?.taxes === "number"
+          ? b.breakdown.taxes.toFixed(2).replace(".", ",")
+          : "-",
+        typeof b.breakdown?.publicLighting === "number"
+          ? b.breakdown.publicLighting.toFixed(2).replace(".", ",")
+          : "-",
         ENERGY_FLAG_LABELS[b.tariffFlag],
         escapeCsvCell(b.provider || ""),
         escapeCsvCell(b.notes || ""),
@@ -681,13 +1238,16 @@ export function buildEnergyPrintableReportHtml(
     .reverse()
     .map((b) => {
       const rate = getCostPerKwh(b);
+      const daily = getDailyKwh(b);
       return `<tr>
         <td>${escapeHtml(formatBrMonth(b.month))}</td>
         <td>${escapeHtml(formatBrDate(b.dueDate))}</td>
         <td>${b.paid ? "Paga" : "Em aberto"}</td>
-        <td>${b.kwh} kWh</td>
+        <td>${b.billingDays ? `${b.billingDays} d` : "—"}</td>
+        <td>${b.kwh} kWh${daily !== null ? ` (${daily.toFixed(1).replace(".", ",")}/d)` : ""}</td>
         <td>${escapeHtml(formatBrl(b.amount))}</td>
         <td>${rate !== null ? `R$ ${rate.toFixed(2).replace(".", ",")}` : "—"}</td>
+        <td>${typeof b.breakdown?.taxes === "number" ? escapeHtml(formatBrl(b.breakdown.taxes)) : "—"}</td>
         <td>${escapeHtml(ENERGY_FLAG_LABELS[b.tariffFlag])}</td>
       </tr>`;
     })
@@ -721,9 +1281,9 @@ export function buildEnergyPrintableReportHtml(
   </div>
   <table>
     <thead>
-      <tr><th>Ref.</th><th>Vencimento</th><th>Status</th><th>Consumo</th><th>Valor</th><th>R$/kWh</th><th>Bandeira</th></tr>
+      <tr><th>Ref.</th><th>Vencimento</th><th>Status</th><th>Ciclo</th><th>Consumo</th><th>Valor</th><th>R$/kWh</th><th>Impostos</th><th>Bandeira</th></tr>
     </thead>
-    <tbody>${rows || '<tr><td colspan="7">Sem contas registradas neste período.</td></tr>'}</tbody>
+    <tbody>${rows || '<tr><td colspan="9">Sem contas registradas neste período.</td></tr>'}</tbody>
   </table>
 </body>
 </html>`;

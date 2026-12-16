@@ -368,7 +368,7 @@ export function sanitizeAndSortCarMaintenances(
         isValidIsoDate(m.date) &&
         typeof m?.cost === "number" &&
         Number.isFinite(m.cost) &&
-        m.cost > 0,
+        m.cost >= 0,
     )
     .map((m) => ({
       ...m,

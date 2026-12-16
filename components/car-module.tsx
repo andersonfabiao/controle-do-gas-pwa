@@ -36,7 +36,6 @@ import {
   ControlIcon,
   Empty,
   TrendLineChart,
-  usePeriodSwipe,
 } from "@/components/ui-primitives";
 
 export type CarAddMode = "fuel" | "maintenance";
@@ -86,7 +85,6 @@ export function CarDashboard({
 }) {
   const [period, setPeriod] = useState<PeriodOption>("6 meses");
   const [chartMode, setChartMode] = useState<"kml" | "price">("kml");
-  const swipeHandlers = usePeriodSwipe(period, setPeriod);
 
   const todayIso = getTodayIso();
   const currentOdometer = useMemo(
@@ -139,7 +137,7 @@ export function CarDashboard({
   }, [chartMode, fuelMetrics.segments, filteredFuels]);
 
   return (
-    <section className="dashboard car-dashboard" {...swipeHandlers}>
+    <section className="dashboard car-dashboard">
       <div className="title-row">
         <div>
           <h1>{profile.name || "Automóvel"}</h1>
@@ -159,7 +157,6 @@ export function CarDashboard({
             value={period}
             onChange={(v) => setPeriod(v as PeriodOption)}
           />
-          <span className="swipe-hint">Deslize para trocar o período</span>
         </div>
       </div>
 
@@ -802,8 +799,8 @@ function CarMaintenanceForm({
       return notify("Data inválida.", true);
     }
     const parsedCost = Number(cost.replace(",", "."));
-    if (!Number.isFinite(parsedCost) || parsedCost <= 0) {
-      return notify("Informe um valor maior que zero.", true);
+    if (cost.trim() === "" || !Number.isFinite(parsedCost) || parsedCost < 0) {
+      return notify("Informe um valor válido (0 para garantia).", true);
     }
     const parsedOdo = odometer.trim()
       ? Math.round(Number(odometer.replace(/\D/g, "")))
@@ -1033,7 +1030,6 @@ export function CarHistory({
   );
   const [editFuel, setEditFuel] = useState<CarFuelEntry | null>(null);
   const [editMaint, setEditMaint] = useState<CarMaintenanceEntry | null>(null);
-  const swipeHandlers = usePeriodSwipe(period, setPeriod);
 
   const timeline = useMemo(() => {
     const todayIso = getTodayIso();
@@ -1059,7 +1055,7 @@ export function CarHistory({
   }, [fuels, maintenances, period, typeFilter]);
 
   return (
-    <section className="history-page" {...swipeHandlers}>
+    <section className="history-page">
       <div className="title-row">
         <div>
           <h1>Histórico do Carro</h1>
@@ -1074,7 +1070,6 @@ export function CarHistory({
             value={period}
             onChange={(v) => setPeriod(v as PeriodOption)}
           />
-          <span className="swipe-hint">Deslize para trocar o período</span>
         </div>
       </div>
 
@@ -1176,6 +1171,7 @@ export function CarHistory({
                       ? ` · ${fmtInt(entry.item.odometer)} km`
                       : ""}
                     {entry.item.provider ? ` · ${entry.item.provider}` : ""}
+                    {entry.item.mode ? ` · ${entry.item.mode}` : ""}
                   </span>
                   {(entry.item.nextDueDate || entry.item.nextDueKm) && (
                     <small className="row-next-due">
@@ -1408,6 +1404,7 @@ function EditMaintenanceModal({
     item.odometer ? String(item.odometer) : "",
   );
   const [provider, setProvider] = useState(item.provider);
+  const [payMode, setPayMode] = useState(item.mode || "");
   const [nextDueDate, setNextDueDate] = useState(item.nextDueDate || "");
   const [nextDueKm, setNextDueKm] = useState(
     item.nextDueKm ? String(item.nextDueKm) : "",
@@ -1469,6 +1466,20 @@ function EditMaintenanceModal({
             />
           </label>
         </div>
+        <fieldset>
+          <legend>Forma de pagamento</legend>
+          <Chips
+            variant="grid"
+            values={MODES}
+            value={payMode}
+            onChange={(v) => setPayMode(payMode === v ? "" : v)}
+          />
+          {payMode && !MODES.includes(payMode) && (
+            <small className="field-hint">
+              Atual: {payMode} (toque em uma opção acima para alterar)
+            </small>
+          )}
+        </fieldset>
         <div className="form-row-2">
           <label>
             Próx. data (opcional)
@@ -1519,7 +1530,7 @@ function EditMaintenanceModal({
             className="primary"
             onClick={async () => {
               const c = Number(cost.replace(",", "."));
-              if (!isValidIsoDate(date) || !(c > 0)) {
+              if (!isValidIsoDate(date) || cost.trim() === "" || !Number.isFinite(c) || c < 0) {
                 return notify("Verifique a data e o valor.", true);
               }
               const odo = odometer.trim()
@@ -1536,6 +1547,7 @@ function EditMaintenanceModal({
                 cost: Number(c.toFixed(2)),
                 odometer: odo && odo > 0 ? odo : null,
                 provider: provider.trim(),
+                mode: payMode,
                 nextDueDate:
                   nextDueDate && isValidIsoDate(nextDueDate)
                     ? nextDueDate

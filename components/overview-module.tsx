@@ -30,7 +30,6 @@ import {
   CountUpValue,
   ControlIcon,
   Empty,
-  usePeriodSwipe,
   type ControlIconName,
 } from "@/components/ui-primitives";
 
@@ -1112,7 +1111,6 @@ export function OverviewHistory({
 }) {
   const [period, setPeriod] = useState<PeriodOption>("Tudo");
   const [filter, setFilter] = useState<"all" | ConsolidatedCategory>("all");
-  const swipeHandlers = usePeriodSwipe(period, setPeriod);
 
   const filtered = useMemo(() => {
     const byPeriod = filterConsolidatedByPeriod(
@@ -1132,7 +1130,7 @@ export function OverviewHistory({
   );
 
   return (
-    <section className="history-page" {...swipeHandlers}>
+    <section className="history-page">
       <div className="title-row">
         <div>
           <h1>Extrato Unificado</h1>
@@ -1148,7 +1146,6 @@ export function OverviewHistory({
             value={period}
             onChange={(v) => setPeriod(v as PeriodOption)}
           />
-          <span className="swipe-hint">Deslize para trocar o período</span>
         </div>
       </div>
 

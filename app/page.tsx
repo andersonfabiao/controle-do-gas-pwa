@@ -292,48 +292,15 @@ function Message({ text, error = false }: { text: string; error?: boolean }) {
   ) : null;
 }
 
-const PERIOD_ORDER: PeriodOption[] = ["6 meses", "1 ano", "Tudo"];
-
-function shiftedPeriod(period: PeriodOption, direction: 1 | -1): PeriodOption {
-  const index = Math.max(0, PERIOD_ORDER.indexOf(period));
-  return PERIOD_ORDER[
-    (index + direction + PERIOD_ORDER.length) % PERIOD_ORDER.length
-  ];
-}
-
-function usePeriodSwipe(
-  period: PeriodOption,
-  setPeriod: (value: PeriodOption) => void,
-) {
-  const start = useRef<{ x: number; y: number } | null>(null);
-
-  return {
-    onTouchStart: (event: ReactTouchEvent<HTMLElement>) => {
-      if (
-        event.touches.length !== 1 ||
-        (event.target as HTMLElement).closest("input, select, textarea")
-      ) {
-        start.current = null;
-        return;
-      }
-      const touch = event.touches[0];
-      start.current = { x: touch.clientX, y: touch.clientY };
-    },
-    onTouchEnd: (event: ReactTouchEvent<HTMLElement>) => {
-      const origin = start.current;
-      start.current = null;
-      if (!origin || event.changedTouches.length !== 1) return;
-      const touch = event.changedTouches[0];
-      const dx = touch.clientX - origin.x;
-      const dy = touch.clientY - origin.y;
-      if (Math.abs(dx) < 56 || Math.abs(dx) <= Math.abs(dy) * 1.3) return;
-      setPeriod(shiftedPeriod(period, dx < 0 ? 1 : -1));
-    },
-    onTouchCancel: () => {
-      start.current = null;
-    },
-  };
-}
+const CATEGORY_ORDER: AppCategory[] = [
+  "overview",
+  "gas",
+  "water",
+  "energy",
+  "car",
+  "condo",
+  "subscriptions",
+];
 
 function ThemeSlider({
   value,
@@ -426,12 +393,21 @@ export default function Home() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState(false);
   const [ready, setReady] = useState(false);
+  const [categoryTransition, setCategoryTransition] = useState<{
+    dir: -1 | 0 | 1;
+    seq: number;
+  }>({ dir: 0, seq: 0 });
   const importRef = useRef<HTMLInputElement>(null);
   const categoryBarRef = useRef<HTMLDivElement>(null);
   const navRef = useRef<HTMLElement>(null);
+  const pageDragRef = useRef<HTMLDivElement>(null);
+  const suppressNextClickRef = useRef(false);
   const categoryTouchStart = useRef<{
     x: number;
     y: number;
+    time: number;
+    axis: null | "x" | "y";
+    dx: number;
     ignored: boolean;
   } | null>(null);
 
@@ -794,7 +770,16 @@ export default function Home() {
     window.setTimeout(() => setMessage(""), 1800);
   };
 
-  const selectCategory = async (next: AppCategory) => {
+  const selectCategory = async (
+    next: AppCategory,
+    explicitDir?: -1 | 1,
+  ) => {
+    if (next !== category) {
+      const fromIdx = CATEGORY_ORDER.indexOf(category);
+      const toIdx = CATEGORY_ORDER.indexOf(next);
+      const dir: -1 | 1 = explicitDir ?? (toIdx >= fromIdx ? 1 : -1);
+      setCategoryTransition((prev) => ({ dir, seq: prev.seq + 1 }));
+    }
     setCategory(next);
     if ((next === "condo" || next === "subscriptions") && tab === "vendors") {
       setTab("dashboard");
@@ -806,46 +791,145 @@ export default function Home() {
     }
   };
 
+  const resetDragLayer = (animate: boolean) => {
+    const el = pageDragRef.current;
+    if (!el) return;
+    if (animate && el.style.transform) {
+      el.style.transition =
+        "transform 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease";
+      el.style.transform = "translate3d(0, 0, 0)";
+      el.style.opacity = "1";
+      window.setTimeout(() => {
+        if (pageDragRef.current && !categoryTouchStart.current) {
+          pageDragRef.current.style.transition = "";
+          pageDragRef.current.style.transform = "";
+          pageDragRef.current.style.opacity = "";
+        }
+      }, 340);
+    } else {
+      el.style.transition = "";
+      el.style.transform = "";
+      el.style.opacity = "";
+    }
+  };
+
   const onCategoryTouchStart = (event: ReactTouchEvent<HTMLElement>) => {
     if (event.touches.length !== 1) {
       categoryTouchStart.current = null;
+      resetDragLayer(true);
       return;
     }
     const target = event.target as HTMLElement;
-    const ignored = Boolean(
-      target.closest(
-        "input, select, textarea, button, a, .period-control, .modal, .chart-card, .chart-hit, [role='slider']",
-      ),
+    const scroller = target.closest<HTMLElement>(
+      ".category-bar, .filter-strip",
     );
+    const insideHorizontalScroller = Boolean(
+      scroller && scroller.scrollWidth > scroller.clientWidth + 4,
+    );
+    const isFocusedInput =
+      document.activeElement === target &&
+      Boolean(target.closest("input, textarea, select"));
+    const ignored =
+      insideHorizontalScroller ||
+      isFocusedInput ||
+      Boolean(
+        target.closest(
+          ".modal, nav, input[type='range'], textarea, [role='slider']",
+        ),
+      );
     const touch = event.touches[0];
     categoryTouchStart.current = {
       x: touch.clientX,
       y: touch.clientY,
+      time: Date.now(),
+      axis: null,
+      dx: 0,
       ignored,
     };
   };
 
+  const onCategoryTouchMove = (event: ReactTouchEvent<HTMLElement>) => {
+    const state = categoryTouchStart.current;
+    if (!state || state.ignored || event.touches.length !== 1) return;
+    const touch = event.touches[0];
+    const dx = touch.clientX - state.x;
+    const dy = touch.clientY - state.y;
+
+    if (state.axis === null) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      if (Math.abs(dx) > Math.abs(dy) * 1.15) {
+        state.axis = "x";
+      } else {
+        state.axis = "y";
+        return;
+      }
+    }
+    if (state.axis !== "x") return;
+
+    state.dx = dx;
+    suppressNextClickRef.current = true;
+
+    const el = pageDragRef.current;
+    if (el && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      const damped = Math.sign(dx) * Math.min(115, Math.abs(dx) * 0.58);
+      const opacity = 1 - Math.min(0.18, Math.abs(damped) / 480);
+      el.style.transition = "none";
+      el.style.transform = `translate3d(${damped.toFixed(1)}px, 0, 0)`;
+      el.style.opacity = opacity.toFixed(3);
+    }
+  };
+
   const onCategoryTouchEnd = (event: ReactTouchEvent<HTMLElement>) => {
-    const origin = categoryTouchStart.current;
+    const state = categoryTouchStart.current;
     categoryTouchStart.current = null;
-    if (
-      !origin ||
-      origin.ignored ||
-      event.changedTouches.length !== 1 ||
-      !window.matchMedia("(hover: none)").matches
-    ) {
+    if (!state || state.ignored || event.changedTouches.length !== 1) {
+      resetDragLayer(true);
       return;
     }
-    const touch = event.changedTouches[0];
-    const dx = touch.clientX - origin.x;
-    const dy = touch.clientY - origin.y;
-    if (Math.abs(dx) < 64 || Math.abs(dx) <= Math.abs(dy) * 1.35) return;
 
-    const categories: AppCategory[] = ["overview", "gas", "water", "energy", "car", "condo", "subscriptions"];
-    const index = categories.indexOf(category);
-    const next = categories[(index + (dx < 0 ? 1 : -1) + categories.length) % categories.length];
-    event.stopPropagation();
-    void selectCategory(next);
+    const touch = event.changedTouches[0];
+    const dx = touch.clientX - state.x;
+    const dy = touch.clientY - state.y;
+    const elapsed = Math.max(1, Date.now() - state.time);
+    const velocity = Math.abs(dx) / elapsed;
+    const isHorizontal =
+      state.axis === "x" ||
+      (state.axis === null &&
+        Math.abs(dx) >= 48 &&
+        Math.abs(dx) > Math.abs(dy) * 1.25);
+
+    if (
+      isHorizontal &&
+      (Math.abs(dx) >= 52 || (Math.abs(dx) >= 28 && velocity >= 0.35))
+    ) {
+      suppressNextClickRef.current = true;
+      window.setTimeout(() => {
+        suppressNextClickRef.current = false;
+      }, 260);
+      const direction: -1 | 1 = dx < 0 ? 1 : -1;
+      const index = CATEGORY_ORDER.indexOf(category);
+      const next =
+        CATEGORY_ORDER[
+          (index + direction + CATEGORY_ORDER.length) % CATEGORY_ORDER.length
+        ];
+      resetDragLayer(false);
+      event.stopPropagation();
+      void selectCategory(next, direction);
+      return;
+    }
+
+    if (state.axis === "x") {
+      window.setTimeout(() => {
+        suppressNextClickRef.current = false;
+      }, 180);
+    }
+    resetDragLayer(true);
+  };
+
+  const onCategoryTouchCancel = () => {
+    categoryTouchStart.current = null;
+    suppressNextClickRef.current = false;
+    resetDragLayer(true);
   };
 
   const saveTheme = async (t: Theme) => {
@@ -1381,7 +1465,21 @@ export default function Home() {
   };
 
   return (
-    <div className="app-shell" data-category={category}>
+    <div
+      className="app-shell"
+      data-category={category}
+      onTouchStartCapture={onCategoryTouchStart}
+      onTouchMoveCapture={onCategoryTouchMove}
+      onTouchEndCapture={onCategoryTouchEnd}
+      onTouchCancelCapture={onCategoryTouchCancel}
+      onClickCapture={(event) => {
+        if (suppressNextClickRef.current) {
+          suppressNextClickRef.current = false;
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
+    >
       <header>
         <div className="brand">
           <span className="flame">
@@ -1395,12 +1493,7 @@ export default function Home() {
         <span className="local-pill">● Dados neste aparelho</span>
       </header>
 
-      <main
-        className="content"
-        onTouchStartCapture={onCategoryTouchStart}
-        onTouchEndCapture={onCategoryTouchEnd}
-        onTouchCancelCapture={() => { categoryTouchStart.current = null; }}
-      >
+      <main className="content">
         <div
           ref={categoryBarRef}
           className={
@@ -1518,6 +1611,18 @@ export default function Home() {
         </p>
 
         <Message text={message} error={error} />
+        <div className="category-viewport">
+          <div ref={pageDragRef} className="category-drag-layer">
+            <div
+              key={`${category}-${categoryTransition.seq}`}
+              className={
+                categoryTransition.dir === 1
+                  ? "category-page category-slide-from-right"
+                  : categoryTransition.dir === -1
+                    ? "category-page category-slide-from-left"
+                    : "category-page"
+              }
+            >
         {tab === "dashboard" &&
           (category === "condo" ? (
             <CondoExpensesModule tab={tab} bills={condoBills} refresh={refresh} notify={notify} onNavigate={setTab} />
@@ -1721,6 +1826,9 @@ export default function Home() {
             refresh={refresh}
           />
         )}
+            </div>
+          </div>
+        </div>
       </main>
 
       <nav
@@ -2602,7 +2710,6 @@ function Dashboard({
   onDownloadCalendar: () => void;
 }) {
   const [period, setPeriod] = useState<PeriodOption>("Tudo");
-  const swipeHandlers = usePeriodSwipe(period, setPeriod);
   const isWater = category === "water";
 
   const referenceDate = today();
@@ -2754,7 +2861,7 @@ function Dashboard({
         : `média em ${metrics.count} ${metrics.count === 1 ? "compra" : "compras"}`;
 
   return (
-    <section className="dashboard" {...swipeHandlers}>
+    <section className="dashboard">
       <div className="title-row">
         <div>
           <h1>Início</h1>
@@ -2770,7 +2877,6 @@ function Dashboard({
             value={period}
             onChange={(v) => setPeriod(v as PeriodOption)}
           />
-          <span className="swipe-hint">Deslize para trocar o período</span>
         </div>
       </div>
 
@@ -3783,7 +3889,6 @@ function History({
   onExportPdf: (period: PeriodOption) => void;
 }) {
   const [period, setPeriod] = useState<PeriodOption>("Tudo");
-  const swipeHandlers = usePeriodSwipe(period, setPeriod);
   const [sort, setSort] = useState("Data ↓");
   const [edit, setEdit] = useState<Entry | null>(null);
   const [waterView, setWaterView] = useState<"swaps" | "purchases">(
@@ -3834,7 +3939,7 @@ function History({
   const showSwapsTab = isWater && waterView === "swaps";
 
   return (
-    <section className="history-page" {...swipeHandlers}>
+    <section className="history-page">
       <div className="title-row">
         <div>
           <h1>Histórico</h1>
@@ -3856,7 +3961,6 @@ function History({
                 <option key={x}>{x}</option>
               ))}
             </select>
-            <span className="swipe-hint">Deslize para trocar o período</span>
           </div>
         )}
       </div>
@@ -4232,7 +4336,6 @@ function Vendors({
 }) {
   const isWater = category === "water";
   const [period, setPeriod] = useState<PeriodOption>("Tudo");
-  const swipeHandlers = usePeriodSwipe(period, setPeriod);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [type, setType] = useState<Vendor["contactType"]>("whatsapp");
@@ -4302,7 +4405,7 @@ function Vendors({
   };
 
   return (
-    <section className="vendors-page" {...swipeHandlers}>
+    <section className="vendors-page">
       <div className="title-row">
         <div>
           <h1>Fornecedores</h1>
@@ -4318,7 +4421,6 @@ function Vendors({
             value={period}
             onChange={(v) => setPeriod(v as PeriodOption)}
           />
-          <span className="swipe-hint">Deslize para trocar o período</span>
         </div>
       </div>
 

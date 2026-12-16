@@ -434,6 +434,29 @@ test("car: computes full-tank + partial km/L segments, ethanol vs gasoline, stat
     "2026-12-15",
   );
   assert.match(html, /Relatório do Automóvel/);
+
+  // Zero-cost warranty maintenance is preserved in car history and odometer tracking
+  const withWarranty = [
+    ...maintenances,
+    {
+      id: 3,
+      date: "2026-10-10",
+      category: "revisao",
+      title: "2ª Revisão (Garantia)",
+      cost: 0,
+      odometer: 52000,
+      provider: "Concessionária",
+      mode: "Garantia",
+    },
+  ];
+  assert.equal(computeCurrentOdometer(fuels, withWarranty), 52000);
+  const warrantyMetrics = computeCarMaintenanceMetrics(
+    withWarranty,
+    "Tudo",
+    "2026-12-15",
+  );
+  assert.equal(warrantyMetrics.count, 3);
+  assert.equal(warrantyMetrics.totalSpent, 1520);
 });
 
 test("overview: consolidates Casa (gas, water, energy) and Carro (fuel, maintenance)", () => {

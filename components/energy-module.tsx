@@ -40,7 +40,6 @@ import {
   ControlIcon,
   Empty,
   TrendLineChart,
-  usePeriodSwipe,
 } from "@/components/ui-primitives";
 
 type Tab = "dashboard" | "add" | "history" | "vendors" | "settings";
@@ -93,7 +92,6 @@ export function EnergyDashboard({
   const [period, setPeriod] = useState<PeriodOption>("6 meses");
   const [chartMode, setChartMode] = useState<"amount" | "kwh" | "daily">("amount");
   const [breakdownScope, setBreakdownScope] = useState<"period" | "last">("period");
-  const swipeHandlers = usePeriodSwipe(period, setPeriod);
 
   const todayIso = getTodayIso();
   const filtered = useMemo(
@@ -168,7 +166,7 @@ export function EnergyDashboard({
       : null;
 
   return (
-    <section className="dashboard energy-dashboard" {...swipeHandlers}>
+    <section className="dashboard energy-dashboard">
       <div className="title-row">
         <div>
           <h1>Energia Elétrica</h1>
@@ -184,7 +182,6 @@ export function EnergyDashboard({
             value={period}
             onChange={(v) => setPeriod(v as PeriodOption)}
           />
-          <span className="swipe-hint">Deslize para trocar o período</span>
         </div>
       </div>
 
@@ -1093,7 +1090,6 @@ export function EnergyHistory({
   );
   const [editing, setEditing] = useState<EnergyBill | null>(null);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
-  const swipeHandlers = usePeriodSwipe(period, setPeriod);
 
   const filtered = useMemo(() => {
     const byPeriod = filterEnergyBillsByPeriod(bills, period, getTodayIso());
@@ -1109,7 +1105,7 @@ export function EnergyHistory({
   }, [bills, period, statusFilter]);
 
   return (
-    <section className="history-page" {...swipeHandlers}>
+    <section className="history-page">
       <div className="title-row">
         <div>
           <h1>Histórico de Energia</h1>
@@ -1124,7 +1120,6 @@ export function EnergyHistory({
             value={period}
             onChange={(v) => setPeriod(v as PeriodOption)}
           />
-          <span className="swipe-hint">Deslize para trocar o período</span>
         </div>
       </div>
 

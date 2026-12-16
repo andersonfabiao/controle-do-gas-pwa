@@ -2449,6 +2449,7 @@ function EditJugModal({
         <fieldset>
           <legend>Situação atual</legend>
           <Chips
+            variant="grid"
             values={["in_use", "full", "empty"]}
             value={status}
             onChange={(v) => setStatus(v as WaterJugStatus)}
@@ -2477,6 +2478,7 @@ function EditJugModal({
         <fieldset>
           <legend>Regra de troca do casco</legend>
           <Chips
+            variant="grid"
             values={["standard", "exclusive"]}
             value={ruleType}
             onChange={(v) => setRuleType(v as "standard" | "exclusive")}
@@ -3607,6 +3609,7 @@ function Add({
               Tipo do garrafão <span className="optional-tag">(opcional)</span>
             </legend>
             <Chips
+              variant="grid"
               values={["Padrão", "Indaiá", "Misto (inclui Indaiá)"]}
               value={jugBrand}
               onChange={(v) => setJugBrand(jugBrand === v ? "" : v)}
@@ -3726,6 +3729,7 @@ function Add({
             Forma de pagamento <span className="optional-tag">(opcional)</span>
           </legend>
           <Chips
+            variant="grid"
             values={MODES}
             value={mode}
             onChange={(v) => setMode(mode === v ? "" : v)}
@@ -4032,6 +4036,7 @@ function EditEntry({
         <fieldset>
           <legend>Produto</legend>
           <Chips
+            variant="grid"
             values={["gas", "water"]}
             value={itemCategory}
             onChange={(v) => {
@@ -4072,6 +4077,7 @@ function EditEntry({
               Tipo do garrafão <span className="optional-tag">(opcional)</span>
             </legend>
             <Chips
+              variant="grid"
               values={["Padrão", "Indaiá", "Misto (inclui Indaiá)"]}
               value={jugBrand}
               onChange={(v) => setJugBrand(jugBrand === v ? "" : v)}
@@ -4113,6 +4119,7 @@ function EditEntry({
             Forma de pagamento <span className="optional-tag">(opcional)</span>
           </legend>
           <Chips
+            variant="grid"
             values={MODES}
             value={mode}
             onChange={(v) => setMode(mode === v ? "" : v)}
@@ -4351,12 +4358,14 @@ function Vendors({
           onChange={(e) => setPhone(e.target.value)}
         />
         <Chips
+          variant="grid"
           values={["whatsapp", "phone", "app"]}
           value={type}
           onChange={(v) => setType(v as Vendor["contactType"])}
           labels={{ whatsapp: "WhatsApp", phone: "Telefone", app: "App" }}
         />
         <Chips
+          variant="grid"
           values={["gas", "water", "both"]}
           value={supplies}
           onChange={(v) => setSupplies(v as VendorSupplies)}
@@ -4587,6 +4596,7 @@ function EditVendor({
         <fieldset>
           <legend>Contato</legend>
           <Chips
+            variant="grid"
             values={["whatsapp", "phone", "app"]}
             value={type}
             onChange={(v) => setType(v as Vendor["contactType"])}
@@ -4596,6 +4606,7 @@ function EditVendor({
         <fieldset>
           <legend>Fornece</legend>
           <Chips
+            variant="grid"
             values={["gas", "water", "both"]}
             value={supplies}
             onChange={(v) => setSupplies(v as VendorSupplies)}
@@ -4606,6 +4617,7 @@ function EditVendor({
           <fieldset>
             <legend>Troca garrafão Indaiá?</legend>
             <Chips
+              variant="grid"
               values={["yes", "no"]}
               value={sellsIndaia ? "yes" : "no"}
               onChange={(v) => setSellsIndaia(v === "yes")}
@@ -4911,6 +4923,7 @@ function Settings({
                     <span>Quilômetros antes da meta de revisão</span>
                   </div>
                   <Chips
+                    variant="grid"
                     values={CAR_REMINDER_KM_OPTIONS}
                     value={String(carReminder.leadKm)}
                     onChange={(v) =>

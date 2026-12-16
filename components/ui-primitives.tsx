@@ -100,10 +100,19 @@ export function useSlidingIndicator(
       }
       const nextLeft = activeEl.offsetLeft;
       const nextWidth = activeEl.offsetWidth;
+      const isMultiRow =
+        activeEl.offsetHeight > 0 &&
+        container.clientHeight - activeEl.offsetHeight > 18;
       setIndicator((prev) =>
-        prev.ready && prev.left === nextLeft && prev.width === nextWidth
+        prev.ready === (nextWidth > 0 && !isMultiRow) &&
+        prev.left === nextLeft &&
+        prev.width === nextWidth
           ? prev
-          : { left: nextLeft, width: nextWidth, ready: nextWidth > 0 },
+          : {
+              left: nextLeft,
+              width: nextWidth,
+              ready: nextWidth > 0 && !isMultiRow,
+            },
       );
     };
 
@@ -303,7 +312,42 @@ export function usePeriodSwipe(
   };
 }
 
-export function Chips({
+function resolveGridClass(
+  values: string[],
+  labels?: Record<string, string>,
+  columns?: 2 | 3 | 4,
+): string {
+  const count = values.length;
+  const maxLen = values.reduce(
+    (max, v) => Math.max(max, (labels?.[v] ?? v).length),
+    0,
+  );
+  const classes = ["choice-grid"];
+
+  if (columns === 2) {
+    classes.push("choice-grid-2");
+  } else if (columns === 3) {
+    classes.push("choice-grid-3");
+    if (maxLen > 10) classes.push("choice-grid-mobile-2");
+  } else if (columns === 4) {
+    classes.push("choice-grid-4");
+  } else if (count <= 2) {
+    classes.push("choice-grid-2");
+  } else if (count === 3) {
+    classes.push("choice-grid-3");
+    if (maxLen > 10) classes.push("choice-grid-mobile-2");
+  } else if (count === 4) {
+    classes.push("choice-grid-4");
+  } else if (count <= 6) {
+    classes.push("choice-grid-6");
+  } else {
+    classes.push("choice-grid-many");
+  }
+
+  return classes.join(" ");
+}
+
+function SegmentedChips({
   values,
   value,
   onChange,
@@ -342,12 +386,72 @@ export function Chips({
           key={v}
           type="button"
           className={value === v ? "chip active" : "chip"}
+          aria-pressed={value === v}
           onClick={() => onChange(v)}
         >
           {labels?.[v] ?? v}
         </button>
       ))}
     </div>
+  );
+}
+
+export function Chips({
+  values,
+  value,
+  onChange,
+  labels,
+  variant = "segmented",
+  columns,
+  swatches,
+}: {
+  values: string[];
+  value: string;
+  onChange: (v: string) => void;
+  labels?: Record<string, string>;
+  variant?: "segmented" | "grid";
+  columns?: 2 | 3 | 4;
+  swatches?: Record<string, string>;
+}) {
+  if (variant === "grid") {
+    return (
+      <div
+        className={resolveGridClass(values, labels, columns)}
+        role="group"
+      >
+        {values.map((v) => {
+          const active = value === v;
+          const swatch = swatches?.[v];
+          return (
+            <button
+              key={v}
+              type="button"
+              className={active ? "choice-tile active" : "choice-tile"}
+              aria-pressed={active}
+              onClick={() => onChange(v)}
+            >
+              {swatch && (
+                <span
+                  className="choice-swatch"
+                  aria-hidden="true"
+                  style={{ background: swatch }}
+                />
+              )}
+              <span className="choice-tile-label">{labels?.[v] ?? v}</span>
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+
+  return (
+    <SegmentedChips
+      values={values}
+      value={value}
+      onChange={onChange}
+      labels={labels}
+    />
   );
 }
 

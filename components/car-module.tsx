@@ -648,6 +648,7 @@ function CarFuelForm({
       <fieldset>
         <legend>Combustível</legend>
         <Chips
+          variant="grid"
           values={FUEL_TYPES}
           value={fuelType}
           onChange={(v) => setFuelType(v as FuelType)}
@@ -691,6 +692,7 @@ function CarFuelForm({
       <fieldset>
         <legend>Encheu o tanque?</legend>
         <Chips
+          variant="grid"
           values={["full", "partial"]}
           value={fullTank ? "full" : "partial"}
           onChange={(v) => setFullTank(v === "full")}
@@ -712,16 +714,30 @@ function CarFuelForm({
       </label>
 
       {recentStations.length > 0 && (
-        <Chips
-          values={recentStations}
-          value={station}
-          onChange={(v) => setStation(v)}
-        />
+        <div className="quick-vendors" aria-label="Postos recentes">
+          <span>Postos recentes:</span>
+          <div className="quick-vendor-chips">
+            {recentStations.map((s) => (
+              <button
+                key={s}
+                type="button"
+                className={
+                  station.trim().toLowerCase() === s.toLowerCase()
+                    ? "quick-chip active"
+                    : "quick-chip"
+                }
+                onClick={() => setStation(s)}
+              >
+                {s}
+              </button>
+            ))}
+          </div>
+        </div>
       )}
 
       <fieldset>
         <legend>Forma de pagamento</legend>
-        <Chips values={MODES} value={payMode} onChange={setPayMode} />
+        <Chips variant="grid" values={MODES} value={payMode} onChange={setPayMode} />
       </fieldset>
 
       <label>
@@ -835,6 +851,7 @@ function CarMaintenanceForm({
       <fieldset>
         <legend>Tipo de manutenção / despesa</legend>
         <Chips
+          variant="grid"
           values={MAINTENANCE_CATEGORIES}
           value={category}
           onChange={(v) => setCategory(v as MaintenanceCategory)}
@@ -894,16 +911,30 @@ function CarMaintenanceForm({
       </label>
 
       {recentProviders.length > 0 && (
-        <Chips
-          values={recentProviders}
-          value={provider}
-          onChange={(v) => setProvider(v)}
-        />
+        <div className="quick-vendors" aria-label="Locais recentes">
+          <span>Locais recentes:</span>
+          <div className="quick-vendor-chips">
+            {recentProviders.map((p) => (
+              <button
+                key={p}
+                type="button"
+                className={
+                  provider.trim().toLowerCase() === p.toLowerCase()
+                    ? "quick-chip active"
+                    : "quick-chip"
+                }
+                onClick={() => setProvider(p)}
+              >
+                {p}
+              </button>
+            ))}
+          </div>
+        </div>
       )}
 
       <fieldset>
         <legend>Forma de pagamento</legend>
-        <Chips values={MODES} value={payMode} onChange={setPayMode} />
+        <Chips variant="grid" values={MODES} value={payMode} onChange={setPayMode} />
       </fieldset>
 
       <div className="next-due-box">
@@ -1259,6 +1290,7 @@ function EditFuelModal({
         <fieldset>
           <legend>Combustível</legend>
           <Chips
+            variant="grid"
             values={FUEL_TYPES}
             value={fuelType}
             onChange={(v) => setFuelType(v as FuelType)}
@@ -1288,6 +1320,7 @@ function EditFuelModal({
         <fieldset>
           <legend>Tanque</legend>
           <Chips
+            variant="grid"
             values={["full", "partial"]}
             value={fullTank ? "full" : "partial"}
             onChange={(v) => setFullTank(v === "full")}
@@ -1388,6 +1421,7 @@ function EditMaintenanceModal({
         <fieldset>
           <legend>Categoria</legend>
           <Chips
+            variant="grid"
             values={MAINTENANCE_CATEGORIES}
             value={category}
             onChange={(v) => setCategory(v as MaintenanceCategory)}
@@ -1610,6 +1644,7 @@ export function CarPlacesView({
         <fieldset>
           <legend>Combustível padrão</legend>
           <Chips
+            variant="grid"
             values={FUEL_TYPES}
             value={defaultFuel}
             onChange={(v) => setDefaultFuel(v as FuelType)}

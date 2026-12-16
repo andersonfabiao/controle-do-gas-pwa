@@ -52,6 +52,13 @@ const FLAG_VALUES: EnergyTariffFlag[] = [
   "vermelha2",
 ];
 
+const ENERGY_FLAG_SWATCHES: Record<EnergyTariffFlag, string> = {
+  verde: "#24a148",
+  amarela: "#f1c21b",
+  vermelha1: "#fa4d56",
+  vermelha2: "#a2191f",
+};
+
 function currentYearMonth(): string {
   return getTodayIso().slice(0, 7);
 }
@@ -895,16 +902,19 @@ export function EnergyAdd({
         <fieldset>
           <legend>Bandeira tarifária</legend>
           <Chips
+            variant="grid"
             values={FLAG_VALUES}
             value={tariffFlag}
             onChange={(v) => setTariffFlag(v as EnergyTariffFlag)}
             labels={ENERGY_FLAG_LABELS}
+            swatches={ENERGY_FLAG_SWATCHES}
           />
         </fieldset>
 
         <fieldset>
           <legend>Situação da fatura</legend>
           <Chips
+            variant="grid"
             values={["paid", "open"]}
             value={paid ? "paid" : "open"}
             onChange={(v) => setPaid(v === "paid")}
@@ -1420,15 +1430,18 @@ function EditEnergyModal({
         <fieldset>
           <legend>Bandeira</legend>
           <Chips
+            variant="grid"
             values={FLAG_VALUES}
             value={tariffFlag}
             onChange={(v) => setTariffFlag(v as EnergyTariffFlag)}
             labels={ENERGY_FLAG_LABELS}
+            swatches={ENERGY_FLAG_SWATCHES}
           />
         </fieldset>
         <fieldset>
           <legend>Status</legend>
           <Chips
+            variant="grid"
             values={["paid", "open"]}
             value={paid ? "paid" : "open"}
             onChange={(v) => setPaid(v === "paid")}

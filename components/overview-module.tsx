@@ -3,8 +3,11 @@
 import { useMemo, useState } from "react";
 import {
   computeConsolidatedMetrics,
+  computeMonthConsolidatedMetrics,
   CONSOLIDATED_CATEGORY_LABELS,
   filterConsolidatedByPeriod,
+  getAvailableOverviewMonths,
+  shiftMonthKey,
   type CategoryBreakdownItem,
   type ConsolidatedCategory,
   type ConsolidatedExpenseItem,
@@ -15,7 +18,13 @@ import type { EnergyProfile } from "@/lib/energy-metrics";
 import type { CarProfile } from "@/lib/car-metrics";
 import type { AppCategory } from "@/lib/storage";
 import type { CarAddMode } from "@/components/car-module";
-import { brDate, brl, fmtDecimal, shortMonthLabel } from "@/lib/format";
+import {
+  brDate,
+  brl,
+  fmtDecimal,
+  fullMonthLabel,
+  shortMonthLabel,
+} from "@/lib/format";
 import {
   Chips,
   CountUpValue,
@@ -115,18 +124,45 @@ function describeArc(
 function ControlsStackedBarChart({
   series,
   period,
+  onChangePeriod,
   categoryList,
+  selectedMonth,
+  onSelectMonth,
 }: {
   series: MonthlyConsolidatedPoint[];
   period: PeriodOption;
+  onChangePeriod: (period: PeriodOption) => void;
   categoryList: CategoryBreakdownItem[];
+  selectedMonth: string | null;
+  onSelectMonth?: (month: string) => void;
 }) {
-  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
+  const [inspectedMonth, setInspectedMonth] = useState<string | null>(null);
   const [focusedControl, setFocusedControl] =
     useState<ConsolidatedCategory | null>(null);
 
   if (series.length === 0) {
-    return null;
+    return (
+      <article className="chart-card carbon-panel">
+        <div className="chart-header">
+          <div>
+            <h2>Evolução mensal por controle</h2>
+            <span className="chart-period">
+              Série mensal independente do filtro por mês
+            </span>
+          </div>
+          <div className="overview-evolution-header-right">
+            <Chips
+              values={["6 meses", "1 ano", "Tudo"]}
+              value={period}
+              onChange={(v) => onChangePeriod(v as PeriodOption)}
+            />
+          </div>
+        </div>
+        <p className="chart-empty-copy">
+          Sem lançamentos neste período. Selecione &ldquo;1 ano&rdquo; ou &ldquo;Tudo&rdquo; para ver meses anteriores.
+        </p>
+      </article>
+    );
   }
 
   const displaySeries = series.slice(-12);
@@ -155,12 +191,30 @@ function ControlsStackedBarChart({
         ? Math.ceil(rawMax / 50) * 50
         : Math.ceil(rawMax / 100) * 100;
 
+  const matchedSelectedIdx =
+    selectedMonth !== null
+      ? displaySeries.findIndex((pt) => pt.month === selectedMonth)
+      : -1;
+  const matchedInspectedIdx =
+    inspectedMonth !== null
+      ? displaySeries.findIndex((pt) => pt.month === inspectedMonth)
+      : -1;
   const safeIdx =
-    selectedIdx !== null && selectedIdx < displaySeries.length
-      ? selectedIdx
-      : displaySeries.length - 1;
+    matchedSelectedIdx >= 0
+      ? matchedSelectedIdx
+      : matchedInspectedIdx >= 0
+        ? matchedInspectedIdx
+        : displaySeries.length - 1;
   const activeMonth = displaySeries[safeIdx];
   const activeMonthTotal = barTotals[safeIdx] ?? 0;
+
+  const handleBarSelect = (month: string) => {
+    if (selectedMonth !== null && onSelectMonth) {
+      onSelectMonth(month);
+    } else {
+      setInspectedMonth(month);
+    }
+  };
 
   const width = 580;
   const height = 228;
@@ -198,15 +252,24 @@ function ControlsStackedBarChart({
           <span className="chart-period">
             {focusedControl
               ? `Filtrado: ${CONSOLIDATED_CATEGORY_LABELS[focusedControl]} · clique na legenda para ver todos`
-              : `${period} · toque em um mês ou controle na legenda`}
+              : selectedMonth !== null
+                ? "Série independente · toque em um mês para filtrar ou na legenda"
+                : `${period} · toque em um mês ou controle na legenda`}
           </span>
         </div>
-        {activeMonth && (
-          <div className="chart-selected">
-            <strong><CountUpValue value={activeMonthTotal} format={brl} /></strong>
-            <span>{activeMonth.label}</span>
-          </div>
-        )}
+        <div className="overview-evolution-header-right">
+          <Chips
+            values={["6 meses", "1 ano", "Tudo"]}
+            value={period}
+            onChange={(v) => onChangePeriod(v as PeriodOption)}
+          />
+          {activeMonth && (
+            <div className="chart-selected">
+              <strong><CountUpValue value={activeMonthTotal} format={brl} /></strong>
+              <span>{activeMonth.label}</span>
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="carbon-legend" role="group" aria-label="Filtrar controle">
@@ -277,14 +340,14 @@ function ControlsStackedBarChart({
               <g
                 key={pt.month}
                 className={`carbon-bar-group${isSelected ? " active" : ""}`}
-                onClick={() => setSelectedIdx(idx)}
+                onClick={() => handleBarSelect(pt.month)}
                 role="button"
                 tabIndex={0}
                 aria-label={`${pt.label}: ${brl(monthTotal)}`}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
-                    setSelectedIdx(idx);
+                    handleBarSelect(pt.month);
                   }
                 }}
               >
@@ -389,12 +452,12 @@ function ControlsStackedBarChart({
 function ControlsShareCard({
   categoryList,
   totalSpent,
-  period,
+  scopeLabel,
   onSelectCategory,
 }: {
   categoryList: CategoryBreakdownItem[];
   totalSpent: number;
-  period: PeriodOption;
+  scopeLabel: string;
   onSelectCategory: (cat: AppCategory) => void;
 }) {
   const [activeCat, setActiveCat] = useState<ConsolidatedCategory | null>(null);
@@ -413,7 +476,7 @@ function ControlsShareCard({
   const activeSlices = sorted.filter((c) => c.total > 0);
   const focusedItem =
     activeCat !== null
-      ? (sorted.find((c) => c.category === activeCat) ?? null)
+      ? (sorted.find((c) => c.category === activeCat && c.total > 0) ?? null)
       : null;
 
   const categoryTarget = (
@@ -454,7 +517,7 @@ function ControlsShareCard({
         <div>
           <h2>Participação por controle</h2>
           <span className="chart-period">
-            {period} · toque em um controle para abrir o painel
+            {scopeLabel} · toque em um controle para abrir o painel
           </span>
         </div>
       </div>
@@ -588,37 +651,130 @@ export function OverviewDashboard({
     carMode?: CarAddMode,
   ) => void;
 }) {
-  const [period, setPeriod] = useState<PeriodOption>("6 meses");
-  const swipeHandlers = usePeriodSwipe(period, setPeriod);
-
   const todayIso = getTodayIso();
-  const metrics = useMemo(
-    () => computeConsolidatedMetrics(expenses, period, todayIso),
-    [expenses, period, todayIso],
+  const currentMonthKey = todayIso.slice(0, 7);
+
+  const [selectedMonth, setSelectedMonth] = useState<string>(currentMonthKey);
+  const [evolutionPeriod, setEvolutionPeriod] =
+    useState<PeriodOption>("6 meses");
+
+  const availableMonths = useMemo(() => {
+    const base = getAvailableOverviewMonths(expenses, todayIso);
+    if (selectedMonth !== "all" && !base.includes(selectedMonth)) {
+      return [...base, selectedMonth].sort((a, b) => b.localeCompare(a));
+    }
+    return base;
+  }, [expenses, todayIso, selectedMonth]);
+
+  const maxMonthKey = availableMonths[0] ?? currentMonthKey;
+  const minMonthKey =
+    availableMonths[availableMonths.length - 1] ?? currentMonthKey;
+  const isAllMonths = selectedMonth === "all";
+  const isCurrentMonth = selectedMonth === currentMonthKey;
+  const canStepPrev = !isAllMonths && selectedMonth > minMonthKey;
+  const canStepNext = !isAllMonths && selectedMonth < maxMonthKey;
+
+  const monthMetrics = useMemo(
+    () =>
+      isAllMonths
+        ? null
+        : computeMonthConsolidatedMetrics(expenses, selectedMonth),
+    [expenses, isAllMonths, selectedMonth],
   );
 
-  const topControl = useMemo(() => {
-    const active = metrics.categoryList.filter((c) => c.total > 0);
+  const allTimeMetrics = useMemo(
+    () =>
+      isAllMonths
+        ? computeConsolidatedMetrics(expenses, "Tudo", todayIso)
+        : null,
+    [expenses, isAllMonths, todayIso],
+  );
+
+  const evolutionMetrics = useMemo(
+    () => computeConsolidatedMetrics(expenses, evolutionPeriod, todayIso),
+    [expenses, evolutionPeriod, todayIso],
+  );
+
+  const allTimeTopControl = useMemo(() => {
+    if (!allTimeMetrics) return null;
+    const active = allTimeMetrics.categoryList.filter((c) => c.total > 0);
     if (active.length === 0) return null;
     return active.reduce((best, item) =>
       item.total > best.total ? item : best,
     );
-  }, [metrics.categoryList]);
+  }, [allTimeMetrics]);
+
+  const shareCategoryList = isAllMonths
+    ? (allTimeMetrics?.categoryList ?? [])
+    : (monthMetrics?.categoryList ?? []);
+  const shareTotalSpent = isAllMonths
+    ? (allTimeMetrics?.totalSpent ?? 0)
+    : (monthMetrics?.totalSpent ?? 0);
+  const shareScopeLabel = isAllMonths
+    ? "Todos os meses"
+    : shortMonthLabel(selectedMonth);
 
   return (
-    <section className="dashboard overview-dashboard" {...swipeHandlers}>
+    <section className="dashboard overview-dashboard">
       <div className="title-row">
         <div>
           <h1>Visão Geral</h1>
           <p>Comparativo consolidado entre seus controles</p>
         </div>
-        <div className="period-control">
-          <Chips
-            values={["6 meses", "1 ano", "Tudo"]}
-            value={period}
-            onChange={(v) => setPeriod(v as PeriodOption)}
-          />
-          <span className="swipe-hint">Deslize para trocar o período</span>
+        <div className="overview-month-control">
+          <div className="overview-month-picker">
+            <button
+              type="button"
+              className="overview-month-nav"
+              aria-label="Mês anterior"
+              disabled={!canStepPrev}
+              onClick={() =>
+                canStepPrev &&
+                setSelectedMonth(shiftMonthKey(selectedMonth, -1))
+              }
+            >
+              <ControlIcon name="chevron_left" size={16} />
+            </button>
+            <select
+              className="overview-month-select"
+              aria-label="Filtrar visão geral por mês"
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(e.target.value)}
+            >
+              <optgroup label="Por mês">
+                {availableMonths.map((ym) => (
+                  <option key={ym} value={ym}>
+                    {fullMonthLabel(ym)}
+                    {ym === currentMonthKey ? " (Atual)" : ""}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="Consolidado">
+                <option value="all">Todos os meses</option>
+              </optgroup>
+            </select>
+            <button
+              type="button"
+              className="overview-month-nav"
+              aria-label="Próximo mês"
+              disabled={!canStepNext}
+              onClick={() =>
+                canStepNext &&
+                setSelectedMonth(shiftMonthKey(selectedMonth, 1))
+              }
+            >
+              <ControlIcon name="chevron_right" size={16} />
+            </button>
+          </div>
+          {!isCurrentMonth && (
+            <button
+              type="button"
+              className="overview-month-today"
+              onClick={() => setSelectedMonth(currentMonthKey)}
+            >
+              Mês atual
+            </button>
+          )}
         </div>
       </div>
 
@@ -660,74 +816,195 @@ export function OverviewDashboard({
         />
       ) : (
         <>
-          <div className="carbon-kpi-strip">
-            <article className="carbon-kpi-tile carbon-kpi-primary">
-              <span className="eyebrow">TOTAL CONSOLIDADO · {period}</span>
-              <strong><CountUpValue value={metrics.totalSpent} format={brl} /></strong>
-              <small>
-                {metrics.count}{" "}
-                {metrics.count === 1 ? "lançamento" : "lançamentos"} em{" "}
-                {metrics.activeMonthCount}{" "}
-                {metrics.activeMonthCount === 1 ? "mês" : "meses"}
-              </small>
-            </article>
-
-            <article className="carbon-kpi-tile">
-              <span className="eyebrow">
-                MÊS ATUAL · {shortMonthLabel(metrics.currentMonthKey)}
-              </span>
-              <strong><CountUpValue value={metrics.currentMonthTotal} format={brl} /></strong>
-              {metrics.momPercent !== null ? (
-                <small
-                  className={
-                    metrics.momPercent > 0 ? "text-danger" : "text-good"
-                  }
-                >
-                  {metrics.momPercent >= 0 ? "↑ +" : "↓ "}
-                  {fmtDecimal(Math.abs(metrics.momPercent), 1)}% vs. mês ant.
+          {monthMetrics ? (
+            <div className="carbon-kpi-strip">
+              <article className="carbon-kpi-tile carbon-kpi-primary">
+                <span className="eyebrow">
+                  {isCurrentMonth ? "MÊS ATUAL" : "TOTAL DO MÊS"} ·{" "}
+                  {monthMetrics.label}
+                </span>
+                <strong>
+                  <CountUpValue value={monthMetrics.totalSpent} format={brl} />
+                </strong>
+                <small>
+                  {monthMetrics.count > 0 ? (
+                    <>
+                      {monthMetrics.count}{" "}
+                      {monthMetrics.count === 1 ? "lançamento" : "lançamentos"}{" "}
+                      em {monthMetrics.activeControlCount}{" "}
+                      {monthMetrics.activeControlCount === 1
+                        ? "controle"
+                        : "controles"}
+                    </>
+                  ) : (
+                    `Nenhum lançamento registrado em ${monthMetrics.label}`
+                  )}
                 </small>
-              ) : (
-                <small>Sem comparativo no mês anterior</small>
-              )}
-            </article>
+              </article>
 
-            <article className="carbon-kpi-tile">
-              <span className="eyebrow">MÉDIA MENSAL</span>
-              <strong>
-                {metrics.averageMonthlySpend !== null
-                  ? <CountUpValue value={metrics.averageMonthlySpend} format={brl} />
-                  : "—"}
-              </strong>
-              <small className="carbon-kpi-lead">
-                {topControl ? (
-                  <>
-                    <i
-                      className="carbon-swatch"
-                      style={{
-                        backgroundColor: CONTROL_COLOR[topControl.category],
-                      }}
+              <article className="carbon-kpi-tile">
+                <span className="eyebrow">
+                  MÊS ANTERIOR · {shortMonthLabel(monthMetrics.previousMonthKey)}
+                </span>
+                <strong>
+                  {monthMetrics.previousMonthTotal > 0 ? (
+                    <CountUpValue
+                      value={monthMetrics.previousMonthTotal}
+                      format={brl}
                     />
-                    Maior peso: {topControl.label} (
-                    {Math.round(topControl.percent)}%)
-                  </>
+                  ) : (
+                    "—"
+                  )}
+                </strong>
+                {monthMetrics.previousMonthTotal === 0 ? (
+                  <small>
+                    Sem registros em{" "}
+                    {shortMonthLabel(monthMetrics.previousMonthKey)}
+                  </small>
+                ) : monthMetrics.totalSpent === 0 ? (
+                  <small>Sem lançamentos em {monthMetrics.label}</small>
+                ) : monthMetrics.momPercent !== null ? (
+                  <small
+                    className={
+                      monthMetrics.momPercent > 0 ? "text-danger" : "text-good"
+                    }
+                  >
+                    {monthMetrics.momPercent >= 0 ? "↑ +" : "↓ "}
+                    {fmtDecimal(Math.abs(monthMetrics.momPercent), 1)}% em{" "}
+                    {monthMetrics.label}
+                  </small>
                 ) : (
-                  "nos meses com registros"
+                  <small>Sem comparativo no mês anterior</small>
                 )}
-              </small>
-            </article>
-          </div>
+              </article>
 
-          <ControlsStackedBarChart
-            series={metrics.monthlySeries}
-            period={period}
-            categoryList={metrics.categoryList}
-          />
+              <article className="carbon-kpi-tile">
+                <span className="eyebrow">
+                  MAIOR PESO · {monthMetrics.label}
+                </span>
+                <strong>
+                  {monthMetrics.topControl ? (
+                    <CountUpValue
+                      value={monthMetrics.topControl.total}
+                      format={brl}
+                    />
+                  ) : (
+                    "—"
+                  )}
+                </strong>
+                <small className="carbon-kpi-lead">
+                  {monthMetrics.topControl ? (
+                    <>
+                      <i
+                        className="carbon-swatch"
+                        style={{
+                          backgroundColor:
+                            CONTROL_COLOR[monthMetrics.topControl.category],
+                        }}
+                      />
+                      {monthMetrics.topControl.label} (
+                      {Math.round(monthMetrics.topControl.percent)}% do mês)
+                    </>
+                  ) : (
+                    "Sem gastos no mês selecionado"
+                  )}
+                </small>
+              </article>
+            </div>
+          ) : (
+            allTimeMetrics && (
+              <div className="carbon-kpi-strip">
+                <article className="carbon-kpi-tile carbon-kpi-primary">
+                  <span className="eyebrow">TOTAL CONSOLIDADO · Tudo</span>
+                  <strong>
+                    <CountUpValue
+                      value={allTimeMetrics.totalSpent}
+                      format={brl}
+                    />
+                  </strong>
+                  <small>
+                    {allTimeMetrics.count}{" "}
+                    {allTimeMetrics.count === 1 ? "lançamento" : "lançamentos"}{" "}
+                    em {allTimeMetrics.activeMonthCount}{" "}
+                    {allTimeMetrics.activeMonthCount === 1 ? "mês" : "meses"}
+                  </small>
+                </article>
+
+                <article className="carbon-kpi-tile">
+                  <span className="eyebrow">
+                    MÊS ATUAL · {shortMonthLabel(allTimeMetrics.currentMonthKey)}
+                  </span>
+                  <strong>
+                    <CountUpValue
+                      value={allTimeMetrics.currentMonthTotal}
+                      format={brl}
+                    />
+                  </strong>
+                  {allTimeMetrics.momPercent !== null ? (
+                    <small
+                      className={
+                        allTimeMetrics.momPercent > 0
+                          ? "text-danger"
+                          : "text-good"
+                      }
+                    >
+                      {allTimeMetrics.momPercent >= 0 ? "↑ +" : "↓ "}
+                      {fmtDecimal(Math.abs(allTimeMetrics.momPercent), 1)}% vs.
+                      mês ant.
+                    </small>
+                  ) : (
+                    <small>Sem comparativo no mês anterior</small>
+                  )}
+                </article>
+
+                <article className="carbon-kpi-tile">
+                  <span className="eyebrow">MÉDIA MENSAL</span>
+                  <strong>
+                    {allTimeMetrics.averageMonthlySpend !== null ? (
+                      <CountUpValue
+                        value={allTimeMetrics.averageMonthlySpend}
+                        format={brl}
+                      />
+                    ) : (
+                      "—"
+                    )}
+                  </strong>
+                  <small className="carbon-kpi-lead">
+                    {allTimeTopControl ? (
+                      <>
+                        <i
+                          className="carbon-swatch"
+                          style={{
+                            backgroundColor:
+                              CONTROL_COLOR[allTimeTopControl.category],
+                          }}
+                        />
+                        Maior peso: {allTimeTopControl.label} (
+                        {Math.round(allTimeTopControl.percent)}%)
+                      </>
+                    ) : (
+                      "nos meses com registros"
+                    )}
+                  </small>
+                </article>
+              </div>
+            )
+          )}
 
           <ControlsShareCard
-            categoryList={metrics.categoryList}
-            totalSpent={metrics.totalSpent}
-            period={period}
+            categoryList={shareCategoryList}
+            totalSpent={shareTotalSpent}
+            scopeLabel={shareScopeLabel}
             onSelectCategory={onSelectCategory}
+          />
+
+          <ControlsStackedBarChart
+            series={evolutionMetrics.monthlySeries}
+            period={evolutionPeriod}
+            onChangePeriod={setEvolutionPeriod}
+            categoryList={evolutionMetrics.categoryList}
+            selectedMonth={isAllMonths ? null : selectedMonth}
+            onSelectMonth={setSelectedMonth}
           />
         </>
       )}

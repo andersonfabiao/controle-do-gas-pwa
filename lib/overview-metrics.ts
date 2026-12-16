@@ -53,6 +53,25 @@ export type CategoryBreakdownItem = {
   lastDate: string | null;
 };
 
+export type MonthConsolidatedMetrics = {
+  monthKey: string;
+  label: string;
+  previousMonthKey: string;
+  count: number;
+  totalSpent: number;
+  casaTotal: number;
+  carroTotal: number;
+  casaPercent: number;
+  carroPercent: number;
+  previousMonthTotal: number;
+  momDelta: number | null;
+  momPercent: number | null;
+  activeControlCount: number;
+  topControl: CategoryBreakdownItem | null;
+  byCategory: Record<ConsolidatedCategory, CategoryBreakdownItem>;
+  categoryList: CategoryBreakdownItem[];
+};
+
 export type ConsolidatedMetrics = {
   period: OverviewPeriodOption;
   count: number;
@@ -163,10 +182,27 @@ function escapeHtml(value: string): string {
     .replace(/"/g, "&quot;");
 }
 
-function getPreviousMonthKey(ym: string): string {
+export function shiftMonthKey(ym: string, deltaMonths: number): string {
   const [y, m] = ym.split("-").map(Number);
-  const d = new Date(y, m - 2, 1);
+  const d = new Date(y, m - 1 + deltaMonths, 1);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function getPreviousMonthKey(ym: string): string {
+  return shiftMonthKey(ym, -1);
+}
+
+export function getAvailableOverviewMonths(
+  items: ConsolidatedExpenseItem[],
+  referenceDate: string = getTodayIso(),
+): string[] {
+  const months = new Set<string>([referenceDate.slice(0, 7)]);
+  for (const item of items) {
+    if (YEAR_MONTH_RE.test(item.month)) {
+      months.add(item.month);
+    }
+  }
+  return Array.from(months).sort((a, b) => b.localeCompare(a));
 }
 
 export function buildConsolidatedExpenses(params: {
@@ -317,16 +353,11 @@ export function filterConsolidatedByPeriod(
   return items.filter((item) => item.month >= cutoffYm);
 }
 
-export function computeConsolidatedMetrics(
-  allItems: ConsolidatedExpenseItem[],
-  period: OverviewPeriodOption,
-  referenceDate: string = getTodayIso(),
-): ConsolidatedMetrics {
-  const filtered = filterConsolidatedByPeriod(allItems, period, referenceDate);
-  const currentMonthKey = referenceDate.slice(0, 7);
-  const prevMonthKey = getPreviousMonthKey(currentMonthKey);
-
-  const byCategory: Record<ConsolidatedCategory, CategoryBreakdownItem> = {
+function createEmptyByCategory(): Record<
+  ConsolidatedCategory,
+  CategoryBreakdownItem
+> {
+  return {
     gas: {
       category: "gas",
       group: "casa",
@@ -372,9 +403,120 @@ export function computeConsolidatedMetrics(
       percent: 0,
       lastDate: null,
     },
-    subscription: { category: "subscription", group: "casa", label: "Assinaturas", total: 0, count: 0, percent: 0, lastDate: null },
-    condo: { category: "condo", group: "casa", label: "Condomínio", total: 0, count: 0, percent: 0, lastDate: null },
+    subscription: {
+      category: "subscription",
+      group: "casa",
+      label: "Assinaturas",
+      total: 0,
+      count: 0,
+      percent: 0,
+      lastDate: null,
+    },
+    condo: {
+      category: "condo",
+      group: "casa",
+      label: "Condomínio",
+      total: 0,
+      count: 0,
+      percent: 0,
+      lastDate: null,
+    },
   };
+}
+
+export function computeMonthConsolidatedMetrics(
+  allItems: ConsolidatedExpenseItem[],
+  monthKey: string,
+): MonthConsolidatedMetrics {
+  const previousMonthKey = getPreviousMonthKey(monthKey);
+  const byCategory = createEmptyByCategory();
+
+  let count = 0;
+  let totalSpent = 0;
+  let casaTotal = 0;
+  let carroTotal = 0;
+  let previousMonthTotal = 0;
+
+  for (const item of allItems) {
+    if (item.month === monthKey) {
+      count += 1;
+      totalSpent += item.amount;
+      if (item.group === "casa") casaTotal += item.amount;
+      else carroTotal += item.amount;
+
+      const bucket = byCategory[item.category];
+      bucket.total += item.amount;
+      bucket.count += 1;
+      if (!bucket.lastDate || item.date > bucket.lastDate) {
+        bucket.lastDate = item.date;
+      }
+    } else if (item.month === previousMonthKey) {
+      previousMonthTotal += item.amount;
+    }
+  }
+
+  for (const cat of Object.keys(byCategory) as ConsolidatedCategory[]) {
+    byCategory[cat].percent =
+      totalSpent > 0 ? (byCategory[cat].total / totalSpent) * 100 : 0;
+  }
+
+  const categoryList = (
+    [
+      "gas",
+      "water",
+      "energy",
+      "car_fuel",
+      "car_maintenance",
+      "subscription",
+      "condo",
+    ] as ConsolidatedCategory[]
+  ).map((c) => byCategory[c]);
+
+  const activeControls = categoryList.filter((c) => c.total > 0);
+  const topControl =
+    activeControls.length > 0
+      ? activeControls.reduce((best, item) =>
+          item.total > best.total ? item : best,
+        )
+      : null;
+
+  const momDelta =
+    previousMonthTotal > 0 ? totalSpent - previousMonthTotal : null;
+  const momPercent =
+    previousMonthTotal > 0
+      ? ((totalSpent - previousMonthTotal) / previousMonthTotal) * 100
+      : null;
+
+  return {
+    monthKey,
+    label: shortMonthLabel(monthKey),
+    previousMonthKey,
+    count,
+    totalSpent,
+    casaTotal,
+    carroTotal,
+    casaPercent: totalSpent > 0 ? (casaTotal / totalSpent) * 100 : 0,
+    carroPercent: totalSpent > 0 ? (carroTotal / totalSpent) * 100 : 0,
+    previousMonthTotal,
+    momDelta,
+    momPercent,
+    activeControlCount: activeControls.length,
+    topControl,
+    byCategory,
+    categoryList,
+  };
+}
+
+export function computeConsolidatedMetrics(
+  allItems: ConsolidatedExpenseItem[],
+  period: OverviewPeriodOption,
+  referenceDate: string = getTodayIso(),
+): ConsolidatedMetrics {
+  const filtered = filterConsolidatedByPeriod(allItems, period, referenceDate);
+  const currentMonthKey = referenceDate.slice(0, 7);
+  const prevMonthKey = getPreviousMonthKey(currentMonthKey);
+
+  const byCategory = createEmptyByCategory();
 
   let totalSpent = 0;
   let casaTotal = 0;

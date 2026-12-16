@@ -30,6 +30,9 @@ import {
   buildConsolidatedPrintableReportHtml,
   buildConsolidatedReportCsv,
   computeConsolidatedMetrics,
+  computeMonthConsolidatedMetrics,
+  getAvailableOverviewMonths,
+  shiftMonthKey,
 } from "../lib/overview-metrics.ts";
 
 test("energy: computes kWh rate, MoM, YoY, unpaid alerts, ICS and reports", () => {
@@ -509,4 +512,91 @@ test("overview: consolidates Casa (gas, water, energy) and Carro (fuel, maintena
     "2026-12-15",
   );
   assert.match(html, /Relatório Consolidado — Casa \+ Carro/);
+});
+
+test("overview: computes month-scoped metrics, available months and month shifting", () => {
+  assert.equal(shiftMonthKey("2026-01", -1), "2025-12");
+  assert.equal(shiftMonthKey("2026-12", 1), "2027-01");
+  assert.equal(shiftMonthKey("2026-06", -2), "2026-04");
+
+  const expenses = buildConsolidatedExpenses({
+    gasEntries: [
+      { id: 1, date: "2026-11-10", price: 110, mode: "Pix", vendor: "Revenda" },
+    ],
+    waterEntries: [
+      {
+        id: 2,
+        date: "2026-12-05",
+        price: 30,
+        quantity: 3,
+        mode: "Pix",
+        vendor: "Indaiá",
+        category: "water",
+      },
+    ],
+    energyBills: [
+      {
+        id: 1,
+        month: "2026-12",
+        dueDate: "2026-12-10",
+        paid: true,
+        kwh: 200,
+        amount: 210,
+        tariffFlag: "verde",
+      },
+    ],
+    carFuels: [
+      {
+        id: 1,
+        date: "2026-12-08",
+        odometer: 51000,
+        fuelType: "gasolina",
+        liters: 40,
+        pricePerLiter: 6,
+        totalPrice: 240,
+        fullTank: true,
+        station: "Posto A",
+        mode: "Pix",
+      },
+    ],
+    carMaintenances: [
+      {
+        id: 1,
+        date: "2026-11-20",
+        category: "oleo",
+        title: "Troca de óleo",
+        cost: 410,
+        provider: "Oficina",
+        mode: "Pix",
+      },
+    ],
+  });
+
+  // Always includes reference month even if it has no expenses
+  const monthsWithJan = getAvailableOverviewMonths(expenses, "2027-01-02");
+  assert.deepEqual(monthsWithJan, ["2027-01", "2026-12", "2026-11"]);
+
+  // Current month (2026-12): water 30 + energy 210 + fuel 240 = 480; prev (2026-11) = 520
+  const dec = computeMonthConsolidatedMetrics(expenses, "2026-12");
+  assert.equal(dec.monthKey, "2026-12");
+  assert.equal(dec.previousMonthKey, "2026-11");
+  assert.equal(dec.count, 3);
+  assert.equal(dec.totalSpent, 480);
+  assert.equal(dec.casaTotal, 240);
+  assert.equal(dec.carroTotal, 240);
+  assert.equal(dec.previousMonthTotal, 520);
+  assert.equal(dec.momDelta, -40);
+  assert.ok(dec.momPercent !== null && Math.abs(dec.momPercent - (-40 / 520) * 100) < 0.001);
+  assert.equal(dec.activeControlCount, 3);
+  assert.equal(dec.topControl?.category, "car_fuel");
+  assert.equal(dec.byCategory.gas.total, 0);
+  assert.equal(dec.byCategory.car_fuel.percent, 50);
+
+  // Month with no expenses (2027-01) still compares against previous month (2026-12)
+  const jan = computeMonthConsolidatedMetrics(expenses, "2027-01");
+  assert.equal(jan.count, 0);
+  assert.equal(jan.totalSpent, 0);
+  assert.equal(jan.previousMonthTotal, 480);
+  assert.equal(jan.activeControlCount, 0);
+  assert.equal(jan.topControl, null);
 });

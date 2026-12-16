@@ -58,6 +58,27 @@ export const shortMonthLabel = (ym: string) => {
   return `${months[idx] ?? m}/${y.slice(2)}`;
 };
 
+export const fullMonthLabel = (ym: string) => {
+  if (!ym || !ym.includes("-")) return "";
+  const months = [
+    "Janeiro",
+    "Fevereiro",
+    "Março",
+    "Abril",
+    "Maio",
+    "Junho",
+    "Julho",
+    "Agosto",
+    "Setembro",
+    "Outubro",
+    "Novembro",
+    "Dezembro",
+  ];
+  const [y, m] = ym.split("-");
+  const idx = Number(m) - 1;
+  return `${months[idx] ?? m} ${y}`;
+};
+
 export const download = (name: string, text: string, type: string) => {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([text], { type }));

@@ -73,6 +73,7 @@ export type ControlIconName =
   | "subscription"
   | "receipt"
   | "chart"
+  | "chevron_left"
   | "chevron_right";
 
 export function useSlidingIndicator(
@@ -234,6 +235,13 @@ export function ControlIcon({
       <svg {...common} strokeLinecap="round" strokeLinejoin="round">
         <path d="M5 3.5h14v17l-2.3-1.5-2.3 1.5-2.4-1.5-2.4 1.5-2.3-1.5L5 20.5v-17Z" />
         <path d="M8.5 8.5h7M8.5 12h7M8.5 15.5h4" />
+      </svg>
+    );
+  }
+  if (name === "chevron_left") {
+    return (
+      <svg {...common} strokeLinecap="round" strokeLinejoin="round">
+        <path d="m15 18-6-6 6-6" />
       </svg>
     );
   }

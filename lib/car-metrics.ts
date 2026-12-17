@@ -28,10 +28,31 @@ export type CarFuelEntry = {
   liters: number;
   pricePerLiter: number;
   totalPrice: number;
+  discount?: number;
   fullTank: boolean;
   station: string;
   mode: string;
   notes?: string;
+};
+
+export type FuelPricingInput = {
+  grossTotal: number | null;
+  pumpPricePerLiter: number | null;
+  liters: number | null;
+  discount: number | null;
+  paidTotal: number | null;
+};
+
+export type FuelPricingResult = {
+  grossTotal: number;
+  pumpPricePerLiter: number;
+  liters: number;
+  discount: number;
+  paidTotal: number;
+  effectivePricePerLiter: number;
+  savingsPerLiter: number;
+  discountPercent: number;
+  valid: boolean;
 };
 
 export type CarMaintenanceEntry = {
@@ -312,6 +333,74 @@ export function normalizeCarProfile(raw: unknown): CarProfile {
   };
 }
 
+export function computeFuelPricing(input: FuelPricingInput): FuelPricingResult {
+  const pos = (v: number | null | undefined): number =>
+    typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0;
+
+  let gross = pos(input.grossTotal);
+  let pumpPrice = pos(input.pumpPricePerLiter);
+  let liters = pos(input.liters);
+  let discount = pos(input.discount);
+  let paid = pos(input.paidTotal);
+
+  if (!(gross > 0) && paid > 0 && discount > 0) {
+    gross = paid + discount;
+  }
+
+  if (gross > 0 && pumpPrice > 0 && !(liters > 0)) {
+    liters = gross / pumpPrice;
+  } else if (gross > 0 && liters > 0 && !(pumpPrice > 0)) {
+    pumpPrice = gross / liters;
+  } else if (pumpPrice > 0 && liters > 0 && !(gross > 0)) {
+    gross = pumpPrice * liters;
+  } else if (!(gross > 0) && paid > 0 && liters > 0) {
+    gross = paid + discount;
+    pumpPrice = gross / liters;
+  }
+
+  if (gross > 0) {
+    if (discount > 0 && !(paid > 0)) {
+      paid = gross - discount;
+    } else if (paid > 0 && !(discount > 0)) {
+      discount = paid < gross ? gross - paid : 0;
+    } else if (discount > 0 && paid > 0) {
+      paid = gross - discount;
+    } else {
+      paid = gross;
+      discount = 0;
+    }
+  }
+
+  const effectivePricePerLiter =
+    paid > 0 && liters > 0 ? paid / liters : 0;
+  const savingsPerLiter =
+    pumpPrice > effectivePricePerLiter && effectivePricePerLiter > 0
+      ? pumpPrice - effectivePricePerLiter
+      : 0;
+  const discountPercent =
+    gross > 0 && discount > 0 ? (discount / gross) * 100 : 0;
+
+  const valid =
+    gross > 0 &&
+    paid > 0 &&
+    liters > 0 &&
+    effectivePricePerLiter > 0 &&
+    discount >= 0 &&
+    discount < gross;
+
+  return {
+    grossTotal: gross,
+    pumpPricePerLiter: pumpPrice,
+    liters,
+    discount,
+    paidTotal: paid,
+    effectivePricePerLiter,
+    savingsPerLiter,
+    discountPercent,
+    valid,
+  };
+}
+
 export function sanitizeAndSortCarFuels(fuels: CarFuelEntry[]): CarFuelEntry[] {
   return fuels
     .filter(
@@ -332,6 +421,12 @@ export function sanitizeAndSortCarFuels(fuels: CarFuelEntry[]): CarFuelEntry[] {
         f.pricePerLiter > 0
           ? f.pricePerLiter
           : f.totalPrice / f.liters;
+      const discount =
+        typeof f.discount === "number" &&
+        Number.isFinite(f.discount) &&
+        f.discount > 0
+          ? Number(f.discount.toFixed(2))
+          : undefined;
       return {
         ...f,
         odometer:
@@ -341,6 +436,7 @@ export function sanitizeAndSortCarFuels(fuels: CarFuelEntry[]): CarFuelEntry[] {
             ? Math.round(f.odometer)
             : 0,
         pricePerLiter,
+        ...(discount !== undefined ? { discount } : {}),
         fuelType:
           f.fuelType && f.fuelType in FUEL_TYPE_LABELS
             ? f.fuelType
@@ -1004,7 +1100,7 @@ export function buildCarReportCsv(
 
   lines.push("ABASTECIMENTOS NO PERÍODO");
   lines.push(
-    "Data;Odômetro (km);Combustível;Litros;R$/L;Total (R$);Tanque cheio;Posto;Pagamento;Observações",
+    "Data;Odômetro (km);Combustível;Litros;R$/L;Desconto (R$);Total pago (R$);Tanque cheio;Posto;Pagamento;Observações",
   );
   for (const f of [...fSorted].reverse()) {
     lines.push(
@@ -1014,6 +1110,7 @@ export function buildCarReportCsv(
         FUEL_TYPE_LABELS[f.fuelType],
         f.liters.toFixed(2).replace(".", ","),
         f.pricePerLiter.toFixed(3).replace(".", ","),
+        (f.discount ?? 0).toFixed(2).replace(".", ","),
         f.totalPrice.toFixed(2).replace(".", ","),
         f.fullTank ? "Sim" : "Parcial",
         escapeCsvCell(f.station || ""),

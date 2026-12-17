@@ -5311,3 +5311,63 @@ nav button.selected .nav-icon {
     animation: none;
   }
 }
+
+/* Fuel discount fields & effective price summary */
+.fuel-discount-box {
+  padding: 12px 16px 14px;
+  border-bottom: 0.5px solid var(--divider);
+  display: grid;
+  gap: 10px;
+}
+.fuel-discount-box .form-row-2 {
+  padding: 0;
+  border-bottom: 0;
+}
+.modal .form-row-3 {
+  padding: 0;
+  border-bottom: 0;
+}
+.fuel-discount-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--green) 10%, var(--chips-bg));
+  border: 1px solid color-mix(in srgb, var(--green) 28%, var(--divider));
+}
+.fuel-discount-summary > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.fuel-discount-summary span {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--label-2);
+}
+.fuel-discount-summary strong {
+  font-family: "IBM Plex Mono", "Courier New", monospace;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--label);
+}
+.fuel-discount-summary small {
+  font-size: 11px;
+  color: var(--label-2);
+  line-height: 1.25;
+}
+@media (max-width: 520px) {
+  .fuel-discount-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .fuel-discount-summary > div:last-child {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 8px;
+    padding-top: 6px;
+    border-top: 1px solid color-mix(in srgb, var(--green) 20%, transparent);
+  }
+}

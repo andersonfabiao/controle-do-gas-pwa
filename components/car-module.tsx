@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   computeCarFuelMetrics,
   computeCarMaintenanceMetrics,
   computeCurrentOdometer,
+  computeFuelPricing,
   evaluateCarMaintenanceReminders,
   filterCarItemsByPeriod,
   FUEL_TYPE_LABELS,
@@ -481,6 +482,241 @@ export function CarAdd({
   );
 }
 
+function parsePositiveDecimal(raw: string): number | null {
+  const cleaned = raw.trim().replace(",", ".");
+  if (!cleaned) return null;
+  const n = Number(cleaned);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function fmtInputDecimal(n: number, digits = 2): string {
+  return n.toFixed(digits).replace(".", ",");
+}
+
+type PumpField = "gross" | "price" | "liters";
+
+function useFuelPricingFields(initial?: {
+  grossTotal?: number;
+  pumpPrice?: number;
+  liters?: number;
+  discount?: number;
+  paidTotal?: number;
+}) {
+  const [grossTotal, setGrossTotal] = useState(
+    initial?.grossTotal && initial.grossTotal > 0
+      ? fmtInputDecimal(initial.grossTotal, 2)
+      : "",
+  );
+  const [pumpPrice, setPumpPrice] = useState(
+    initial?.pumpPrice && initial.pumpPrice > 0
+      ? fmtInputDecimal(initial.pumpPrice, 3)
+      : "",
+  );
+  const [liters, setLiters] = useState(
+    initial?.liters && initial.liters > 0
+      ? fmtInputDecimal(initial.liters, 2)
+      : "",
+  );
+  const [discount, setDiscount] = useState(
+    initial?.discount && initial.discount > 0
+      ? fmtInputDecimal(initial.discount, 2)
+      : "",
+  );
+  const [paidTotal, setPaidTotal] = useState(
+    initial?.discount && initial.discount > 0 && initial?.paidTotal
+      ? fmtInputDecimal(initial.paidTotal, 2)
+      : "",
+  );
+
+  const pumpOrderRef = useRef<PumpField[]>(
+    initial?.grossTotal && initial?.liters ? ["gross", "liters"] : [],
+  );
+  const discountAnchorRef = useRef<"discount" | "paid">("discount");
+
+  const recordPumpEdit = (field: PumpField) => {
+    pumpOrderRef.current = [
+      field,
+      ...pumpOrderRef.current.filter((f) => f !== field),
+    ].slice(0, 2);
+  };
+
+  const syncDiscountWithGross = (
+    newGross: number | null,
+    curDiscount: string,
+    curPaid: string,
+  ) => {
+    if (!newGross || newGross <= 0) return;
+    if (discountAnchorRef.current === "discount") {
+      const d = parsePositiveDecimal(curDiscount);
+      if (d !== null && d < newGross) {
+        setPaidTotal(fmtInputDecimal(newGross - d, 2));
+      } else if (d === null) {
+        setPaidTotal("");
+      }
+    } else {
+      const pt = parsePositiveDecimal(curPaid);
+      if (pt !== null && pt < newGross) {
+        setDiscount(fmtInputDecimal(newGross - pt, 2));
+      } else if (pt !== null) {
+        setDiscount("");
+      }
+    }
+  };
+
+  const handleGrossChange = (val: string) => {
+    setGrossTotal(val);
+    recordPumpEdit("gross");
+    const g = parsePositiveDecimal(val);
+    const p = parsePositiveDecimal(pumpPrice);
+    const l = parsePositiveDecimal(liters);
+    const other = pumpOrderRef.current[1];
+
+    if (g !== null) {
+      if ((other === "liters" || (p === null && l !== null)) && l !== null) {
+        setPumpPrice(fmtInputDecimal(g / l, 3));
+      } else if (p !== null) {
+        setLiters(fmtInputDecimal(g / p, 2));
+      }
+    }
+    syncDiscountWithGross(g, discount, paidTotal);
+  };
+
+  const handlePumpPriceChange = (val: string) => {
+    setPumpPrice(val);
+    recordPumpEdit("price");
+    const p = parsePositiveDecimal(val);
+    const g = parsePositiveDecimal(grossTotal);
+    const l = parsePositiveDecimal(liters);
+    const other = pumpOrderRef.current[1];
+
+    if (p !== null) {
+      if ((other === "liters" || (g === null && l !== null)) && l !== null) {
+        const newG = p * l;
+        setGrossTotal(fmtInputDecimal(newG, 2));
+        syncDiscountWithGross(newG, discount, paidTotal);
+      } else if (g !== null) {
+        setLiters(fmtInputDecimal(g / p, 2));
+      }
+    }
+  };
+
+  const handleLitersChange = (val: string) => {
+    setLiters(val);
+    recordPumpEdit("liters");
+    const l = parsePositiveDecimal(val);
+    const g = parsePositiveDecimal(grossTotal);
+    const p = parsePositiveDecimal(pumpPrice);
+    const other = pumpOrderRef.current[1];
+
+    if (l !== null) {
+      if ((other === "gross" || (p === null && g !== null)) && g !== null) {
+        setPumpPrice(fmtInputDecimal(g / l, 3));
+      } else if (p !== null) {
+        const newG = l * p;
+        setGrossTotal(fmtInputDecimal(newG, 2));
+        syncDiscountWithGross(newG, discount, paidTotal);
+      }
+    }
+  };
+
+  const handleDiscountChange = (val: string) => {
+    setDiscount(val);
+    discountAnchorRef.current = "discount";
+    const d = parsePositiveDecimal(val);
+    const g = parsePositiveDecimal(grossTotal);
+    const pt = parsePositiveDecimal(paidTotal);
+    const p = parsePositiveDecimal(pumpPrice);
+
+    if (!val.trim()) {
+      setPaidTotal("");
+      return;
+    }
+    if (d !== null && g !== null) {
+      if (d < g) {
+        setPaidTotal(fmtInputDecimal(g - d, 2));
+      } else {
+        setPaidTotal("");
+      }
+    } else if (d !== null && g === null && pt !== null) {
+      const newG = pt + d;
+      setGrossTotal(fmtInputDecimal(newG, 2));
+      if (p !== null) {
+        setLiters(fmtInputDecimal(newG / p, 2));
+      }
+    }
+  };
+
+  const handlePaidTotalChange = (val: string) => {
+    setPaidTotal(val);
+    discountAnchorRef.current = "paid";
+    const pt = parsePositiveDecimal(val);
+    const g = parsePositiveDecimal(grossTotal);
+    const d = parsePositiveDecimal(discount);
+    const p = parsePositiveDecimal(pumpPrice);
+
+    if (!val.trim()) {
+      setDiscount("");
+      return;
+    }
+    if (pt !== null && g !== null) {
+      const diff = g - pt;
+      setDiscount(diff > 0.004 ? fmtInputDecimal(diff, 2) : "");
+    } else if (pt !== null && g === null && d !== null) {
+      const newG = pt + d;
+      setGrossTotal(fmtInputDecimal(newG, 2));
+      if (p !== null) {
+        setLiters(fmtInputDecimal(newG / p, 2));
+      }
+    }
+  };
+
+  const reset = () => {
+    setGrossTotal("");
+    setPumpPrice("");
+    setLiters("");
+    setDiscount("");
+    setPaidTotal("");
+    pumpOrderRef.current = [];
+    discountAnchorRef.current = "discount";
+  };
+
+  const pricing = useMemo(
+    () =>
+      computeFuelPricing({
+        grossTotal: parsePositiveDecimal(grossTotal),
+        pumpPricePerLiter: parsePositiveDecimal(pumpPrice),
+        liters: parsePositiveDecimal(liters),
+        discount: parsePositiveDecimal(discount),
+        paidTotal: parsePositiveDecimal(paidTotal),
+      }),
+    [grossTotal, pumpPrice, liters, discount, paidTotal],
+  );
+
+  const discountError =
+    (parsePositiveDecimal(discount) !== null &&
+      pricing.grossTotal > 0 &&
+      (parsePositiveDecimal(discount) ?? 0) >= pricing.grossTotal) ||
+    (parsePositiveDecimal(paidTotal) !== null &&
+      pricing.grossTotal > 0 &&
+      (parsePositiveDecimal(paidTotal) ?? 0) > pricing.grossTotal);
+
+  return {
+    grossTotal,
+    pumpPrice,
+    liters,
+    discount,
+    paidTotal,
+    pricing,
+    discountError,
+    handleGrossChange,
+    handlePumpPriceChange,
+    handleLitersChange,
+    handleDiscountChange,
+    handlePaidTotalChange,
+    reset,
+  };
+}
+
 function CarFuelForm({
   fuels,
   profile,
@@ -512,78 +748,40 @@ function CarFuelForm({
   const [date, setDate] = useState(getTodayIso());
   const [odometer, setOdometer] = useState("");
   const [fuelType, setFuelType] = useState<FuelType>(profile.defaultFuel);
-  const [totalPrice, setTotalPrice] = useState("");
-  const [pricePerLiter, setPricePerLiter] = useState("");
-  const [liters, setLiters] = useState("");
+  const {
+    grossTotal,
+    pumpPrice,
+    liters,
+    discount,
+    paidTotal,
+    pricing,
+    discountError,
+    handleGrossChange,
+    handlePumpPriceChange,
+    handleLitersChange,
+    handleDiscountChange,
+    handlePaidTotalChange,
+    reset: resetPricing,
+  } = useFuelPricingFields();
   const [fullTank, setFullTank] = useState(true);
   const [station, setStation] = useState(recentStations[0] ?? "");
   const [payMode, setPayMode] = useState(MODES[0]);
   const [notes, setNotes] = useState("");
-
-  const handleTotalChange = (val: string) => {
-    setTotalPrice(val);
-    const t = Number(val.replace(",", "."));
-    const p = Number(pricePerLiter.replace(",", "."));
-    if (t > 0 && p > 0) {
-      setLiters((t / p).toFixed(2).replace(".", ","));
-    }
-  };
-
-  const handlePricePerLiterChange = (val: string) => {
-    setPricePerLiter(val);
-    const p = Number(val.replace(",", "."));
-    const t = Number(totalPrice.replace(",", "."));
-    const l = Number(liters.replace(",", "."));
-    if (p > 0 && t > 0) {
-      setLiters((t / p).toFixed(2).replace(".", ","));
-    } else if (p > 0 && l > 0) {
-      setTotalPrice((p * l).toFixed(2).replace(".", ","));
-    }
-  };
-
-  const handleLitersChange = (val: string) => {
-    setLiters(val);
-    const l = Number(val.replace(",", "."));
-    const p = Number(pricePerLiter.replace(",", "."));
-    const t = Number(totalPrice.replace(",", "."));
-    if (l > 0 && p > 0) {
-      setTotalPrice((l * p).toFixed(2).replace(".", ","));
-    } else if (l > 0 && t > 0) {
-      setPricePerLiter((t / l).toFixed(3).replace(".", ","));
-    }
-  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isValidIsoDate(date)) {
       return notify("Data inválida.", true);
     }
-    const parsedTotal = Number(totalPrice.replace(",", "."));
-    const parsedLiters = Number(liters.replace(",", "."));
-    const parsedPpl = Number(pricePerLiter.replace(",", "."));
-
-    const finalTotal =
-      parsedTotal > 0
-        ? parsedTotal
-        : parsedLiters > 0 && parsedPpl > 0
-          ? parsedLiters * parsedPpl
-          : 0;
-    const finalLiters =
-      parsedLiters > 0
-        ? parsedLiters
-        : finalTotal > 0 && parsedPpl > 0
-          ? finalTotal / parsedPpl
-          : 0;
-    const finalPpl =
-      parsedPpl > 0
-        ? parsedPpl
-        : finalTotal > 0 && finalLiters > 0
-          ? finalTotal / finalLiters
-          : 0;
-
-    if (!(finalTotal > 0) || !(finalLiters > 0)) {
+    if (discountError) {
       return notify(
-        "Informe pelo menos dois campos entre valor total, R$/L e litros.",
+        "O desconto deve ser menor que o valor na bomba.",
+        true,
+      );
+    }
+    if (!pricing.valid) {
+      return notify(
+        "Informe pelo menos dois campos entre valor na bomba, R$/L e litros.",
         true,
       );
     }
@@ -596,18 +794,19 @@ function CarFuelForm({
       date,
       odometer: Number.isFinite(parsedOdo) && parsedOdo > 0 ? parsedOdo : 0,
       fuelType,
-      liters: Number(finalLiters.toFixed(3)),
-      pricePerLiter: Number(finalPpl.toFixed(3)),
-      totalPrice: Number(finalTotal.toFixed(2)),
+      liters: Number(pricing.liters.toFixed(3)),
+      pricePerLiter: Number(pricing.effectivePricePerLiter.toFixed(3)),
+      totalPrice: Number(pricing.paidTotal.toFixed(2)),
+      ...(pricing.discount > 0
+        ? { discount: Number(pricing.discount.toFixed(2)) }
+        : {}),
       fullTank,
       station: station.trim(),
       mode: payMode,
       notes: notes.trim() || undefined,
     } satisfies CarFuelEntry);
 
-    setTotalPrice("");
-    setLiters("");
-    setPricePerLiter("");
+    resetPricing();
     setOdometer("");
     setNotes("");
     await refresh();
@@ -655,23 +854,23 @@ function CarFuelForm({
 
       <div className="form-row-3">
         <label>
-          Total (R$)
+          Valor na bomba (R$)
           <input
             type="text"
             inputMode="decimal"
-            placeholder="Ex.: 220,00"
-            value={totalPrice}
-            onChange={(e) => handleTotalChange(e.target.value)}
+            placeholder="Ex.: 150,00"
+            value={grossTotal}
+            onChange={(e) => handleGrossChange(e.target.value)}
           />
         </label>
         <label>
-          Preço / {unitLabel}
+          Preço / {unitLabel} (bomba)
           <input
             type="text"
             inputMode="decimal"
-            placeholder="Ex.: 5,89"
-            value={pricePerLiter}
-            onChange={(e) => handlePricePerLiterChange(e.target.value)}
+            placeholder="Ex.: 6,47"
+            value={pumpPrice}
+            onChange={(e) => handlePumpPriceChange(e.target.value)}
           />
         </label>
         <label>
@@ -684,6 +883,67 @@ function CarFuelForm({
             onChange={(e) => handleLitersChange(e.target.value)}
           />
         </label>
+      </div>
+
+      <div className="fuel-discount-box">
+        <div className="form-row-2">
+          <label>
+            Desconto app / cupom (R$)
+            <input
+              type="text"
+              inputMode="decimal"
+              placeholder="Opcional · Ex.: 6,96"
+              value={discount}
+              onChange={(e) => handleDiscountChange(e.target.value)}
+            />
+          </label>
+          <label>
+            Total pago (R$)
+            <input
+              type="text"
+              inputMode="decimal"
+              placeholder={
+                pricing.grossTotal > 0
+                  ? fmtInputDecimal(pricing.grossTotal, 2)
+                  : "Auto"
+              }
+              value={paidTotal}
+              onChange={(e) => handlePaidTotalChange(e.target.value)}
+            />
+          </label>
+        </div>
+
+        {discountError ? (
+          <small className="field-hint text-danger">
+            O desconto precisa ser menor que o valor na bomba.
+          </small>
+        ) : pricing.discount > 0 && pricing.valid ? (
+          <div className="fuel-discount-summary" role="status">
+            <div>
+              <span>Total pago</span>
+              <strong>{brl(pricing.paidTotal)}</strong>
+            </div>
+            <div>
+              <span>Preço real / {unitLabel}</span>
+              <strong>{brl(pricing.effectivePricePerLiter)}</strong>
+              <small>
+                bomba {brl(pricing.pumpPricePerLiter)}
+                {pricing.savingsPerLiter > 0
+                  ? ` (-${brl(pricing.savingsPerLiter)}/${unitLabel})`
+                  : ""}
+              </small>
+            </div>
+            <div>
+              <span>Economia</span>
+              <strong className="text-good">-{brl(pricing.discount)}</strong>
+              <small>-{fmtDecimal(pricing.discountPercent, 1)}%</small>
+            </div>
+          </div>
+        ) : (
+          <small className="field-hint">
+            Preencha quaisquer 2 campos da bomba que o 3º é calculado automaticamente. Se houve desconto (Shell Box, Abastece Aí etc.), informe o desconto ou o total pago.
+          </small>
+        )}
       </div>
 
       <fieldset>
@@ -1125,6 +1385,11 @@ export function CarHistory({
                     <span className="status-pill">
                       {entry.item.fullTank ? "Tanque cheio" : "Parcial"}
                     </span>
+                    {entry.item.discount && entry.item.discount > 0 && (
+                      <span className="status-pill status-paid">
+                        Desc. {brl(entry.item.discount)}
+                      </span>
+                    )}
                   </div>
                   <span>
                     {brDate(entry.item.date)}
@@ -1133,6 +1398,7 @@ export function CarHistory({
                       ? ` · ${fmtInt(entry.item.odometer)} km`
                       : ""}
                     {entry.item.station ? ` · ${entry.item.station}` : ""}
+                    {entry.item.mode ? ` · ${entry.item.mode}` : ""}
                   </span>
                   {entry.item.notes && (
                     <small className="row-notes">{entry.item.notes}</small>
@@ -1249,16 +1515,42 @@ function EditFuelModal({
   notify: (s: string, e?: boolean) => void;
   done: (msg: string) => void;
 }) {
+  const initialDiscount =
+    typeof fuel.discount === "number" && fuel.discount > 0 ? fuel.discount : 0;
+  const initialGross = fuel.totalPrice + initialDiscount;
+  const initialPumpPrice =
+    fuel.liters > 0 ? initialGross / fuel.liters : fuel.pricePerLiter;
+
   const [date, setDate] = useState(fuel.date);
   const [odometer, setOdometer] = useState(
     fuel.odometer ? String(fuel.odometer) : "",
   );
   const [fuelType, setFuelType] = useState<FuelType>(fuel.fuelType);
-  const [totalPrice, setTotalPrice] = useState(String(fuel.totalPrice));
-  const [liters, setLiters] = useState(String(fuel.liters));
+  const {
+    grossTotal,
+    pumpPrice,
+    liters,
+    discount,
+    paidTotal,
+    pricing,
+    discountError,
+    handleGrossChange,
+    handlePumpPriceChange,
+    handleLitersChange,
+    handleDiscountChange,
+    handlePaidTotalChange,
+  } = useFuelPricingFields({
+    grossTotal: initialGross,
+    pumpPrice: initialPumpPrice,
+    liters: fuel.liters,
+    discount: initialDiscount,
+    paidTotal: fuel.totalPrice,
+  });
   const [fullTank, setFullTank] = useState(fuel.fullTank);
   const [station, setStation] = useState(fuel.station);
+  const [payMode, setPayMode] = useState(fuel.mode || "");
   const [notes, setNotes] = useState(fuel.notes || "");
+  const unitLabel = FUEL_UNIT_LABELS[fuelType];
 
   return (
     <div className="modal">
@@ -1293,26 +1585,81 @@ function EditFuelModal({
             labels={FUEL_TYPE_LABELS}
           />
         </fieldset>
-        <div className="form-row-2">
+        <div className="form-row-3">
           <label>
-            Total (R$)
+            Valor bomba (R$)
             <input
               type="text"
               inputMode="decimal"
-              value={totalPrice}
-              onChange={(e) => setTotalPrice(e.target.value)}
+              value={grossTotal}
+              onChange={(e) => handleGrossChange(e.target.value)}
             />
           </label>
           <label>
-            Litros
+            Preço / {unitLabel}
+            <input
+              type="text"
+              inputMode="decimal"
+              value={pumpPrice}
+              onChange={(e) => handlePumpPriceChange(e.target.value)}
+            />
+          </label>
+          <label>
+            Qtd ({unitLabel})
             <input
               type="text"
               inputMode="decimal"
               value={liters}
-              onChange={(e) => setLiters(e.target.value)}
+              onChange={(e) => handleLitersChange(e.target.value)}
             />
           </label>
         </div>
+        <div className="form-row-2">
+          <label>
+            Desconto (R$)
+            <input
+              type="text"
+              inputMode="decimal"
+              placeholder="Opcional"
+              value={discount}
+              onChange={(e) => handleDiscountChange(e.target.value)}
+            />
+          </label>
+          <label>
+            Total pago (R$)
+            <input
+              type="text"
+              inputMode="decimal"
+              placeholder={
+                pricing.grossTotal > 0
+                  ? fmtInputDecimal(pricing.grossTotal, 2)
+                  : "Auto"
+              }
+              value={paidTotal}
+              onChange={(e) => handlePaidTotalChange(e.target.value)}
+            />
+          </label>
+        </div>
+        {discountError ? (
+          <small className="field-hint text-danger">
+            O desconto precisa ser menor que o valor na bomba.
+          </small>
+        ) : pricing.discount > 0 && pricing.valid ? (
+          <div className="fuel-discount-summary" role="status">
+            <div>
+              <span>Total pago</span>
+              <strong>{brl(pricing.paidTotal)}</strong>
+            </div>
+            <div>
+              <span>Preço real / {unitLabel}</span>
+              <strong>{brl(pricing.effectivePricePerLiter)}</strong>
+            </div>
+            <div>
+              <span>Economia</span>
+              <strong className="text-good">-{brl(pricing.discount)}</strong>
+            </div>
+          </div>
+        ) : null}
         <fieldset>
           <legend>Tanque</legend>
           <Chips
@@ -1327,6 +1674,15 @@ function EditFuelModal({
           Posto
           <input value={station} onChange={(e) => setStation(e.target.value)} />
         </label>
+        <fieldset>
+          <legend>Forma de pagamento</legend>
+          <Chips
+            variant="grid"
+            values={MODES}
+            value={payMode}
+            onChange={(v) => setPayMode(payMode === v ? "" : v)}
+          />
+        </fieldset>
         <label>
           Observações
           <textarea
@@ -1357,23 +1713,34 @@ function EditFuelModal({
             type="button"
             className="primary"
             onClick={async () => {
-              const t = Number(totalPrice.replace(",", "."));
-              const l = Number(liters.replace(",", "."));
-              if (!isValidIsoDate(date) || !(t > 0) || !(l > 0)) {
+              if (discountError) {
+                return notify(
+                  "O desconto deve ser menor que o valor na bomba.",
+                  true,
+                );
+              }
+              if (!isValidIsoDate(date) || !pricing.valid) {
                 return notify("Verifique data, valor e litros.", true);
               }
-              await db.put("carFuels", {
+              const nextFuel: CarFuelEntry = {
                 ...fuel,
                 date,
                 odometer: Math.round(Number(odometer.replace(/\D/g, "")) || 0),
                 fuelType,
-                totalPrice: Number(t.toFixed(2)),
-                liters: Number(l.toFixed(3)),
-                pricePerLiter: Number((t / l).toFixed(3)),
+                totalPrice: Number(pricing.paidTotal.toFixed(2)),
+                liters: Number(pricing.liters.toFixed(3)),
+                pricePerLiter: Number(pricing.effectivePricePerLiter.toFixed(3)),
                 fullTank,
                 station: station.trim(),
+                mode: payMode,
                 notes: notes.trim() || undefined,
-              });
+              };
+              if (pricing.discount > 0) {
+                nextFuel.discount = Number(pricing.discount.toFixed(2));
+              } else {
+                delete nextFuel.discount;
+              }
+              await db.put("carFuels", nextFuel);
               done("Abastecimento atualizado.");
             }}
           >

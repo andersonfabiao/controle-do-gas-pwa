@@ -22,6 +22,7 @@ import {
   computeCarMaintenanceMetrics,
   computeCurrentOdometer,
   computeFuelConsumptionSegments,
+  computeFuelPricing,
   DEFAULT_CAR_PROFILE,
   evaluateCarMaintenanceReminders,
 } from "../lib/car-metrics.ts";
@@ -457,6 +458,56 @@ test("car: computes full-tank + partial km/L segments, ethanol vs gasoline, stat
   );
   assert.equal(warrantyMetrics.count, 3);
   assert.equal(warrantyMetrics.totalSpent, 1520);
+});
+
+test("car: computes fuel pricing with app discount, paid total, liters and effective R$/L", () => {
+  // Shell Box example: R$ 150 at R$ 6.47/L with R$ 6.96 discount => R$ 143.04 paid, ~23.184L, ~R$ 6.17/L
+  const byDiscount = computeFuelPricing({
+    grossTotal: 150,
+    pumpPricePerLiter: 6.47,
+    liters: null,
+    discount: 6.96,
+    paidTotal: null,
+  });
+  assert.equal(byDiscount.valid, true);
+  assert.equal(Number(byDiscount.paidTotal.toFixed(2)), 143.04);
+  assert.equal(Number(byDiscount.liters.toFixed(2)), 23.18);
+  assert.equal(Number(byDiscount.effectivePricePerLiter.toFixed(2)), 6.17);
+  assert.equal(Number(byDiscount.savingsPerLiter.toFixed(2)), 0.3);
+
+  // Same scenario entering Total Pago (143.04) instead of typing the discount value
+  const byPaidTotal = computeFuelPricing({
+    grossTotal: 150,
+    pumpPricePerLiter: 6.47,
+    liters: null,
+    discount: null,
+    paidTotal: 143.04,
+  });
+  assert.equal(byPaidTotal.valid, true);
+  assert.equal(Number(byPaidTotal.discount.toFixed(2)), 6.96);
+  assert.equal(Number(byPaidTotal.effectivePricePerLiter.toFixed(2)), 6.17);
+
+  // Derives gross total and pump price from paidTotal + discount + liters
+  const fromPaidAndDiscount = computeFuelPricing({
+    grossTotal: null,
+    pumpPricePerLiter: null,
+    liters: 23.184,
+    discount: 6.96,
+    paidTotal: 143.04,
+  });
+  assert.equal(fromPaidAndDiscount.valid, true);
+  assert.equal(Number(fromPaidAndDiscount.grossTotal.toFixed(2)), 150);
+  assert.equal(Number(fromPaidAndDiscount.pumpPricePerLiter.toFixed(2)), 6.47);
+
+  // Rejects discount >= grossTotal
+  const invalid = computeFuelPricing({
+    grossTotal: 150,
+    pumpPricePerLiter: 6.47,
+    liters: null,
+    discount: 150,
+    paidTotal: null,
+  });
+  assert.equal(invalid.valid, false);
 });
 
 test("overview: consolidates Casa (gas, water, energy) and Carro (fuel, maintenance)", () => {

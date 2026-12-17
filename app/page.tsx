@@ -89,7 +89,6 @@ import { CondoExpensesModule } from "@/components/condo-expenses-module";
 import { AppStatus } from "@/components/app-status";
 import { Settings } from "@/components/settings-module";
 import { parseBackupDocument } from "@/lib/backup-validation";
-import { normalizeMonthlyBudgets, type MonthlyBudgets } from "@/lib/monthly-budget";
 import {
   BASE_PATH,
   brDate,
@@ -366,7 +365,6 @@ export default function Home() {
   const [fixedItems, setFixedItems] = useState<FixedItem[]>([]);
   const [fixedPayments, setFixedPayments] = useState<FixedPayment[]>([]);
   const [condoBills, setCondoBills] = useState<CondoBill[]>([]);
-  const [monthlyBudgets, setMonthlyBudgets] = useState<MonthlyBudgets>({});
   const [theme, setTheme] = useState<Theme>("auto");
   const [reminder, setReminder] = useState<ReminderSettings>(DEFAULT_REMINDER);
   const [waterReminder, setWaterReminder] = useState<ReminderSettings>(
@@ -445,8 +443,6 @@ export default function Home() {
           setTheme(savedTheme);
         }
         const savedCategory = s.find((x) => x.key === "category")?.value;
-        const savedBudgets = s.find((x) => x.key === "monthlyBudgets")?.value;
-        setMonthlyBudgets(normalizeMonthlyBudgets(savedBudgets));
         if (
           savedCategory === "overview" ||
           savedCategory === "gas" ||
@@ -961,12 +957,6 @@ export default function Home() {
     await db.put("settings", { key: "carProfile", value: next });
   };
 
-  const saveMonthlyBudgets = async (next: MonthlyBudgets) => {
-    const normalized = normalizeMonthlyBudgets(next);
-    setMonthlyBudgets(normalized);
-    await db.put("settings", { key: "monthlyBudgets", value: normalized });
-  };
-
   const toggleEnergyBillPaid = async (bill: EnergyBill) => {
     const nextPaid = !bill.paid;
     await db.put("energyBills", {
@@ -1261,7 +1251,6 @@ export default function Home() {
             energyProfile,
             carReminder,
             carProfile,
-            monthlyBudgets,
           },
         },
         null,
@@ -1340,7 +1329,6 @@ export default function Home() {
           carProfile: restoredCarProfile,
           energyReminder: restoredEnergyReminder,
           carReminder: restoredCarReminder,
-          monthlyBudgets: normalizeMonthlyBudgets(data.settings.monthlyBudgets),
         },
         {
           energyBills: importedEnergy,
@@ -1386,7 +1374,6 @@ export default function Home() {
       setWaterSwaps(restoredSwaps);
       setEnergyProfile(restoredEnergyProfile);
       setCarProfile(restoredCarProfile);
-      setMonthlyBudgets(normalizeMonthlyBudgets(data.settings.monthlyBudgets));
       setEnergyReminder(restoredEnergyReminder);
       setCarReminder(restoredCarReminder);
       await refresh();
@@ -1620,8 +1607,6 @@ export default function Home() {
             <OverviewDashboard
               expenses={consolidatedExpenses}
               alerts={overviewAlerts}
-              budgets={monthlyBudgets}
-              onSaveBudgets={saveMonthlyBudgets}
               onSelectCategory={selectCategory}
               onQuickAdd={openQuickAdd}
             />

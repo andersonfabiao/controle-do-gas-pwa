@@ -34,5 +34,3 @@ Instale o Chromium do Playwright uma vez e execute os fluxos responsivos:
 npx playwright install chromium
 npm run test:e2e
 ```
-
-A Visao Geral permite configurar limites mensais por categoria. Esses limites sao salvos no aparelho e incluidos no backup JSON. O aplicativo tambem informa quando esta offline e quando uma nova versao esta pronta para atualizar.

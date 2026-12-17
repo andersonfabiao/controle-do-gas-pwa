@@ -34,16 +34,6 @@ test("shows settings controls without horizontal overflow", async ({ page }) => 
   expect(dimensions.document).toBeLessThanOrEqual(dimensions.viewport + 1);
 });
 
-test("saves monthly limits and restores them after reload", async ({ page }) => {
-  await page.getByRole("button", { name: "Definir limites" }).click();
-  await page.locator(".monthly-budget-form input").first().fill("500");
-  await page.getByRole("button", { name: "Salvar limites" }).click();
-  await expect(page.locator(".monthly-budget-row").first()).toContainText("500");
-  await page.reload();
-  await expect(page.getByRole("button", { name: "Editar limites" })).toBeVisible();
-  await expect(page.locator(".monthly-budget-row").first()).toBeVisible();
-});
-
 test("announces offline state", async ({ page, context }) => {
   await context.setOffline(true);
   await expect(page.getByText(/Sem conexão/)).toBeVisible();

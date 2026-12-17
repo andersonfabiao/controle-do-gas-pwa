@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseBackupDocument } from "../lib/backup-validation.ts";
-import { normalizeMonthlyBudgets } from "../lib/monthly-budget.ts";
 
 test("accepts current and legacy backups while normalizing optional data", () => {
   const legacy = parseBackupDocument({
@@ -33,11 +32,4 @@ test("rejects malformed sections before restore can modify local data", () => {
   assert.throws(() => parseBackupDocument({
     format: "meus-controles-backup", version: 6, entries: [null], vendors: [],
   }));
-});
-
-test("keeps only finite nonnegative monthly limits", () => {
-  assert.deepEqual(normalizeMonthlyBudgets({ gas: 300, condo: 0, water: -1, bogus: 99 }), {
-    gas: 300,
-  });
-  assert.deepEqual(normalizeMonthlyBudgets(null), {});
 });

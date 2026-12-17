@@ -12,7 +12,6 @@ import type {
   CarProfile,
   CarReminderSettings,
 } from "@/lib/car-metrics";
-import type { MonthlyBudgets } from "@/lib/monthly-budget";
 
 export type AppCategory = "overview" | "gas" | "water" | "energy" | "car" | "subscriptions" | "condo";
 export type FixedCategory = "subscription" | "condo";
@@ -50,7 +49,6 @@ export type AppBackupSettings = {
   energyProfile?: EnergyProfile;
   carReminder?: CarReminderSettings;
   carProfile?: CarProfile;
-  monthlyBudgets?: MonthlyBudgets;
 };
 
 export const STORE_NAMES = [
@@ -228,9 +226,6 @@ export const db = {
       }
       if (settings?.carProfile) {
         ss.put({ key: "carProfile", value: settings.carProfile });
-      }
-      if (settings?.monthlyBudgets) {
-        ss.put({ key: "monthlyBudgets", value: settings.monthlyBudgets });
       }
 
       tx.oncomplete = () => resolve();

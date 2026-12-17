@@ -1111,6 +1111,7 @@ export function OverviewHistory({
 }) {
   const [period, setPeriod] = useState<PeriodOption>("Tudo");
   const [filter, setFilter] = useState<"all" | ConsolidatedCategory>("all");
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const byPeriod = filterConsolidatedByPeriod(
@@ -1198,28 +1199,94 @@ export function OverviewHistory({
         />
       ) : (
         <div className="list">
-          {filtered.map((item) => (
-            <article className="row overview-row" key={item.id}>
-              <div className="row-main">
-                <div className="row-title-line">
-                  <span
-                    className="carbon-inline-icon"
-                    style={{ color: CONTROL_COLOR[item.category] }}
-                  >
-                    <ControlIcon name={CONTROL_ICON[item.category]} size={15} />
-                  </span>
-                  <strong>{item.title}</strong>
-                  <span className={`cat-pill cat-pill-${item.category}`}>
-                    {CONSOLIDATED_CATEGORY_LABELS[item.category]}
-                  </span>
+          {filtered.map((item) => {
+            const isExpanded = expandedKey === item.id;
+            const sharePct =
+              filteredTotal > 0 ? (item.amount / filteredTotal) * 100 : 0;
+            return (
+              <article
+                className={`row energy-row overview-row${isExpanded ? " energy-row-expanded" : ""}`}
+                key={item.id}
+              >
+                <div className="energy-row-header">
+                  <div className="row-main">
+                    <div className="row-title-line">
+                      <span
+                        className="carbon-inline-icon"
+                        style={{ color: CONTROL_COLOR[item.category] }}
+                      >
+                        <ControlIcon
+                          name={CONTROL_ICON[item.category]}
+                          size={15}
+                        />
+                      </span>
+                      <strong>{item.title}</strong>
+                      <span className={`cat-pill cat-pill-${item.category}`}>
+                        {CONSOLIDATED_CATEGORY_LABELS[item.category]}
+                      </span>
+                    </div>
+                    <span>
+                      {brDate(item.date)}
+                      {item.mode ? ` · ${item.mode}` : ""}
+                    </span>
+                  </div>
+                  <div className="row-right">
+                    <b>{brl(item.amount)}</b>
+                    <div className="row-actions">
+                      <button
+                        type="button"
+                        className="mini-btn"
+                        onClick={() =>
+                          setExpandedKey(isExpanded ? null : item.id)
+                        }
+                        title={
+                          isExpanded ? "Ocultar detalhes" : "Ver detalhes"
+                        }
+                        aria-expanded={isExpanded}
+                        aria-label={`Detalhes de ${item.title}`}
+                      >
+                        {isExpanded ? "▴" : "▾"}
+                      </button>
+                    </div>
+                  </div>
                 </div>
-                <span>
-                  {brDate(item.date)} · {item.subtitle}
-                </span>
-              </div>
-              <b>{brl(item.amount)}</b>
-            </article>
-          ))}
+
+                {isExpanded && (
+                  <div className="energy-row-detail">
+                    <div className="energy-detail-meta">
+                      <span>
+                        Data: <b>{brDate(item.date)}</b>
+                      </span>
+                      <span>
+                        Referência: <b>{shortMonthLabel(item.month)}</b>
+                      </span>
+                      <span>
+                        Grupo: <b>{item.group === "casa" ? "Casa" : "Carro"}</b>
+                      </span>
+                      {item.mode && (
+                        <span>
+                          Pagamento: <b>{item.mode}</b>
+                        </span>
+                      )}
+                    </div>
+                    <div className="energy-detail-breakdown">
+                      <div className="energy-detail-line">
+                        <span>Descrição</span>
+                        <b>{item.subtitle}</b>
+                      </div>
+                      <div className="energy-detail-line">
+                        <span>Valor</span>
+                        <b>
+                          {brl(item.amount)}{" "}
+                          <small>({fmtDecimal(sharePct, 1)}% do extrato)</small>
+                        </b>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </article>
+            );
+          })}
         </div>
       )}
     </section>

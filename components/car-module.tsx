@@ -1290,6 +1290,7 @@ export function CarHistory({
   );
   const [editFuel, setEditFuel] = useState<CarFuelEntry | null>(null);
   const [editMaint, setEditMaint] = useState<CarMaintenanceEntry | null>(null);
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
 
   const timeline = useMemo(() => {
     const todayIso = getTodayIso();
@@ -1314,6 +1315,16 @@ export function CarHistory({
     return merged.sort((a, b) => b.date.localeCompare(a.date));
   }, [fuels, maintenances, period, typeFilter]);
 
+  const timelineTotal = useMemo(
+    () =>
+      timeline.reduce(
+        (sum, entry) =>
+          sum + (entry.kind === "fuel" ? entry.item.totalPrice : entry.item.cost),
+        0,
+      ),
+    [timeline],
+  );
+
   return (
     <section className="history-page">
       <div className="title-row">
@@ -1321,7 +1332,8 @@ export function CarHistory({
           <h1>Histórico do Carro</h1>
           <p>
             {timeline.length}{" "}
-            {timeline.length === 1 ? "registro" : "registros"} exibidos
+            {timeline.length === 1 ? "registro exibido" : "registros exibidos"}
+            {timeline.length > 0 ? ` · ${brl(timelineTotal)}` : ""}
           </p>
         </div>
         <div className="period-control">
@@ -1337,9 +1349,10 @@ export function CarHistory({
         <Chips
           values={["all", "fuel", "maintenance"]}
           value={typeFilter}
-          onChange={(v) =>
-            setTypeFilter(v as "all" | "fuel" | "maintenance")
-          }
+          onChange={(v) => {
+            setTypeFilter(v as "all" | "fuel" | "maintenance");
+            setExpandedKey(null);
+          }}
           labels={{
             all: "Todos",
             fuel: "Abastecimentos",
@@ -1370,108 +1383,257 @@ export function CarHistory({
         />
       ) : (
         <div className="list">
-          {timeline.map((entry, idx) =>
-            entry.kind === "fuel" ? (
-              <article
-                className="row car-row"
-                key={`fuel-${entry.item.id ?? idx}`}
-              >
-                <div className="row-main">
-                  <div className="row-title-line">
-                    <strong className="carbon-vendor-title">
-                      <ControlIcon name="car_fuel" size={15} />
-                      {FUEL_TYPE_LABELS[entry.item.fuelType]}
-                    </strong>
-                    <span className="status-pill">
-                      {entry.item.fullTank ? "Tanque cheio" : "Parcial"}
-                    </span>
-                    {entry.item.discount && entry.item.discount > 0 && (
-                      <span className="status-pill status-paid">
-                        Desc. {brl(entry.item.discount)}
+          {timeline.map((entry, idx) => {
+            if (entry.kind === "fuel") {
+              const f = entry.item;
+              const rowKey = `fuel-${f.id ?? idx}`;
+              const isExpanded = expandedKey === rowKey;
+              const unit = FUEL_UNIT_LABELS[f.fuelType];
+              const hasDiscount = typeof f.discount === "number" && f.discount > 0;
+              const grossTotal = hasDiscount ? f.totalPrice + f.discount! : f.totalPrice;
+              const pumpPrice = f.liters > 0 ? grossTotal / f.liters : f.pricePerLiter;
+
+              return (
+                <article
+                  className={`row energy-row${isExpanded ? " energy-row-expanded" : ""}`}
+                  key={rowKey}
+                >
+                  <div className="energy-row-header">
+                    <div className="row-main">
+                      <div className="row-title-line">
+                        <strong className="carbon-vendor-title">
+                          <ControlIcon name="car_fuel" size={15} />
+                          {FUEL_TYPE_LABELS[f.fuelType]}
+                        </strong>
+                        <span className="status-pill">
+                          {f.fullTank ? "Tanque cheio" : "Parcial"}
+                        </span>
+                        {hasDiscount && (
+                          <span className="status-pill status-paid">
+                            Desc. {brl(f.discount!)}
+                          </span>
+                        )}
+                      </div>
+                      <span>
+                        {brDate(f.date)}
+                        {` · ${fmtDecimal(f.liters, 2)} ${unit} × ${brl(f.pricePerLiter)}`}
+                        {f.station ? ` · ${f.station}` : ""}
                       </span>
-                    )}
+                    </div>
+                    <div className="row-right">
+                      <b>{brl(f.totalPrice)}</b>
+                      <div className="row-actions">
+                        <button
+                          type="button"
+                          className="mini-btn"
+                          onClick={() =>
+                            setExpandedKey(isExpanded ? null : rowKey)
+                          }
+                          title={
+                            isExpanded ? "Ocultar detalhes" : "Ver detalhes"
+                          }
+                          aria-expanded={isExpanded}
+                          aria-label={`Detalhes do abastecimento ${brDate(f.date)}`}
+                        >
+                          {isExpanded ? "▴" : "▾"}
+                        </button>
+                        <button
+                          type="button"
+                          className="mini-btn"
+                          onClick={() => setEditFuel(f)}
+                          title="Editar abastecimento"
+                          aria-label="Editar abastecimento"
+                        >
+                          ✎
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                  <span>
-                    {brDate(entry.item.date)}
-                    {` · ${fmtDecimal(entry.item.liters, 2)} ${FUEL_UNIT_LABELS[entry.item.fuelType]} × ${brl(entry.item.pricePerLiter)}`}
-                    {entry.item.odometer
-                      ? ` · ${fmtInt(entry.item.odometer)} km`
-                      : ""}
-                    {entry.item.station ? ` · ${entry.item.station}` : ""}
-                    {entry.item.mode ? ` · ${entry.item.mode}` : ""}
-                  </span>
-                  {entry.item.notes && (
-                    <small className="row-notes">{entry.item.notes}</small>
+
+                  {isExpanded && (
+                    <div className="energy-row-detail">
+                      <div className="energy-detail-meta">
+                        <span>
+                          Data: <b>{brDate(f.date)}</b>
+                        </span>
+                        {f.odometer > 0 && (
+                          <span>
+                            Odômetro: <b>{fmtInt(f.odometer)} km</b>
+                          </span>
+                        )}
+                        {f.station && (
+                          <span>
+                            Posto: <b>{f.station}</b>
+                          </span>
+                        )}
+                        {f.mode && (
+                          <span>
+                            Pagamento: <b>{f.mode}</b>
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="energy-detail-breakdown">
+                        {hasDiscount && (
+                          <>
+                            <div className="energy-detail-line">
+                              <span>Valor na bomba</span>
+                              <b>{brl(grossTotal)}</b>
+                            </div>
+                            <div className="energy-detail-line">
+                              <span>Desconto app / cupom</span>
+                              <b className="text-good">-{brl(f.discount!)}</b>
+                            </div>
+                          </>
+                        )}
+                        <div className="energy-detail-line">
+                          <span>Total pago</span>
+                          <b>{brl(f.totalPrice)}</b>
+                        </div>
+                        <div className="energy-detail-line">
+                          <span>Quantidade</span>
+                          <b>
+                            {fmtDecimal(f.liters, 2)} {unit}
+                          </b>
+                        </div>
+                        <div className="energy-detail-line">
+                          <span>
+                            {hasDiscount
+                              ? `Preço real / ${unit}`
+                              : `Preço / ${unit}`}
+                          </span>
+                          <b>
+                            {brl(f.pricePerLiter)}
+                            {hasDiscount && (
+                              <small> (bomba {brl(pumpPrice)})</small>
+                            )}
+                          </b>
+                        </div>
+                        {f.notes && (
+                          <div className="energy-detail-line">
+                            <span>Observações</span>
+                            <b>{f.notes}</b>
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   )}
-                </div>
-                <div className="row-right">
-                  <b>{brl(entry.item.totalPrice)}</b>
-                  <button
-                    type="button"
-                    className="mini-btn"
-                    onClick={() => setEditFuel(entry.item)}
-                    aria-label="Editar abastecimento"
-                  >
-                    ✎
-                  </button>
-                </div>
-              </article>
-            ) : (
+                </article>
+              );
+            }
+
+            const m = entry.item;
+            const rowKey = `maint-${m.id ?? idx}`;
+            const isExpanded = expandedKey === rowKey;
+            return (
               <article
-                className="row car-row"
-                key={`maint-${entry.item.id ?? idx}`}
+                className={`row energy-row${isExpanded ? " energy-row-expanded" : ""}`}
+                key={rowKey}
               >
-                <div className="row-main">
-                  <div className="row-title-line">
-                    <strong className="carbon-vendor-title">
-                      <ControlIcon name="car_maintenance" size={15} />
-                      {entry.item.title}
-                    </strong>
-                    <span className="status-pill">
-                      {MAINTENANCE_CATEGORY_LABELS[entry.item.category]}
+                <div className="energy-row-header">
+                  <div className="row-main">
+                    <div className="row-title-line">
+                      <strong className="carbon-vendor-title">
+                        <ControlIcon name="car_maintenance" size={15} />
+                        {m.title}
+                      </strong>
+                      <span className="status-pill">
+                        {MAINTENANCE_CATEGORY_LABELS[m.category]}
+                      </span>
+                    </div>
+                    <span>
+                      {brDate(m.date)}
+                      {m.odometer ? ` · ${fmtInt(m.odometer)} km` : ""}
+                      {m.provider ? ` · ${m.provider}` : ""}
                     </span>
                   </div>
-                  <span>
-                    {brDate(entry.item.date)}
-                    {entry.item.odometer
-                      ? ` · ${fmtInt(entry.item.odometer)} km`
-                      : ""}
-                    {entry.item.provider ? ` · ${entry.item.provider}` : ""}
-                    {entry.item.mode ? ` · ${entry.item.mode}` : ""}
-                  </span>
-                  {(entry.item.nextDueDate || entry.item.nextDueKm) && (
-                    <small className="row-next-due">
-                      Próxima:{" "}
-                      {[
-                        entry.item.nextDueDate
-                          ? brDate(entry.item.nextDueDate)
-                          : null,
-                        entry.item.nextDueKm
-                          ? `${fmtInt(entry.item.nextDueKm)} km`
-                          : null,
-                      ]
-                        .filter(Boolean)
-                        .join(" ou ")}
-                    </small>
-                  )}
-                  {entry.item.notes && (
-                    <small className="row-notes">{entry.item.notes}</small>
-                  )}
+                  <div className="row-right">
+                    <b>{brl(m.cost)}</b>
+                    <div className="row-actions">
+                      <button
+                        type="button"
+                        className="mini-btn"
+                        onClick={() =>
+                          setExpandedKey(isExpanded ? null : rowKey)
+                        }
+                        title={
+                          isExpanded ? "Ocultar detalhes" : "Ver detalhes"
+                        }
+                        aria-expanded={isExpanded}
+                        aria-label={`Detalhes de ${m.title}`}
+                      >
+                        {isExpanded ? "▴" : "▾"}
+                      </button>
+                      <button
+                        type="button"
+                        className="mini-btn"
+                        onClick={() => setEditMaint(m)}
+                        title="Editar manutenção"
+                        aria-label="Editar manutenção"
+                      >
+                        ✎
+                      </button>
+                    </div>
+                  </div>
                 </div>
-                <div className="row-right">
-                  <b>{brl(entry.item.cost)}</b>
-                  <button
-                    type="button"
-                    className="mini-btn"
-                    onClick={() => setEditMaint(entry.item)}
-                    aria-label="Editar manutenção"
-                  >
-                    ✎
-                  </button>
-                </div>
+
+                {isExpanded && (
+                  <div className="energy-row-detail">
+                    <div className="energy-detail-meta">
+                      <span>
+                        Data: <b>{brDate(m.date)}</b>
+                      </span>
+                      <span>
+                        Categoria:{" "}
+                        <b>{MAINTENANCE_CATEGORY_LABELS[m.category]}</b>
+                      </span>
+                      {m.odometer ? (
+                        <span>
+                          Odômetro: <b>{fmtInt(m.odometer)} km</b>
+                        </span>
+                      ) : null}
+                      {m.provider && (
+                        <span>
+                          Local: <b>{m.provider}</b>
+                        </span>
+                      )}
+                      {m.mode && (
+                        <span>
+                          Pagamento: <b>{m.mode}</b>
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="energy-detail-breakdown">
+                      <div className="energy-detail-line">
+                        <span>Valor</span>
+                        <b>{brl(m.cost)}</b>
+                      </div>
+                      {(m.nextDueDate || m.nextDueKm) && (
+                        <div className="energy-detail-line">
+                          <span>Próxima revisão</span>
+                          <b>
+                            {[
+                              m.nextDueDate ? brDate(m.nextDueDate) : null,
+                              m.nextDueKm ? `${fmtInt(m.nextDueKm)} km` : null,
+                            ]
+                              .filter(Boolean)
+                              .join(" ou ")}
+                          </b>
+                        </div>
+                      )}
+                      {m.notes && (
+                        <div className="energy-detail-line">
+                          <span>Observações</span>
+                          <b>{m.notes}</b>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
               </article>
-            ),
-          )}
+            );
+          })}
         </div>
       )}
 

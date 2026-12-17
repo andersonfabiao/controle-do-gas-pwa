@@ -5481,6 +5481,16 @@ nav button.selected .nav-icon {
 .condo-recent-list {
   margin-top: 16px;
 }
+.energy-detail-line {
+  align-items: baseline;
+}
+.energy-detail-line span {
+  flex-shrink: 0;
+}
+.energy-detail-line b {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
 .condo-party-head {
   display: flex;
   align-items: flex-start;

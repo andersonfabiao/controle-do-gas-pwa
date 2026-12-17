@@ -3891,6 +3891,7 @@ function History({
   const [period, setPeriod] = useState<PeriodOption>("Tudo");
   const [sort, setSort] = useState("Data ↓");
   const [edit, setEdit] = useState<Entry | null>(null);
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const [waterView, setWaterView] = useState<"swaps" | "purchases">(
     entries.length === 0 && waterSwaps.length > 0 ? "swaps" : "purchases",
   );
@@ -3921,6 +3922,11 @@ function History({
     [list],
   );
 
+  const listTotal = useMemo(
+    () => list.reduce((sum, e) => sum + e.price, 0),
+    [list],
+  );
+
   const remove = async (e: Entry) => {
     if (await iosConfirm("Excluir esta compra?", true)) {
       await db.delete("entries", e.id!);
@@ -3942,38 +3948,52 @@ function History({
     <section className="history-page">
       <div className="title-row">
         <div>
-          <h1>Histórico</h1>
+          <h1>{isWater ? "Histórico de Água 20L" : "Histórico de Gás"}</h1>
           <p>
             {showSwapsTab
               ? `${sortedSwaps.length} ${sortedSwaps.length === 1 ? "troca registrada" : "trocas registradas"}`
-              : `${list.length} ${list.length === 1 ? "compra encontrada" : "compras encontradas"}${isWater && totalUnits > list.length ? ` · ${totalUnits} garrafões 20L` : ""}`}
+              : `${list.length} ${list.length === 1 ? "compra exibida" : "compras exibidas"}${isWater && totalUnits > list.length ? ` · ${totalUnits} garrafões` : ""}${list.length > 0 ? ` · ${brl(listTotal)}` : ""}`}
           </p>
         </div>
         {!showSwapsTab && (
-          <div className="filters">
+          <div className="period-control">
             <Chips
               values={["6 meses", "1 ano", "Tudo"]}
               value={period}
               onChange={(v) => setPeriod(v as PeriodOption)}
             />
-            <select value={sort} onChange={(e) => setSort(e.target.value)}>
-              {["Data ↓", "Data ↑", "Preço ↓", "Preço ↑"].map((x) => (
-                <option key={x}>{x}</option>
-              ))}
-            </select>
           </div>
         )}
       </div>
 
       {isWater && (
-        <div className="history-subtabs">
+        <div className="filter-strip">
           <Chips
-            values={["swaps", "purchases"]}
+            values={["purchases", "swaps"]}
             value={waterView}
-            onChange={(v) => setWaterView(v as "swaps" | "purchases")}
+            onChange={(v) => {
+              setWaterView(v as "swaps" | "purchases");
+              setExpandedKey(null);
+            }}
             labels={{
-              swaps: `Trocas (${waterSwaps.length})`,
               purchases: `Compras (${entries.length})`,
+              swaps: `Trocas (${waterSwaps.length})`,
+            }}
+          />
+        </div>
+      )}
+
+      {!showSwapsTab && (
+        <div className="filter-strip">
+          <Chips
+            values={["Data ↓", "Data ↑", "Preço ↓", "Preço ↑"]}
+            value={sort}
+            onChange={setSort}
+            labels={{
+              "Data ↓": "Mais recentes",
+              "Data ↑": "Mais antigas",
+              "Preço ↓": "Maior preço",
+              "Preço ↑": "Menor preço",
             }}
           />
         </div>
@@ -3988,48 +4008,110 @@ function History({
           />
         ) : (
           <div className="list">
-            {sortedSwaps.map((swap) => (
-              <article className="entry" key={swap.id}>
-                <div>
-                  <small>{brDate(swap.date)}</small>
-                  <strong>Entrou: {swap.inJugLabel}</strong>
-                  {swap.outJugLabel && (
-                    <span>Saiu (vazio): {swap.outJugLabel}</span>
-                  )}
-                  {swap.durationDays != null && swap.durationDays > 0 && (
-                    <span className="entry-qty-meta">
-                      Durou {swap.durationDays}{" "}
-                      {swap.durationDays === 1 ? "dia" : "dias"}
-                    </span>
-                  )}
-                  {swap.notes && (
-                    <span className="entry-notes">{swap.notes}</span>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  aria-label="Excluir troca"
-                  onClick={() => removeSwap(swap)}
+            {sortedSwaps.map((swap) => {
+              const rowKey = `swap-${swap.id}`;
+              const isExpanded = expandedKey === rowKey;
+              return (
+                <article
+                  className={`row energy-row${isExpanded ? " energy-row-expanded" : ""}`}
+                  key={rowKey}
                 >
-                  ×
-                </button>
-              </article>
-            ))}
+                  <div className="energy-row-header">
+                    <div className="row-main">
+                      <div className="row-title-line">
+                        <strong>Entrou: {swap.inJugLabel}</strong>
+                        <span className="status-pill status-paid">Troca</span>
+                        {swap.durationDays != null && swap.durationDays > 0 && (
+                          <span className="status-pill">
+                            {swap.durationDays}{" "}
+                            {swap.durationDays === 1 ? "dia" : "dias"}
+                          </span>
+                        )}
+                      </div>
+                      <span>
+                        {brDate(swap.date)}
+                        {swap.outJugLabel ? ` · Saiu: ${swap.outJugLabel}` : ""}
+                      </span>
+                    </div>
+                    <div className="row-right">
+                      <div className="row-actions">
+                        <button
+                          type="button"
+                          className="mini-btn"
+                          onClick={() =>
+                            setExpandedKey(isExpanded ? null : rowKey)
+                          }
+                          title={
+                            isExpanded ? "Ocultar detalhes" : "Ver detalhes"
+                          }
+                          aria-expanded={isExpanded}
+                          aria-label={`Detalhes da troca ${brDate(swap.date)}`}
+                        >
+                          {isExpanded ? "▴" : "▾"}
+                        </button>
+                        <button
+                          type="button"
+                          className="mini-btn"
+                          aria-label="Excluir troca"
+                          title="Excluir troca"
+                          onClick={() => removeSwap(swap)}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {isExpanded && (
+                    <div className="energy-row-detail">
+                      <div className="energy-detail-meta">
+                        <span>
+                          Data: <b>{brDate(swap.date)}</b>
+                        </span>
+                        <span>
+                          Entrou: <b>{swap.inJugLabel}</b>
+                        </span>
+                        {swap.outJugLabel && (
+                          <span>
+                            Saiu (vazio): <b>{swap.outJugLabel}</b>
+                          </span>
+                        )}
+                        {swap.durationDays != null && swap.durationDays > 0 && (
+                          <span>
+                            Duração:{" "}
+                            <b>
+                              {swap.durationDays}{" "}
+                              {swap.durationDays === 1 ? "dia" : "dias"}
+                            </b>
+                          </span>
+                        )}
+                      </div>
+                      {swap.notes && (
+                        <div className="energy-detail-breakdown">
+                          <div className="energy-detail-line">
+                            <span>Observações</span>
+                            <b>{swap.notes}</b>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </article>
+              );
+            })}
           </div>
         )
       ) : (
         <>
           {list.length > 0 && (
             <div className="report-bar" aria-label="Exportar relatório do período">
-              <span>
-                Exportar {isWater ? "Água 20L" : "Gás"} ({period}):
-              </span>
+              <span>Relatório ({period})</span>
               <div className="report-bar-actions">
                 <button type="button" onClick={() => onExportPdf(period)}>
-                  Relatório PDF
+                  Exportar PDF
                 </button>
                 <button type="button" onClick={() => onExportCsv(period)}>
-                  Planilha Excel (.csv)
+                  Excel (.csv)
                 </button>
               </div>
             </div>
@@ -4048,41 +4130,125 @@ function History({
             <div className="list">
               {list.map((e) => {
                 const qty = getEntryQuantity(e);
+                const unitPrice = getUnitPrice(e);
+                const rowKey = String(e.id ?? `${e.date}-${e.price}`);
+                const isExpanded = expandedKey === rowKey;
                 return (
-                  <article className="entry" key={e.id}>
-                    <div>
-                      <small>{brDate(e.date)}</small>
-                      <strong>{e.vendor}</strong>
-                      {isWater && qty > 1 && (
-                        <span className="entry-qty-meta">
-                          {qty}× 20L · {brl(getUnitPrice(e))}/un.
+                  <article
+                    className={`row energy-row${isExpanded ? " energy-row-expanded" : ""}`}
+                    key={rowKey}
+                  >
+                    <div className="energy-row-header">
+                      <div className="row-main">
+                        <div className="row-title-line">
+                          <strong>
+                            {e.vendor || (isWater ? "Água 20L" : "Compra de gás")}
+                          </strong>
+                          {isWater && qty > 1 && (
+                            <span className="status-pill">{qty}× 20L</span>
+                          )}
+                          {isWater && e.jugBrand && (
+                            <span className="status-pill status-paid">
+                              {e.jugBrand.toLowerCase().includes("indai")
+                                ? `★ ${e.jugBrand}`
+                                : e.jugBrand}
+                            </span>
+                          )}
+                        </div>
+                        <span>
+                          {brDate(e.date)}
+                          {isWater && qty > 1 ? ` · ${brl(unitPrice)}/un.` : ""}
+                          {e.mode ? ` · ${e.mode}` : ""}
                         </span>
-                      )}
-                      {isWater && e.jugBrand && (
-                        <span className="entry-brand-tag">
-                          {e.jugBrand.toLowerCase().includes("indai")
-                            ? `★ ${e.jugBrand}`
-                            : e.jugBrand}
-                        </span>
-                      )}
-                      {e.mode && <span>{e.mode}</span>}
-                      {e.notes && <span className="entry-notes">{e.notes}</span>}
+                      </div>
+                      <div className="row-right">
+                        <b>{brl(e.price)}</b>
+                        <div className="row-actions">
+                          <button
+                            type="button"
+                            className="mini-btn"
+                            onClick={() =>
+                              setExpandedKey(isExpanded ? null : rowKey)
+                            }
+                            title={
+                              isExpanded ? "Ocultar detalhes" : "Ver detalhes"
+                            }
+                            aria-expanded={isExpanded}
+                            aria-label={`Detalhes da compra ${brDate(e.date)}`}
+                          >
+                            {isExpanded ? "▴" : "▾"}
+                          </button>
+                          <button
+                            type="button"
+                            className="mini-btn"
+                            aria-label="Editar"
+                            title="Editar compra"
+                            onClick={() => setEdit(e)}
+                          >
+                            ✎
+                          </button>
+                          <button
+                            type="button"
+                            className="mini-btn"
+                            aria-label="Excluir"
+                            title="Excluir compra"
+                            onClick={() => remove(e)}
+                          >
+                            ×
+                          </button>
+                        </div>
+                      </div>
                     </div>
-                    <b>{brl(e.price)}</b>
-                    <button
-                      type="button"
-                      aria-label="Editar"
-                      onClick={() => setEdit(e)}
-                    >
-                      ✎
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Excluir"
-                      onClick={() => remove(e)}
-                    >
-                      ×
-                    </button>
+
+                    {isExpanded && (
+                      <div className="energy-row-detail">
+                        <div className="energy-detail-meta">
+                          <span>
+                            Data: <b>{brDate(e.date)}</b>
+                          </span>
+                          <span>
+                            Fornecedor:{" "}
+                            <b>{e.vendor || "Não informado"}</b>
+                          </span>
+                          {e.mode && (
+                            <span>
+                              Pagamento: <b>{e.mode}</b>
+                            </span>
+                          )}
+                          {isWater && e.jugBrand && (
+                            <span>
+                              Marca: <b>{e.jugBrand}</b>
+                            </span>
+                          )}
+                        </div>
+                        <div className="energy-detail-breakdown">
+                          <div className="energy-detail-line">
+                            <span>Valor total</span>
+                            <b>{brl(e.price)}</b>
+                          </div>
+                          {isWater && (
+                            <>
+                              <div className="energy-detail-line">
+                                <span>Quantidade</span>
+                                <b>
+                                  {qty} {qty === 1 ? "garrafão 20L" : "garrafões 20L"}
+                                </b>
+                              </div>
+                              <div className="energy-detail-line">
+                                <span>Preço unitário</span>
+                                <b>{brl(unitPrice)}</b>
+                              </div>
+                            </>
+                          )}
+                          {e.notes && (
+                            <div className="energy-detail-line">
+                              <span>Observações</span>
+                              <b>{e.notes}</b>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </article>
                 );
               })}

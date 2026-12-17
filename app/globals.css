@@ -5554,3 +5554,30 @@ nav button.selected .nav-icon {
     height: 34px !important;
   }
 }
+
+/* Keep form focus from triggering iOS page zoom and fit sheets around the keyboard. */
+@media (max-width: 700px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+
+  .modal {
+    align-items: flex-end;
+    padding: max(12px, env(safe-area-inset-top))
+      max(12px, env(safe-area-inset-right)) 0
+      max(12px, env(safe-area-inset-left));
+    overscroll-behavior: contain;
+  }
+
+  .modal > article {
+    min-height: 0;
+    max-height: calc(100dvh - max(12px, env(safe-area-inset-top)));
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: calc(20px + env(safe-area-inset-bottom));
+  }
+}

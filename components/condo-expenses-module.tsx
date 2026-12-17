@@ -1,10 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { brDate, brl, brMonth } from "@/lib/format";
+import { brDate, brl, brMonth, iosConfirm } from "@/lib/format";
 import { getTodayIso } from "@/lib/gas-metrics";
 import { db, type CondoBill } from "@/lib/storage";
-import { ControlIcon, CountUpValue, Empty } from "@/components/ui-primitives";
+import { Chips, ControlIcon, CountUpValue, Empty } from "@/components/ui-primitives";
 
 const money = (value: string) => Number(value.replace(",", ".")) || 0;
 const fmtMoneyInput = (value: number) => value.toFixed(2).replace(".", ",");
@@ -38,6 +38,7 @@ export function CondoExpensesModule({
   const [partyHallFee, setPartyHallFee] = useState("");
   const [sewageTax, setSewageTax] = useState("43,86");
   const [reserveFund, setReserveFund] = useState("10,00");
+  const [editingBill, setEditingBill] = useState<CondoBill | null>(null);
   const ordered = [...bills].sort((a, b) => b.month.localeCompare(a.month));
   const total = (bill: CondoBill) =>
     bill.condominiumFee +
@@ -111,14 +112,14 @@ export function CondoExpensesModule({
   };
 
   const togglePaid = async (bill: CondoBill) => {
-    const { id, ...rest } = bill;
+    const { id, paidDate, ...rest } = bill;
     await db.put("condoBills", {
       id,
       ...rest,
-      ...(bill.paidDate ? {} : { paidDate: getTodayIso() }),
+      ...(paidDate ? {} : { paidDate: getTodayIso() }),
     });
     await refresh();
-    notify(bill.paidDate ? "Pagamento marcado como em aberto." : "Condomínio marcado como pago.");
+    notify(paidDate ? "Pagamento marcado como em aberto." : "Condomínio marcado como pago.");
   };
 
   if (tab === "add") {
@@ -245,7 +246,13 @@ export function CondoExpensesModule({
         {ordered.length ? (
           <div className="list">
             {ordered.map((bill) => (
-              <BillCard key={bill.id} bill={bill} total={total(bill)} onTogglePaid={togglePaid} />
+              <BillCard
+                key={bill.id}
+                bill={bill}
+                total={total(bill)}
+                onTogglePaid={togglePaid}
+                onEdit={setEditingBill}
+              />
             ))}
           </div>
         ) : (
@@ -255,6 +262,18 @@ export function CondoExpensesModule({
             text="As cobranças mensais do condomínio aparecerão aqui."
             actionLabel={onNavigate ? "Registrar cobrança" : undefined}
             onAction={onNavigate ? () => onNavigate("add") : undefined}
+          />
+        )}
+        {editingBill && (
+          <EditCondoBillModal
+            bill={editingBill}
+            close={() => setEditingBill(null)}
+            notify={notify}
+            done={async (msg) => {
+              setEditingBill(null);
+              await refresh();
+              notify(msg);
+            }}
           />
         )}
       </section>
@@ -365,7 +384,13 @@ export function CondoExpensesModule({
       {ordered.length ? (
         <div className="list">
           {ordered.slice(0, 4).map((bill) => (
-            <BillCard key={bill.id} bill={bill} total={total(bill)} onTogglePaid={togglePaid} />
+            <BillCard
+              key={bill.id}
+              bill={bill}
+              total={total(bill)}
+              onTogglePaid={togglePaid}
+              onEdit={setEditingBill}
+            />
           ))}
         </div>
       ) : (
@@ -377,6 +402,18 @@ export function CondoExpensesModule({
           onAction={onNavigate ? () => onNavigate("add") : undefined}
         />
       )}
+      {editingBill && (
+        <EditCondoBillModal
+          bill={editingBill}
+          close={() => setEditingBill(null)}
+          notify={notify}
+          done={async (msg) => {
+            setEditingBill(null);
+            await refresh();
+            notify(msg);
+          }}
+        />
+      )}
     </section>
   );
 }
@@ -385,10 +422,12 @@ function BillCard({
   bill,
   total,
   onTogglePaid,
+  onEdit,
 }: {
   bill: CondoBill;
   total: number;
   onTogglePaid: (bill: CondoBill) => void;
+  onEdit: (bill: CondoBill) => void;
 }) {
   const hallFee = getPartyHallFee(bill);
   return (
@@ -434,6 +473,13 @@ function BillCard({
         <div className="fixed-actions">
           <button
             type="button"
+            className="fixed-archive"
+            onClick={() => onEdit(bill)}
+          >
+            Editar
+          </button>
+          <button
+            type="button"
             className={bill.paidDate ? "fixed-archive" : undefined}
             onClick={() => onTogglePaid(bill)}
           >
@@ -442,5 +488,251 @@ function BillCard({
         </div>
       </div>
     </article>
+  );
+}
+
+function EditCondoBillModal({
+  bill,
+  close,
+  notify,
+  done,
+}: {
+  bill: CondoBill;
+  close: () => void;
+  notify: (message: string, error?: boolean) => void;
+  done: (message: string) => Promise<void>;
+}) {
+  const initialHallFee = getPartyHallFee(bill);
+  const [month, setMonth] = useState(bill.month);
+  const [dueDate, setDueDate] = useState(bill.dueDate);
+  const [condominiumFee, setCondominiumFee] = useState(fmtMoneyInput(bill.condominiumFee));
+  const [extraFee, setExtraFee] = useState(
+    bill.extraFee > 0 ? fmtMoneyInput(bill.extraFee) : "0,00",
+  );
+  const [extraDescription, setExtraDescription] = useState(bill.extraDescription || "");
+  const [partyHallUsed, setPartyHallUsed] = useState(
+    Boolean(bill.partyHallUsed || initialHallFee > 0),
+  );
+  const [partyHallDate, setPartyHallDate] = useState(bill.partyHallDate || "");
+  const [partyHallFee, setPartyHallFee] = useState(
+    initialHallFee > 0 ? fmtMoneyInput(initialHallFee) : "",
+  );
+  const [sewageTax, setSewageTax] = useState(fmtMoneyInput(bill.sewageTax));
+  const [reserveFund, setReserveFund] = useState(fmtMoneyInput(bill.reserveFund));
+  const [paid, setPaid] = useState(Boolean(bill.paidDate));
+  const [paidDate, setPaidDate] = useState(bill.paidDate || getTodayIso());
+
+  const previewTotal =
+    money(condominiumFee) +
+    money(extraFee) +
+    (partyHallUsed ? money(partyHallFee) : 0) +
+    money(sewageTax) +
+    money(reserveFund);
+
+  return (
+    <div className="modal">
+      <article>
+        <h2>Editar cobrança · {brMonth(bill.month)}</h2>
+        <div className="form-row-2">
+          <label>
+            Mês de referência
+            <input
+              type="month"
+              value={month}
+              onChange={(event) => setMonth(event.target.value)}
+            />
+          </label>
+          <label>
+            Vencimento
+            <input
+              type="date"
+              value={dueDate}
+              onChange={(event) => setDueDate(event.target.value)}
+            />
+          </label>
+        </div>
+        <div className="form-row-2">
+          <label>
+            Taxa de Condomínio (R$)
+            <input
+              inputMode="decimal"
+              value={condominiumFee}
+              onChange={(event) =>
+                setCondominiumFee(event.target.value.replace(/[^0-9,.]/g, ""))
+              }
+            />
+          </label>
+          <label>
+            Água / Esgoto (R$)
+            <input
+              inputMode="decimal"
+              value={sewageTax}
+              onChange={(event) =>
+                setSewageTax(event.target.value.replace(/[^0-9,.]/g, ""))
+              }
+            />
+          </label>
+        </div>
+        <div className="form-row-2">
+          <label>
+            Taxa Extra (R$)
+            <input
+              inputMode="decimal"
+              value={extraFee}
+              onChange={(event) =>
+                setExtraFee(event.target.value.replace(/[^0-9,.]/g, ""))
+              }
+            />
+          </label>
+          <label>
+            Fundo de Reserva (R$)
+            <input
+              inputMode="decimal"
+              value={reserveFund}
+              onChange={(event) =>
+                setReserveFund(event.target.value.replace(/[^0-9,.]/g, ""))
+              }
+            />
+          </label>
+        </div>
+        <label>
+          Descrição da taxa extra
+          <input
+            value={extraDescription}
+            onChange={(event) => setExtraDescription(event.target.value)}
+            placeholder="Ex.: Taxa Extra A.G.E. · Parc. 1/4"
+          />
+        </label>
+        <div className={`condo-party-hall-box${partyHallUsed ? " active" : ""}`}>
+          <label className="condo-check">
+            <input
+              type="checkbox"
+              checked={partyHallUsed}
+              onChange={(event) => {
+                const checked = event.target.checked;
+                setPartyHallUsed(checked);
+                if (!checked) {
+                  setPartyHallDate("");
+                  setPartyHallFee("");
+                }
+              }}
+            />
+            <span>Usou o Salão de Festas</span>
+          </label>
+          {partyHallUsed && (
+            <div className="form-row-2">
+              <label>
+                Data de uso
+                <input
+                  type="date"
+                  value={partyHallDate}
+                  onChange={(event) => setPartyHallDate(event.target.value)}
+                />
+              </label>
+              <label>
+                Valor do Salão (R$)
+                <input
+                  inputMode="decimal"
+                  placeholder="Ex.: 93,75"
+                  value={partyHallFee}
+                  onChange={(event) =>
+                    setPartyHallFee(event.target.value.replace(/[^0-9,.]/g, ""))
+                  }
+                />
+              </label>
+            </div>
+          )}
+        </div>
+        <fieldset>
+          <legend>Status do pagamento</legend>
+          <Chips
+            variant="grid"
+            values={["open", "paid"]}
+            value={paid ? "paid" : "open"}
+            onChange={(v) => setPaid(v === "paid")}
+            labels={{ open: "Em aberto", paid: "Paga" }}
+          />
+        </fieldset>
+        {paid && (
+          <label>
+            Data do pagamento
+            <input
+              type="date"
+              value={paidDate}
+              onChange={(event) => setPaidDate(event.target.value)}
+            />
+          </label>
+        )}
+        <div className="condo-total">
+          <span>Total da cobrança</span>
+          <strong>{brl(previewTotal)}</strong>
+        </div>
+        <div className="actions">
+          <button
+            type="button"
+            className="danger"
+            onClick={async () => {
+              if (await iosConfirm(`Excluir a cobrança de ${brMonth(bill.month)}?`, true)) {
+                await db.delete("condoBills", bill.id);
+                await done("Cobrança do condomínio excluída.");
+              }
+            }}
+          >
+            Excluir
+          </button>
+          <button type="button" onClick={close}>
+            Cancelar
+          </button>
+          <button
+            type="button"
+            className="primary"
+            onClick={async () => {
+              if (!month || !dueDate) {
+                return notify("Informe o mês de referência e o vencimento.", true);
+              }
+              const parsedHallFee = partyHallUsed ? money(partyHallFee) : 0;
+              if (partyHallUsed && (!partyHallDate || !(parsedHallFee > 0))) {
+                return notify(
+                  "Informe a data de uso e o valor do Salão de Festas.",
+                  true,
+                );
+              }
+              const values = [
+                money(condominiumFee),
+                money(extraFee),
+                parsedHallFee,
+                money(sewageTax),
+                money(reserveFund),
+              ];
+              if (values.some((v) => !Number.isFinite(v) || v < 0)) {
+                return notify("Os valores não podem ser negativos.", true);
+              }
+              const nextBill: CondoBill = {
+                id: bill.id,
+                month,
+                dueDate,
+                condominiumFee: values[0],
+                extraFee: values[1],
+                extraDescription: extraDescription.trim(),
+                sewageTax: values[3],
+                reserveFund: values[4],
+                ...(partyHallUsed
+                  ? {
+                      partyHallUsed: true,
+                      partyHallDate,
+                      partyHallFee: values[2],
+                    }
+                  : {}),
+                ...(paid ? { paidDate: paidDate || getTodayIso() } : {}),
+              };
+              await db.put("condoBills", nextBill);
+              await done("Cobrança do condomínio atualizada.");
+            }}
+          >
+            Salvar
+          </button>
+        </div>
+      </article>
+    </div>
   );
 }

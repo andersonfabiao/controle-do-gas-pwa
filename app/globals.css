@@ -5388,7 +5388,8 @@ nav button.selected .nav-icon {
   border-color: color-mix(in srgb, var(--accent) 42%, var(--divider));
   background: color-mix(in srgb, var(--accent) 7%, var(--chips-bg));
 }
-.condo-form label.condo-check {
+.condo-form label.condo-check,
+.modal label.condo-check {
   display: inline-flex;
   flex-direction: row;
   align-items: center;
@@ -5398,7 +5399,8 @@ nav button.selected .nav-icon {
   font-weight: 600;
   color: var(--label);
 }
-.condo-form label.condo-check input[type="checkbox"] {
+.condo-form label.condo-check input[type="checkbox"],
+.modal label.condo-check input[type="checkbox"] {
   width: 18px;
   height: 18px;
   margin: 0;

@@ -17,6 +17,10 @@ export type AppCategory = "overview" | "gas" | "water" | "energy" | "car" | "sub
 export type FixedCategory = "subscription" | "condo";
 export type FixedItem = { id: number; name: string; category: FixedCategory; amount: number; dueDay: number; includesSewage?: boolean; active: boolean };
 export type FixedPayment = { id: number; itemId: number; itemName: string; category: FixedCategory; amount: number; dueDate: string; paidDate: string };
+export type CondoPartyHallUsage = {
+  date: string;
+  fee: number;
+};
 export type CondoBill = {
   id: number;
   month: string;
@@ -28,6 +32,7 @@ export type CondoBill = {
   partyHallUsed?: boolean;
   partyHallDate?: string;
   partyHallFee?: number;
+  partyHallUsages?: CondoPartyHallUsage[];
   sewageTax: number;
   reserveFund: number;
 };

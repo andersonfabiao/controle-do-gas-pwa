@@ -318,16 +318,31 @@ export function buildConsolidatedExpenses(params: {
 
   for (const b of params.condoBills ?? []) {
     if (!b?.month || !YEAR_MONTH_RE.test(b.month)) continue;
-    const partyHallFee =
-      typeof b.partyHallFee === "number" &&
-      Number.isFinite(b.partyHallFee) &&
-      b.partyHallFee > 0
-        ? b.partyHallFee
-        : 0;
+    const partyHallUsages =
+      Array.isArray(b.partyHallUsages) && b.partyHallUsages.length > 0
+        ? b.partyHallUsages.filter(
+            (u) => typeof u?.fee === "number" && Number.isFinite(u.fee) && u.fee > 0,
+          )
+        : typeof b.partyHallFee === "number" &&
+            Number.isFinite(b.partyHallFee) &&
+            b.partyHallFee > 0
+          ? [{ date: b.partyHallDate || "", fee: b.partyHallFee }]
+          : [];
+    const partyHallFee = partyHallUsages.reduce((sum, u) => sum + u.fee, 0);
     const amount =
       b.condominiumFee + b.extraFee + partyHallFee + b.sewageTax + b.reserveFund;
     if (!(amount > 0)) continue;
     const date = b.paidDate && isValidIsoDate(b.paidDate) ? b.paidDate : b.dueDate && isValidIsoDate(b.dueDate) ? b.dueDate : `${b.month}-10`;
+    const partyHallText =
+      partyHallUsages.length > 0
+        ? ` · Salão de Festas${
+            partyHallUsages.length > 1
+              ? ` (${partyHallUsages.length}×)`
+              : partyHallUsages[0].date
+                ? ` (${formatBrDate(partyHallUsages[0].date)})`
+                : ""
+          } ${formatBrl(partyHallFee)}`
+        : "";
     items.push({
       id: `condo-bill-${b.id}`,
       date,
@@ -335,7 +350,7 @@ export function buildConsolidatedExpenses(params: {
       group: "casa",
       category: "condo",
       title: "Condomínio",
-      subtitle: `Taxa ${formatBrl(b.condominiumFee)} · Esgoto ${formatBrl(b.sewageTax)} · Fundo ${formatBrl(b.reserveFund)}${b.extraFee > 0 ? ` · ${b.extraDescription || "Taxa extra"} ${formatBrl(b.extraFee)}` : ""}${partyHallFee > 0 ? ` · Salão de Festas${b.partyHallDate ? ` (${formatBrDate(b.partyHallDate)})` : ""} ${formatBrl(partyHallFee)}` : ""}${b.paidDate ? " · Paga" : " · Em aberto"}`,
+      subtitle: `Taxa ${formatBrl(b.condominiumFee)} · Esgoto ${formatBrl(b.sewageTax)} · Fundo ${formatBrl(b.reserveFund)}${b.extraFee > 0 ? ` · ${b.extraDescription || "Taxa extra"} ${formatBrl(b.extraFee)}` : ""}${partyHallText}${b.paidDate ? " · Paga" : " · Em aberto"}`,
       amount,
     });
   }

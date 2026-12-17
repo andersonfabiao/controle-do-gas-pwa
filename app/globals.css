@@ -5413,6 +5413,66 @@ nav button.selected .nav-icon {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+  align-items: end;
+}
+.condo-party-hall-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.condo-party-add-btn,
+.condo-paid-quick-btn {
+  width: auto !important;
+  padding: 6px 12px !important;
+  border-radius: 999px !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  color: var(--accent) !important;
+  background: color-mix(in srgb, var(--accent) 14%, transparent) !important;
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, transparent) !important;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.condo-party-add-btn:hover,
+.condo-paid-quick-btn:hover {
+  background: color-mix(in srgb, var(--accent) 22%, transparent) !important;
+}
+.condo-party-rows {
+  display: grid;
+  gap: 10px;
+}
+.condo-party-hall-fields.has-remove {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 36px;
+}
+.condo-party-remove-btn {
+  width: 36px !important;
+  height: 40px !important;
+  padding: 0 !important;
+  border-radius: 8px !important;
+  border: 1px solid var(--divider) !important;
+  background: var(--bg-elevated) !important;
+  color: var(--label-2) !important;
+  font-size: 18px !important;
+  line-height: 1 !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.condo-party-remove-btn:hover {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 42%, var(--divider)) !important;
+}
+.condo-paid-row {
+  display: grid;
+  gap: 8px;
+}
+.condo-paid-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .condo-party-card {
   margin-top: 0;
@@ -5472,7 +5532,12 @@ nav button.selected .nav-icon {
   border-color: color-mix(in srgb, var(--cat-condo) 34%, transparent);
 }
 @media (max-width: 520px) {
-  .condo-party-hall-fields {
+  .condo-party-hall-fields,
+  .condo-party-hall-fields.has-remove {
     grid-template-columns: 1fr;
+  }
+  .condo-party-remove-btn {
+    width: 100% !important;
+    height: 34px !important;
   }
 }

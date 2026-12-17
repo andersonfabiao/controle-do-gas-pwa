@@ -700,4 +700,37 @@ test("overview: computes month-scoped metrics, available months and month shifti
   assert.equal(condoConsolidated.length, 1);
   assert.equal(Number(condoConsolidated[0].amount.toFixed(2)), 378.71);
   assert.match(condoConsolidated[0].subtitle, /Salão de Festas \(06\/06\/2026\)/);
+
+  // Multiple party hall bookings in the same month sum all fees
+  const multiHall = buildConsolidatedExpenses({
+    gasEntries: [],
+    waterEntries: [],
+    energyBills: [],
+    carFuels: [],
+    carMaintenances: [],
+    condoBills: [
+      {
+        id: 2,
+        month: "2026-01",
+        dueDate: "2026-01-10",
+        paidDate: "2026-01-09",
+        condominiumFee: 231.1,
+        extraFee: 0,
+        extraDescription: "",
+        partyHallUsed: true,
+        partyHallDate: "2026-01-10",
+        partyHallFee: 187.5,
+        partyHallUsages: [
+          { date: "2026-01-10", fee: 93.75 },
+          { date: "2026-01-24", fee: 93.75 },
+        ],
+        sewageTax: 43.86,
+        reserveFund: 10,
+      },
+    ],
+  });
+  assert.equal(multiHall.length, 1);
+  assert.equal(Number(multiHall[0].amount.toFixed(2)), 472.46);
+  assert.match(multiHall[0].subtitle, /Salão de Festas \(2×\)/);
+  assert.equal(multiHall[0].date, "2026-01-09");
 });

@@ -1,10 +1,25 @@
 "use client";
 
-import { useState } from "react";
-import { brDate, brl, brMonth, iosConfirm } from "@/lib/format";
-import { getTodayIso } from "@/lib/gas-metrics";
+import { useMemo, useState } from "react";
+import {
+  brDate,
+  brl,
+  brMonth,
+  download,
+  fmtDecimal,
+  iosConfirm,
+  printHtmlReport,
+  shortMonthLabel,
+} from "@/lib/format";
+import { getTodayIso, type PeriodOption } from "@/lib/gas-metrics";
 import { db, type CondoBill, type CondoPartyHallUsage } from "@/lib/storage";
-import { Chips, ControlIcon, CountUpValue, Empty } from "@/components/ui-primitives";
+import {
+  Chips,
+  ControlIcon,
+  CountUpValue,
+  Empty,
+  TrendLineChart,
+} from "@/components/ui-primitives";
 
 type PartyHallDraft = {
   date: string;
@@ -13,6 +28,35 @@ type PartyHallDraft = {
 
 const money = (value: string) => Number(value.replace(",", ".")) || 0;
 const fmtMoneyInput = (value: number) => value.toFixed(2).replace(".", ",");
+
+function escapeCsvCell(value: string): string {
+  const clean = value.replace(/\r?\n/g, " ");
+  const safe = /^[=+\-@]/.test(clean) ? `'${clean}` : clean;
+  return /[;"]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function filterCondoByPeriod(
+  bills: CondoBill[],
+  period: PeriodOption,
+  referenceDate: string = getTodayIso(),
+): CondoBill[] {
+  if (period === "Tudo") return bills;
+  const months = period === "6 meses" ? 6 : 12;
+  const [y, m, d] = referenceDate.split("-").map(Number);
+  const cutoff = new Date(y, m - 1, d);
+  cutoff.setMonth(cutoff.getMonth() - months + 1);
+  const cutoffYm = `${cutoff.getFullYear()}-${String(cutoff.getMonth() + 1).padStart(2, "0")}`;
+  return bills.filter((bill) => bill.month >= cutoffYm);
+}
+
 const getPartyHallUsages = (bill: CondoBill): CondoPartyHallUsage[] => {
   if (Array.isArray(bill.partyHallUsages) && bill.partyHallUsages.length > 0) {
     return bill.partyHallUsages
@@ -32,8 +76,129 @@ const getPartyHallUsages = (bill: CondoBill): CondoPartyHallUsage[] => {
   }
   return [];
 };
+
 const getPartyHallTotal = (bill: CondoBill) =>
   getPartyHallUsages(bill).reduce((sum, u) => sum + u.fee, 0);
+
+const getBillTotal = (bill: CondoBill) =>
+  bill.condominiumFee +
+  bill.extraFee +
+  getPartyHallTotal(bill) +
+  bill.sewageTax +
+  bill.reserveFund;
+
+function buildCondoBreakdown(bills: CondoBill[]) {
+  const condoFee = bills.reduce((s, b) => s + b.condominiumFee, 0);
+  const sewage = bills.reduce((s, b) => s + b.sewageTax, 0);
+  const extra = bills.reduce((s, b) => s + b.extraFee, 0);
+  const partyHall = bills.reduce((s, b) => s + getPartyHallTotal(b), 0);
+  const reserve = bills.reduce((s, b) => s + b.reserveFund, 0);
+  const totalAmount = condoFee + sewage + extra + partyHall + reserve;
+
+  const items = [
+    { key: "condoFee", label: "Taxa de Condomínio", amount: condoFee, color: "var(--cat-condo)" },
+    { key: "sewage", label: "Água (Taxa de Esgoto)", amount: sewage, color: "var(--cat-water)" },
+    { key: "extra", label: "Taxa Extra", amount: extra, color: "var(--cat-energy)" },
+    { key: "partyHall", label: "Salão de Festas", amount: partyHall, color: "var(--cat-subscription)" },
+    { key: "reserve", label: "Fundo de Reserva", amount: reserve, color: "var(--cat-gas)" },
+  ]
+    .filter((item) => item.amount > 0)
+    .map((item) => ({
+      ...item,
+      percent: totalAmount > 0 ? (item.amount / totalAmount) * 100 : 0,
+    }))
+    .sort((a, b) => b.amount - a.amount);
+
+  return { items, totalAmount, billCount: bills.length };
+}
+
+function buildCondoReportCsv(bills: CondoBill[], period: PeriodOption): string {
+  const today = getTodayIso();
+  const totalSpent = bills.reduce((s, b) => s + getBillTotal(b), 0);
+  const lines: string[] = [
+    "Relatório de Condomínio — Meus Controles",
+    `Período;${escapeCsvCell(period)}`,
+    `Gerado em;${brDate(today)}`,
+    `Total no período (R$);${totalSpent.toFixed(2).replace(".", ",")}`,
+    "",
+    "Referência;Vencimento;Status;Pago em;Taxa Condomínio (R$);Taxa Extra (R$);Descrição Extra;Salão de Festas (R$);Água/Esgoto (R$);Fundo Reserva (R$);Total (R$)",
+  ];
+  for (const b of bills) {
+    const hall = getPartyHallTotal(b);
+    const total = getBillTotal(b);
+    lines.push(
+      [
+        brMonth(b.month),
+        brDate(b.dueDate),
+        b.paidDate ? "Paga" : "Em aberto",
+        b.paidDate ? brDate(b.paidDate) : "-",
+        b.condominiumFee.toFixed(2).replace(".", ","),
+        b.extraFee.toFixed(2).replace(".", ","),
+        escapeCsvCell(b.extraDescription || ""),
+        hall.toFixed(2).replace(".", ","),
+        b.sewageTax.toFixed(2).replace(".", ","),
+        b.reserveFund.toFixed(2).replace(".", ","),
+        total.toFixed(2).replace(".", ","),
+      ].join(";"),
+    );
+  }
+  return `\uFEFF${lines.join("\r\n")}`;
+}
+
+function buildCondoReportHtml(bills: CondoBill[], period: PeriodOption): string {
+  const totalSpent = bills.reduce((s, b) => s + getBillTotal(b), 0);
+  const avg = bills.length > 0 ? totalSpent / bills.length : 0;
+  const rows = bills
+    .map((b) => {
+      const hall = getPartyHallTotal(b);
+      const total = getBillTotal(b);
+      return `<tr>
+        <td>${escapeHtml(brMonth(b.month))}</td>
+        <td>${escapeHtml(brDate(b.dueDate))}</td>
+        <td>${b.paidDate ? `Paga (${escapeHtml(brDate(b.paidDate))})` : "Em aberto"}</td>
+        <td>${escapeHtml(brl(b.condominiumFee))}</td>
+        <td>${escapeHtml(brl(b.extraFee))}</td>
+        <td>${escapeHtml(brl(hall))}</td>
+        <td>${escapeHtml(brl(b.sewageTax))}</td>
+        <td>${escapeHtml(brl(b.reserveFund))}</td>
+        <td><strong>${escapeHtml(brl(total))}</strong></td>
+      </tr>`;
+    })
+    .join("");
+
+  return `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <title>Relatório de Condomínio — ${escapeHtml(period)}</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #18181b; margin: 28px; line-height: 1.45; }
+    h1 { margin: 0 0 4px; font-size: 22px; color: #007d79; }
+    .meta { color: #52525b; font-size: 13px; margin-bottom: 18px; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 18px; }
+    .card { border: 1px solid #e4e4e7; border-radius: 10px; padding: 10px 12px; }
+    .card span { display: block; font-size: 11px; color: #71717a; text-transform: uppercase; }
+    .card strong { font-size: 16px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border-bottom: 1px solid #e4e4e7; padding: 6px; text-align: left; }
+    th { background: #e6f6f5; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <h1>Relatório de Condomínio</h1>
+  <div class="meta">Meus Controles · Período: ${escapeHtml(period)} · Gerado em ${escapeHtml(brDate(getTodayIso()))}</div>
+  <div class="grid">
+    <div class="card"><span>Cobranças</span><strong>${bills.length}</strong></div>
+    <div class="card"><span>Total no período</span><strong>${escapeHtml(brl(totalSpent))}</strong></div>
+    <div class="card"><span>Média mensal</span><strong>${escapeHtml(brl(avg))}</strong></div>
+  </div>
+  <table>
+    <thead><tr><th>Ref.</th><th>Venc.</th><th>Status</th><th>Condomínio</th><th>Extra</th><th>Salão</th><th>Esgoto</th><th>Fundo</th><th>Total</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="9">Nenhuma cobrança neste período.</td></tr>'}</tbody>
+  </table>
+</body>
+</html>`;
+}
 
 export function CondoExpensesModule({
   tab,
@@ -61,13 +226,37 @@ export function CondoExpensesModule({
   const [reserveFund, setReserveFund] = useState("10,00");
   const [paidDate, setPaidDate] = useState("");
   const [editingBill, setEditingBill] = useState<CondoBill | null>(null);
-  const ordered = [...bills].sort((a, b) => b.month.localeCompare(a.month));
-  const total = (bill: CondoBill) =>
-    bill.condominiumFee +
-    bill.extraFee +
-    getPartyHallTotal(bill) +
-    bill.sewageTax +
-    bill.reserveFund;
+
+  const [dashboardPeriod, setDashboardPeriod] = useState<PeriodOption>("6 meses");
+  const [breakdownScope, setBreakdownScope] = useState<"period" | "last">("period");
+  const [historyPeriod, setHistoryPeriod] = useState<PeriodOption>("Tudo");
+  const [statusFilter, setStatusFilter] = useState<"all" | "open" | "paid">("all");
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
+
+  const orderedDesc = useMemo(
+    () => [...bills].sort((a, b) => b.month.localeCompare(a.month)),
+    [bills],
+  );
+
+  const dashboardBillsDesc = useMemo(
+    () => filterCondoByPeriod(orderedDesc, dashboardPeriod),
+    [orderedDesc, dashboardPeriod],
+  );
+  const dashboardBillsAsc = useMemo(
+    () => [...dashboardBillsDesc].reverse(),
+    [dashboardBillsDesc],
+  );
+
+  const historyBills = useMemo(() => {
+    const byPeriod = filterCondoByPeriod(orderedDesc, historyPeriod);
+    return byPeriod.filter((bill) =>
+      statusFilter === "all"
+        ? true
+        : statusFilter === "paid"
+          ? Boolean(bill.paidDate)
+          : !bill.paidDate,
+    );
+  }, [orderedDesc, historyPeriod, statusFilter]);
 
   const handleMonthChange = (nextMonth: string) => {
     setMonth(nextMonth);
@@ -179,14 +368,14 @@ export function CondoExpensesModule({
   };
 
   const togglePaid = async (bill: CondoBill) => {
-    const { id, paidDate, ...rest } = bill;
+    const { id, paidDate: existingPaid, ...rest } = bill;
     await db.put("condoBills", {
       id,
       ...rest,
-      ...(paidDate ? {} : { paidDate: getTodayIso() }),
+      ...(existingPaid ? {} : { paidDate: getTodayIso() }),
     });
     await refresh();
-    notify(paidDate ? "Pagamento marcado como em aberto." : "Condomínio marcado como pago.");
+    notify(existingPaid ? "Pagamento marcado como em aberto." : "Condomínio marcado como pago.");
   };
 
   if (tab === "add") {
@@ -375,33 +564,99 @@ export function CondoExpensesModule({
   }
 
   if (tab === "history") {
+    const periodFilteredForReport = filterCondoByPeriod(orderedDesc, historyPeriod);
     return (
-      <section className="fixed-page history-page">
-        <h1>Histórico do condomínio</h1>
-        <p>
-          {bills.length} cobrança{bills.length === 1 ? "" : "s"} registrada{bills.length === 1 ? "" : "s"}
-        </p>
-        {ordered.length ? (
-          <div className="list">
-            {ordered.map((bill) => (
-              <BillCard
-                key={bill.id}
-                bill={bill}
-                total={total(bill)}
-                onTogglePaid={togglePaid}
-                onEdit={setEditingBill}
-              />
-            ))}
+      <section className="history-page">
+        <div className="title-row">
+          <div>
+            <h1>Histórico do Condomínio</h1>
+            <p>
+              {historyBills.length}{" "}
+              {historyBills.length === 1 ? "cobrança exibida" : "cobranças exibidas"}
+            </p>
           </div>
-        ) : (
+          <div className="period-control">
+            <Chips
+              values={["6 meses", "1 ano", "Tudo"]}
+              value={historyPeriod}
+              onChange={(v) => setHistoryPeriod(v as PeriodOption)}
+            />
+          </div>
+        </div>
+
+        <div className="filter-strip">
+          <Chips
+            values={["all", "open", "paid"]}
+            value={statusFilter}
+            onChange={(v) => setStatusFilter(v as "all" | "open" | "paid")}
+            labels={{ all: "Todas", open: "Em aberto", paid: "Pagas" }}
+          />
+        </div>
+
+        {bills.length > 0 && (
+          <div className="report-bar">
+            <span>Relatório ({historyPeriod})</span>
+            <div className="report-bar-actions">
+              <button
+                type="button"
+                onClick={() => {
+                  printHtmlReport(
+                    buildCondoReportHtml(periodFilteredForReport, historyPeriod),
+                  );
+                  notify("Relatório de condomínio pronto para imprimir/salvar PDF.");
+                }}
+              >
+                Exportar PDF
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  download(
+                    `condominio_${getTodayIso()}.csv`,
+                    buildCondoReportCsv(periodFilteredForReport, historyPeriod),
+                    "text/csv;charset=utf-8",
+                  );
+                  notify("Planilha Excel (.csv) exportada.");
+                }}
+              >
+                Excel (.csv)
+              </button>
+            </div>
+          </div>
+        )}
+
+        {historyBills.length === 0 ? (
           <Empty
             icon={<ControlIcon name="condo" size={34} />}
-            title="Nenhuma cobrança registrada."
-            text="As cobranças mensais do condomínio aparecerão aqui."
-            actionLabel={onNavigate ? "Registrar cobrança" : undefined}
-            onAction={onNavigate ? () => onNavigate("add") : undefined}
+            title="Nenhuma cobrança encontrada."
+            text={
+              bills.length === 0
+                ? "As cobranças mensais do condomínio aparecerão aqui."
+                : "Ajuste os filtros de período ou status para visualizar outras cobranças."
+            }
+            actionLabel={bills.length === 0 && onNavigate ? "Registrar cobrança" : undefined}
+            onAction={bills.length === 0 && onNavigate ? () => onNavigate("add") : undefined}
           />
+        ) : (
+          <div className="list">
+            {historyBills.map((bill) => {
+              const rowKey = String(bill.id ?? bill.month);
+              return (
+                <CondoBillRow
+                  key={rowKey}
+                  bill={bill}
+                  isExpanded={expandedKey === rowKey}
+                  onToggleExpand={() =>
+                    setExpandedKey(expandedKey === rowKey ? null : rowKey)
+                  }
+                  onTogglePaid={togglePaid}
+                  onEdit={setEditingBill}
+                />
+              );
+            })}
+          </div>
         )}
+
         {editingBill && (
           <EditCondoBillModal
             bill={editingBill}
@@ -428,13 +683,37 @@ export function CondoExpensesModule({
   }
 
   const currentMonth = getTodayIso().slice(0, 7);
-  const current = bills.find((bill) => bill.month === currentMonth) ?? ordered[0];
+  const current =
+    orderedDesc.find((bill) => bill.month === currentMonth) ?? orderedDesc[0];
+  const periodTotal = dashboardBillsDesc.reduce(
+    (sum, bill) => sum + getBillTotal(bill),
+    0,
+  );
   const avgTotal =
-    ordered.length > 0
-      ? ordered.reduce((sum, bill) => sum + total(bill), 0) / ordered.length
-      : 0;
-  const openCount = ordered.filter((bill) => !bill.paidDate).length;
-  const partyHallEntries = ordered.flatMap((bill) =>
+    dashboardBillsDesc.length > 0 ? periodTotal / dashboardBillsDesc.length : 0;
+  const openCount = dashboardBillsDesc.filter((bill) => !bill.paidDate).length;
+
+  const chartPoints = dashboardBillsAsc.map((bill) => {
+    const hall = getPartyHallTotal(bill);
+    const parts = [
+      `Taxa ${brl(bill.condominiumFee)}`,
+      bill.extraFee > 0 ? `Extra ${brl(bill.extraFee)}` : null,
+      hall > 0 ? `Salão ${brl(hall)}` : null,
+    ].filter(Boolean);
+    return {
+      key: String(bill.id ?? bill.month),
+      label: shortMonthLabel(bill.month),
+      value: getBillTotal(bill),
+      sublabel: parts.join(" · "),
+    };
+  });
+
+  const periodBreakdown = buildCondoBreakdown(dashboardBillsDesc);
+  const lastBreakdown = current ? buildCondoBreakdown([current]) : null;
+  const activeBreakdown =
+    breakdownScope === "last" && lastBreakdown ? lastBreakdown : periodBreakdown;
+
+  const partyHallEntries = dashboardBillsDesc.flatMap((bill) =>
     getPartyHallUsages(bill).map((usage, idx) => ({
       key: `hall-${bill.id}-${idx}`,
       month: bill.month,
@@ -442,96 +721,28 @@ export function CondoExpensesModule({
       fee: usage.fee,
     })),
   );
-  const partyHallTotal = partyHallEntries.reduce((sum, entry) => sum + entry.fee, 0);
+  const partyHallTotal = partyHallEntries.reduce(
+    (sum, entry) => sum + entry.fee,
+    0,
+  );
 
   return (
-    <section className="fixed-page dashboard">
+    <section className="dashboard fixed-page">
       <div className="title-row">
         <div>
           <h1>Condomínio</h1>
           <p>Taxa mensal, taxa extra, salão de festas, esgoto e fundo de reserva</p>
         </div>
+        <div className="period-control">
+          <Chips
+            values={["6 meses", "1 ano", "Tudo"]}
+            value={dashboardPeriod}
+            onChange={(v) => setDashboardPeriod(v as PeriodOption)}
+          />
+        </div>
       </div>
 
-      {ordered.length > 0 && (
-        <div className="carbon-kpi-strip">
-          <article className="carbon-kpi-tile carbon-kpi-primary">
-            <span className="eyebrow">
-              {current?.month === currentMonth ? `MÊS ATUAL · ${brMonth(current.month)}` : `ÚLTIMA COBRANÇA · ${brMonth(current.month)}`}
-            </span>
-            <strong>
-              <CountUpValue value={total(current)} format={brl} />
-            </strong>
-            <small>
-              {current.paidDate ? `Pago em ${brDate(current.paidDate)}` : `Vence em ${brDate(current.dueDate)}`}
-            </small>
-          </article>
-
-          <article className="carbon-kpi-tile">
-            <span className="eyebrow">MÉDIA MENSAL</span>
-            <strong>
-              <CountUpValue value={avgTotal} format={brl} />
-            </strong>
-            <small>
-              {ordered.length} {ordered.length === 1 ? "mês registrado" : "meses registrados"}
-            </small>
-          </article>
-
-          <article className="carbon-kpi-tile">
-            <span className="eyebrow">EM ABERTO</span>
-            <strong className={openCount > 0 ? "text-warn" : "text-good"}>
-              {openCount}
-            </strong>
-            <small>
-              {openCount === 0
-                ? "Todas as cobranças quitadas"
-                : `${openCount} ${openCount === 1 ? "cobrança pendente" : "cobranças pendentes"}`}
-            </small>
-          </article>
-        </div>
-      )}
-
-      {partyHallEntries.length > 0 && (
-        <article className="stats-card condo-party-card">
-          <div className="stats-head condo-party-head">
-            <div>
-              <h2>Uso do Salão de Festas</h2>
-              <span className="chart-period">
-                {partyHallEntries.length}{" "}
-                {partyHallEntries.length === 1 ? "uso registrado" : "usos registrados"}
-              </span>
-            </div>
-            <strong>{brl(partyHallTotal)}</strong>
-          </div>
-          <div className="condo-party-list">
-            {partyHallEntries.map((entry) => (
-              <div className="condo-party-item" key={entry.key}>
-                <div>
-                  <strong>
-                    {entry.date ? brDate(entry.date) : `Ref. ${brMonth(entry.month)}`}
-                  </strong>
-                  <span>Cobrança de {brMonth(entry.month)}</span>
-                </div>
-                <b>{brl(entry.fee)}</b>
-              </div>
-            ))}
-          </div>
-        </article>
-      )}
-
-      {ordered.length ? (
-        <div className="list">
-          {ordered.slice(0, 4).map((bill) => (
-            <BillCard
-              key={bill.id}
-              bill={bill}
-              total={total(bill)}
-              onTogglePaid={togglePaid}
-              onEdit={setEditingBill}
-            />
-          ))}
-        </div>
-      ) : (
+      {orderedDesc.length === 0 ? (
         <Empty
           icon={<ControlIcon name="condo" size={34} />}
           title="Nenhuma cobrança cadastrada."
@@ -539,7 +750,163 @@ export function CondoExpensesModule({
           actionLabel={onNavigate ? "Registrar cobrança" : undefined}
           onAction={onNavigate ? () => onNavigate("add") : undefined}
         />
+      ) : (
+        <>
+          <div className="carbon-kpi-strip">
+            <article className="carbon-kpi-tile carbon-kpi-primary">
+              <span className="eyebrow">
+                {current?.month === currentMonth
+                  ? `MÊS ATUAL · ${brMonth(current.month)}`
+                  : `ÚLTIMA COBRANÇA · ${brMonth(current.month)}`}
+              </span>
+              <strong>
+                <CountUpValue value={getBillTotal(current)} format={brl} />
+              </strong>
+              <small>
+                {current.paidDate
+                  ? `Pago em ${brDate(current.paidDate)}`
+                  : `Vence em ${brDate(current.dueDate)}`}
+              </small>
+            </article>
+
+            <article className="carbon-kpi-tile">
+              <span className="eyebrow">MÉDIA MENSAL · {dashboardPeriod}</span>
+              <strong>
+                {dashboardBillsDesc.length > 0 ? (
+                  <CountUpValue value={avgTotal} format={brl} />
+                ) : (
+                  "—"
+                )}
+              </strong>
+              <small>
+                {dashboardBillsDesc.length}{" "}
+                {dashboardBillsDesc.length === 1
+                  ? "mês no período"
+                  : "meses no período"}
+              </small>
+            </article>
+
+            <article className="carbon-kpi-tile">
+              <span className="eyebrow">EM ABERTO</span>
+              <strong className={openCount > 0 ? "text-warn" : "text-good"}>
+                {openCount}
+              </strong>
+              <small>
+                {openCount === 0
+                  ? "Todas quitadas no período"
+                  : `${openCount} ${openCount === 1 ? "cobrança pendente" : "cobranças pendentes"}`}
+              </small>
+            </article>
+          </div>
+
+          <TrendLineChart
+            title="Evolução mensal do condomínio"
+            subtitle={`${dashboardPeriod} · toque em um mês para ver o resumo`}
+            points={chartPoints}
+            formatValue={brl}
+            gradientId="condoTrendGrad"
+            emptyText="Nenhuma cobrança neste período. Selecione 1 ano ou Tudo."
+          />
+
+          {activeBreakdown.items.length > 0 && (
+            <article className="stats-card energy-breakdown-card">
+              <div className="stats-head">
+                <div>
+                  <h2>Composição das cobranças</h2>
+                  <p className="energy-breakdown-sub">
+                    {breakdownScope === "last" && current
+                      ? `Ref. ${brMonth(current.month)} · ${brl(activeBreakdown.totalAmount)}`
+                      : `${activeBreakdown.billCount} ${activeBreakdown.billCount === 1 ? "cobrança" : "cobranças"} (${dashboardPeriod}) · ${brl(activeBreakdown.totalAmount)}`}
+                  </p>
+                </div>
+                {lastBreakdown && dashboardBillsDesc.length > 1 && (
+                  <Chips
+                    values={["period", "last"]}
+                    value={breakdownScope}
+                    onChange={(v) => setBreakdownScope(v as "period" | "last")}
+                    labels={{ period: dashboardPeriod, last: "Última" }}
+                  />
+                )}
+              </div>
+
+              <div className="breakdown-list">
+                {activeBreakdown.items.map((item) => (
+                  <div className="breakdown-row" key={item.key}>
+                    <div className="breakdown-row-head">
+                      <span>{item.label}</span>
+                      <b>
+                        {brl(item.amount)}{" "}
+                        <small>({fmtDecimal(item.percent, 1)}%)</small>
+                      </b>
+                    </div>
+                    <div className="progress-track">
+                      <div
+                        className="progress-fill"
+                        style={{
+                          width: `${Math.min(100, Math.max(2, item.percent))}%`,
+                          backgroundColor: item.color,
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </article>
+          )}
+
+          {partyHallEntries.length > 0 && (
+            <article className="stats-card condo-party-card">
+              <div className="stats-head condo-party-head">
+                <div>
+                  <h2>Uso do Salão de Festas</h2>
+                  <span className="chart-period">
+                    {partyHallEntries.length}{" "}
+                    {partyHallEntries.length === 1
+                      ? "uso registrado"
+                      : "usos registrados"}{" "}
+                    ({dashboardPeriod})
+                  </span>
+                </div>
+                <strong>{brl(partyHallTotal)}</strong>
+              </div>
+              <div className="condo-party-list">
+                {partyHallEntries.map((entry) => (
+                  <div className="condo-party-item" key={entry.key}>
+                    <div>
+                      <strong>
+                        {entry.date
+                          ? brDate(entry.date)
+                          : `Ref. ${brMonth(entry.month)}`}
+                      </strong>
+                      <span>Cobrança de {brMonth(entry.month)}</span>
+                    </div>
+                    <b>{brl(entry.fee)}</b>
+                  </div>
+                ))}
+              </div>
+            </article>
+          )}
+
+          <div className="list condo-recent-list">
+            {orderedDesc.slice(0, 4).map((bill) => {
+              const rowKey = `dash-${bill.id ?? bill.month}`;
+              return (
+                <CondoBillRow
+                  key={rowKey}
+                  bill={bill}
+                  isExpanded={expandedKey === rowKey}
+                  onToggleExpand={() =>
+                    setExpandedKey(expandedKey === rowKey ? null : rowKey)
+                  }
+                  onTogglePaid={togglePaid}
+                  onEdit={setEditingBill}
+                />
+              );
+            })}
+          </div>
+        </>
       )}
+
       {editingBill && (
         <EditCondoBillModal
           bill={editingBill}
@@ -556,77 +923,154 @@ export function CondoExpensesModule({
   );
 }
 
-function BillCard({
+function CondoBillRow({
   bill,
-  total,
+  isExpanded,
+  onToggleExpand,
   onTogglePaid,
   onEdit,
 }: {
   bill: CondoBill;
-  total: number;
+  isExpanded: boolean;
+  onToggleExpand: () => void;
   onTogglePaid: (bill: CondoBill) => void;
   onEdit: (bill: CondoBill) => void;
 }) {
   const hallUsages = getPartyHallUsages(bill);
+  const total = getBillTotal(bill);
+  const pct = (value: number) =>
+    total > 0 ? fmtDecimal((value / total) * 100, 1) : "0,0";
+
   return (
-    <article className="row condo-bill-row">
-      <div className="row-main">
-        <div className="row-title-line">
-          <strong>{brMonth(bill.month)}</strong>
-          <span className={`status-pill ${bill.paidDate ? "status-paid" : "status-open"}`}>
-            {bill.paidDate ? "Paga" : "Em aberto"}
-          </span>
-          {hallUsages.length > 0 && (
-            <span className="status-pill condo-party-pill">
-              Salão de Festas{hallUsages.length > 1 ? ` (${hallUsages.length}×)` : ""}
+    <article
+      className={`row energy-row${isExpanded ? " energy-row-expanded" : ""}`}
+    >
+      <div className="energy-row-header">
+        <div className="row-main">
+          <div className="row-title-line">
+            <strong>Ref. {brMonth(bill.month)}</strong>
+            <span
+              className={`status-pill ${bill.paidDate ? "status-paid" : "status-open"}`}
+            >
+              {bill.paidDate ? "Paga" : "Aberta"}
             </span>
-          )}
-        </div>
-        <span>Vencimento {brDate(bill.dueDate)}</span>
-        <div className="condo-breakdown">
+            {hallUsages.length > 0 && (
+              <span className="status-pill condo-party-pill">
+                Salão{hallUsages.length > 1 ? ` (${hallUsages.length}×)` : ""}
+              </span>
+            )}
+          </div>
           <span>
-            Taxa de Condomínio <b>{brl(bill.condominiumFee)}</b>
+            Venc. {brDate(bill.dueDate)}
+            {bill.paidDate ? ` · Pago em ${brDate(bill.paidDate)}` : ""}
+            {bill.extraFee > 0 ? ` · ${bill.extraDescription || "Taxa extra"}` : ""}
           </span>
-          {bill.extraFee > 0 && (
+        </div>
+        <div className="row-right">
+          <b>{brl(total)}</b>
+          <div className="row-actions">
+            <button
+              type="button"
+              className="mini-btn"
+              onClick={onToggleExpand}
+              title={isExpanded ? "Ocultar detalhes" : "Ver composição"}
+              aria-expanded={isExpanded}
+              aria-label={`Detalhes da cobrança ${brMonth(bill.month)}`}
+            >
+              {isExpanded ? "▴" : "▾"}
+            </button>
+            <button
+              type="button"
+              className="mini-btn"
+              onClick={() => onTogglePaid(bill)}
+              title={
+                bill.paidDate ? "Reabrir (marcar em aberto)" : "Marcar como paga"
+              }
+              aria-label={
+                bill.paidDate
+                  ? `Reabrir cobrança ${brMonth(bill.month)}`
+                  : `Marcar cobrança ${brMonth(bill.month)} como paga`
+              }
+            >
+              {bill.paidDate ? "↺" : "✓"}
+            </button>
+            <button
+              type="button"
+              className="mini-btn"
+              onClick={() => onEdit(bill)}
+              title="Editar cobrança"
+              aria-label={`Editar cobrança ${brMonth(bill.month)}`}
+            >
+              ✎
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {isExpanded && (
+        <div className="energy-row-detail">
+          <div className="energy-detail-meta">
             <span>
-              {bill.extraDescription || "Taxa Extra"} <b>{brl(bill.extraFee)}</b>
+              Vencimento: <b>{brDate(bill.dueDate)}</b>
             </span>
-          )}
-          {hallUsages.map((usage, idx) => (
-            <span key={`usage-${idx}`}>
-              Uso do Salão de Festas
-              {usage.date ? ` (${brDate(usage.date)})` : ""}{" "}
-              <b>{brl(usage.fee)}</b>
+            <span>
+              Situação:{" "}
+              <b>
+                {bill.paidDate ? `Paga em ${brDate(bill.paidDate)}` : "Em aberto"}
+              </b>
             </span>
-          ))}
-          <span>
-            Água (Taxa de Esgoto) <b>{brl(bill.sewageTax)}</b>
-          </span>
-          <span>
-            Fundo de Reserva <b>{brl(bill.reserveFund)}</b>
-          </span>
+            {hallUsages.length > 0 && (
+              <span>
+                Salão de Festas:{" "}
+                <b>
+                  {hallUsages.length}{" "}
+                  {hallUsages.length === 1 ? "reserva" : "reservas"}
+                </b>
+              </span>
+            )}
+          </div>
+
+          <div className="energy-detail-breakdown">
+            <div className="energy-detail-line">
+              <span>Taxa de Condomínio</span>
+              <b>
+                {brl(bill.condominiumFee)} <small>({pct(bill.condominiumFee)}%)</small>
+              </b>
+            </div>
+            {bill.extraFee > 0 && (
+              <div className="energy-detail-line">
+                <span>{bill.extraDescription || "Taxa Extra"}</span>
+                <b>
+                  {brl(bill.extraFee)} <small>({pct(bill.extraFee)}%)</small>
+                </b>
+              </div>
+            )}
+            {hallUsages.map((usage, idx) => (
+              <div className="energy-detail-line" key={`usage-${idx}`}>
+                <span>
+                  Uso do Salão de Festas
+                  {usage.date ? ` (${brDate(usage.date)})` : ""}
+                </span>
+                <b>
+                  {brl(usage.fee)} <small>({pct(usage.fee)}%)</small>
+                </b>
+              </div>
+            ))}
+            <div className="energy-detail-line">
+              <span>Água (Taxa de Esgoto)</span>
+              <b>
+                {brl(bill.sewageTax)} <small>({pct(bill.sewageTax)}%)</small>
+              </b>
+            </div>
+            <div className="energy-detail-line">
+              <span>Fundo de Reserva</span>
+              <b>
+                {brl(bill.reserveFund)} <small>({pct(bill.reserveFund)}%)</small>
+              </b>
+            </div>
+          </div>
         </div>
-        {bill.paidDate && <small className="row-notes">Pago em {brDate(bill.paidDate)}</small>}
-      </div>
-      <div className="row-right">
-        <b>{brl(total)}</b>
-        <div className="fixed-actions">
-          <button
-            type="button"
-            className="fixed-archive"
-            onClick={() => onEdit(bill)}
-          >
-            Editar
-          </button>
-          <button
-            type="button"
-            className={bill.paidDate ? "fixed-archive" : undefined}
-            onClick={() => onTogglePaid(bill)}
-          >
-            {bill.paidDate ? "Reabrir" : "Marcar pago"}
-          </button>
-        </div>
-      </div>
+      )}
     </article>
   );
 }

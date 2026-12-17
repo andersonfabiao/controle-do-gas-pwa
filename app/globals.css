@@ -5475,8 +5475,11 @@ nav button.selected .nav-icon {
   gap: 8px;
 }
 .condo-party-card {
-  margin-top: 0;
-  margin-bottom: 16px;
+  margin-top: 16px;
+  margin-bottom: 0;
+}
+.condo-recent-list {
+  margin-top: 16px;
 }
 .condo-party-head {
   display: flex;

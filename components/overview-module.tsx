@@ -18,6 +18,8 @@ import type { EnergyProfile } from "@/lib/energy-metrics";
 import type { CarProfile } from "@/lib/car-metrics";
 import type { AppCategory } from "@/lib/storage";
 import type { CarAddMode } from "@/components/car-module";
+import { MonthlyBudgetCard } from "@/components/monthly-budget-card";
+import type { MonthlyBudgets } from "@/lib/monthly-budget";
 import {
   brDate,
   brl,
@@ -639,11 +641,15 @@ function ControlsShareCard({
 export function OverviewDashboard({
   expenses,
   alerts,
+  budgets,
+  onSaveBudgets,
   onSelectCategory,
   onQuickAdd,
 }: {
   expenses: ConsolidatedExpenseItem[];
   alerts: OverviewAlert[];
+  budgets: MonthlyBudgets;
+  onSaveBudgets: (budgets: MonthlyBudgets) => Promise<void>;
   onSelectCategory: (cat: AppCategory) => void;
   onQuickAdd: (
     cat: Exclude<AppCategory, "overview">,
@@ -679,6 +685,11 @@ export function OverviewDashboard({
         ? null
         : computeMonthConsolidatedMetrics(expenses, selectedMonth),
     [expenses, isAllMonths, selectedMonth],
+  );
+
+  const budgetMetrics = useMemo(
+    () => monthMetrics ?? computeMonthConsolidatedMetrics(expenses, currentMonthKey),
+    [monthMetrics, expenses, currentMonthKey],
   );
 
   const allTimeMetrics = useMemo(
@@ -776,6 +787,12 @@ export function OverviewDashboard({
           )}
         </div>
       </div>
+
+      <MonthlyBudgetCard
+        metrics={budgetMetrics}
+        budgets={budgets}
+        onSave={onSaveBudgets}
+      />
 
       {alerts.length > 0 && (
         <div className="overview-alerts">

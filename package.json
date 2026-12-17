@@ -9,7 +9,8 @@
     "dev": "next dev",
     "build": "next build",
     "lint": "eslint .",
-    "test": "npm run build && node --test tests/build-output.test.mjs tests/gas-metrics.test.mjs tests/modules-metrics.test.mjs"
+    "test:e2e": "playwright test",
+    "test": "npm run build && node --test tests/build-output.test.mjs tests/gas-metrics.test.mjs tests/modules-metrics.test.mjs tests/backup.test.mjs"
   },
   "dependencies": {
     "next": "16.2.6",
@@ -17,6 +18,7 @@
     "react-dom": "19.2.6"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@types/node": "22.19.19",
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",

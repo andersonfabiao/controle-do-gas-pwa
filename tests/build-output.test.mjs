@@ -73,14 +73,18 @@ test("implements Phase 3 navigation labels, supplier comparison, and savings car
 });
 
 test("implements Phase 4 consumption stats, reminders, and report exports", async () => {
-  const page = await readFile(new URL("../app/page.tsx", import.meta.url), "utf8");
+  const [page, settings] = await Promise.all([
+    readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../components/settings-module.tsx", import.meta.url), "utf8"),
+  ]);
+  const source = page + settings;
 
-  assert.match(page, /Estatísticas de consumo/);
-  assert.match(page, /Gasto mensal estimado/);
-  assert.match(page, /LEMBRETES DE REPOSIÇÃO/);
-  assert.match(page, /Adicionar ao calendário \(\.ics\)/);
-  assert.match(page, /Exportar relatório PDF/);
-  assert.match(page, /Exportar planilha Excel \(\.csv\)/);
+  assert.match(source, /Estatísticas de consumo/);
+  assert.match(source, /Gasto mensal estimado/);
+  assert.match(source, /LEMBRETES DE REPOSIÇÃO/);
+  assert.match(source, /Adicionar ao calendário \(\.ics\)/);
+  assert.match(source, /Exportar relatório PDF/);
+  assert.match(source, /Exportar planilha Excel \(\.csv\)/);
 });
 
 test("supports top Gas / Water 20L switcher, water theme, 3-jug inventory, Indaiá exclusivity, and swaps", async () => {

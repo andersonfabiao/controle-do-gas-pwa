@@ -5371,3 +5371,106 @@ nav button.selected .nav-icon {
     border-top: 1px solid color-mix(in srgb, var(--green) 20%, transparent);
   }
 }
+
+/* Condo party hall checkbox, inputs & summary card */
+.condo-party-hall-box {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--chips-bg);
+  border: 1px solid var(--divider);
+  transition:
+    border-color 180ms ease,
+    background-color 180ms ease;
+}
+.condo-party-hall-box.active {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--divider));
+  background: color-mix(in srgb, var(--accent) 7%, var(--chips-bg));
+}
+.condo-form label.condo-check {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--label);
+}
+.condo-form label.condo-check input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.condo-party-hall-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.condo-party-card {
+  margin-top: 0;
+  margin-bottom: 16px;
+}
+.condo-party-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.condo-party-head > strong {
+  font-family: "IBM Plex Mono", "Courier New", monospace;
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  color: var(--label);
+}
+.condo-party-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.condo-party-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: var(--chips-bg);
+  border: 1px solid var(--divider);
+}
+.condo-party-item > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.condo-party-item strong {
+  font-size: 13.5px;
+  color: var(--label);
+}
+.condo-party-item span {
+  font-size: 12px;
+  color: var(--label-2);
+}
+.condo-party-item b {
+  font-family: "IBM Plex Mono", "Courier New", monospace;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--label);
+  white-space: nowrap;
+}
+.condo-party-pill {
+  background: color-mix(in srgb, var(--cat-condo) 16%, transparent);
+  color: var(--cat-condo);
+  border-color: color-mix(in srgb, var(--cat-condo) 34%, transparent);
+}
+@media (max-width: 520px) {
+  .condo-party-hall-fields {
+    grid-template-columns: 1fr;
+  }
+}

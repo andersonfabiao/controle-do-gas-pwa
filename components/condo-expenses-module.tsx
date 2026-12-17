@@ -7,6 +7,13 @@ import { db, type CondoBill } from "@/lib/storage";
 import { ControlIcon, CountUpValue, Empty } from "@/components/ui-primitives";
 
 const money = (value: string) => Number(value.replace(",", ".")) || 0;
+const fmtMoneyInput = (value: number) => value.toFixed(2).replace(".", ",");
+const getPartyHallFee = (bill: CondoBill) =>
+  typeof bill.partyHallFee === "number" &&
+  Number.isFinite(bill.partyHallFee) &&
+  bill.partyHallFee > 0
+    ? bill.partyHallFee
+    : 0;
 
 export function CondoExpensesModule({
   tab,
@@ -26,11 +33,35 @@ export function CondoExpensesModule({
   const [condominiumFee, setCondominiumFee] = useState("231,10");
   const [extraDescription, setExtraDescription] = useState("Taxa Extra A.G.E. - Parc. 4/4");
   const [extraFee, setExtraFee] = useState("52,15");
+  const [partyHallUsed, setPartyHallUsed] = useState(false);
+  const [partyHallDate, setPartyHallDate] = useState("");
+  const [partyHallFee, setPartyHallFee] = useState("");
   const [sewageTax, setSewageTax] = useState("43,86");
   const [reserveFund, setReserveFund] = useState("10,00");
   const ordered = [...bills].sort((a, b) => b.month.localeCompare(a.month));
   const total = (bill: CondoBill) =>
-    bill.condominiumFee + bill.extraFee + bill.sewageTax + bill.reserveFund;
+    bill.condominiumFee +
+    bill.extraFee +
+    getPartyHallFee(bill) +
+    bill.sewageTax +
+    bill.reserveFund;
+
+  const handleMonthChange = (nextMonth: string) => {
+    setMonth(nextMonth);
+    const existing = bills.find((bill) => bill.month === nextMonth);
+    if (!existing) return;
+    setDueDate(existing.dueDate || "");
+    setCondominiumFee(fmtMoneyInput(existing.condominiumFee));
+    setExtraFee(existing.extraFee > 0 ? fmtMoneyInput(existing.extraFee) : "0,00");
+    setExtraDescription(existing.extraDescription || "");
+    const existingHallFee = getPartyHallFee(existing);
+    const usedHall = Boolean(existing.partyHallUsed || existingHallFee > 0);
+    setPartyHallUsed(usedHall);
+    setPartyHallDate(existing.partyHallDate || "");
+    setPartyHallFee(existingHallFee > 0 ? fmtMoneyInput(existingHallFee) : "");
+    setSewageTax(fmtMoneyInput(existing.sewageTax));
+    setReserveFund(fmtMoneyInput(existing.reserveFund));
+  };
 
   const saveBill = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -38,7 +69,18 @@ export function CondoExpensesModule({
       notify("Informe o mês de referência, vencimento e valores válidos.", true);
       return;
     }
-    const values = [money(condominiumFee), money(extraFee), money(sewageTax), money(reserveFund)];
+    const parsedPartyHallFee = partyHallUsed ? money(partyHallFee) : 0;
+    if (partyHallUsed && (!partyHallDate || !(parsedPartyHallFee > 0))) {
+      notify("Informe a data de uso e o valor do Salão de Festas.", true);
+      return;
+    }
+    const values = [
+      money(condominiumFee),
+      money(extraFee),
+      parsedPartyHallFee,
+      money(sewageTax),
+      money(reserveFund),
+    ];
     if (values.some((value) => value < 0)) {
       notify("Os valores não podem ser negativos.", true);
       return;
@@ -51,9 +93,19 @@ export function CondoExpensesModule({
       condominiumFee: values[0],
       extraFee: values[1],
       extraDescription: extraDescription.trim(),
-      sewageTax: values[2],
-      reserveFund: values[3],
+      ...(partyHallUsed
+        ? {
+            partyHallUsed: true,
+            partyHallDate,
+            partyHallFee: values[2],
+          }
+        : {}),
+      sewageTax: values[3],
+      reserveFund: values[4],
     });
+    setPartyHallUsed(false);
+    setPartyHallDate("");
+    setPartyHallFee("");
     await refresh();
     notify(`Cobrança do condomínio de ${brMonth(month)} salva (${brl(values.reduce((a, b) => a + b, 0))}).`);
   };
@@ -71,15 +123,19 @@ export function CondoExpensesModule({
 
   if (tab === "add") {
     const previewTotal =
-      money(condominiumFee) + money(extraFee) + money(sewageTax) + money(reserveFund);
+      money(condominiumFee) +
+      money(extraFee) +
+      (partyHallUsed ? money(partyHallFee) : 0) +
+      money(sewageTax) +
+      money(reserveFund);
     return (
       <section className="fixed-page form-page">
         <h1>Composição do condomínio</h1>
-        <p>Registre cada cobrança mensal. A taxa extra pode variar ou voltar em outro mês; o esgoto já compõe o total.</p>
+        <p>Registre cada cobrança mensal. A taxa extra e o uso do salão de festas podem variar por mês; o esgoto já compõe o total.</p>
         <form className="fixed-form condo-form" onSubmit={saveBill}>
           <label>
             Mês de referência
-            <input type="month" value={month} onChange={(event) => setMonth(event.target.value)} required />
+            <input type="month" value={month} onChange={(event) => handleMonthChange(event.target.value)} required />
           </label>
           <label>
             Vencimento
@@ -110,6 +166,48 @@ export function CondoExpensesModule({
                 placeholder="Ex.: Taxa Extra A.G.E. · Parc. 1/4"
               />
             </label>
+          </div>
+          <div className={`condo-party-hall-box${partyHallUsed ? " active" : ""}`}>
+            <label className="condo-check">
+              <input
+                type="checkbox"
+                checked={partyHallUsed}
+                onChange={(event) => {
+                  const checked = event.target.checked;
+                  setPartyHallUsed(checked);
+                  if (!checked) {
+                    setPartyHallDate("");
+                    setPartyHallFee("");
+                  }
+                }}
+              />
+              <span>Usou o Salão de Festas</span>
+            </label>
+            {partyHallUsed && (
+              <div className="condo-party-hall-fields">
+                <label>
+                  Data de uso
+                  <input
+                    type="date"
+                    value={partyHallDate}
+                    onChange={(event) => setPartyHallDate(event.target.value)}
+                    required
+                  />
+                </label>
+                <label>
+                  Valor do Salão (R$)
+                  <input
+                    inputMode="decimal"
+                    placeholder="Ex.: 93,75"
+                    value={partyHallFee}
+                    onChange={(event) =>
+                      setPartyHallFee(event.target.value.replace(/[^0-9,.]/g, ""))
+                    }
+                    required
+                  />
+                </label>
+              </div>
+            )}
           </div>
           <label>
             Água (Taxa de Esgoto) (R$)
@@ -179,13 +277,20 @@ export function CondoExpensesModule({
       ? ordered.reduce((sum, bill) => sum + total(bill), 0) / ordered.length
       : 0;
   const openCount = ordered.filter((bill) => !bill.paidDate).length;
+  const partyHallBills = ordered.filter(
+    (bill) => getPartyHallFee(bill) > 0 || bill.partyHallUsed,
+  );
+  const partyHallTotal = partyHallBills.reduce(
+    (sum, bill) => sum + getPartyHallFee(bill),
+    0,
+  );
 
   return (
     <section className="fixed-page dashboard">
       <div className="title-row">
         <div>
           <h1>Condomínio</h1>
-          <p>Taxa mensal, taxa extra, esgoto e fundo de reserva</p>
+          <p>Taxa mensal, taxa extra, salão de festas, esgoto e fundo de reserva</p>
         </div>
       </div>
 
@@ -227,6 +332,36 @@ export function CondoExpensesModule({
         </div>
       )}
 
+      {partyHallBills.length > 0 && (
+        <article className="stats-card condo-party-card">
+          <div className="stats-head condo-party-head">
+            <div>
+              <h2>Uso do Salão de Festas</h2>
+              <span className="chart-period">
+                {partyHallBills.length}{" "}
+                {partyHallBills.length === 1 ? "uso registrado" : "usos registrados"}
+              </span>
+            </div>
+            <strong>{brl(partyHallTotal)}</strong>
+          </div>
+          <div className="condo-party-list">
+            {partyHallBills.map((bill) => (
+              <div className="condo-party-item" key={`hall-${bill.id}`}>
+                <div>
+                  <strong>
+                    {bill.partyHallDate
+                      ? brDate(bill.partyHallDate)
+                      : `Ref. ${brMonth(bill.month)}`}
+                  </strong>
+                  <span>Cobrança de {brMonth(bill.month)}</span>
+                </div>
+                <b>{brl(getPartyHallFee(bill))}</b>
+              </div>
+            ))}
+          </div>
+        </article>
+      )}
+
       {ordered.length ? (
         <div className="list">
           {ordered.slice(0, 4).map((bill) => (
@@ -237,7 +372,7 @@ export function CondoExpensesModule({
         <Empty
           icon={<ControlIcon name="condo" size={34} />}
           title="Nenhuma cobrança cadastrada."
-          text="Registre a composição mensal do condomínio para acompanhar taxas, esgoto e fundo de reserva."
+          text="Registre a composição mensal do condomínio para acompanhar taxas, salão de festas, esgoto e fundo de reserva."
           actionLabel={onNavigate ? "Registrar cobrança" : undefined}
           onAction={onNavigate ? () => onNavigate("add") : undefined}
         />
@@ -255,6 +390,7 @@ function BillCard({
   total: number;
   onTogglePaid: (bill: CondoBill) => void;
 }) {
+  const hallFee = getPartyHallFee(bill);
   return (
     <article className="row condo-bill-row">
       <div className="row-main">
@@ -263,6 +399,9 @@ function BillCard({
           <span className={`status-pill ${bill.paidDate ? "status-paid" : "status-open"}`}>
             {bill.paidDate ? "Paga" : "Em aberto"}
           </span>
+          {(hallFee > 0 || bill.partyHallUsed) && (
+            <span className="status-pill condo-party-pill">Salão de Festas</span>
+          )}
         </div>
         <span>Vencimento {brDate(bill.dueDate)}</span>
         <div className="condo-breakdown">
@@ -272,6 +411,13 @@ function BillCard({
           {bill.extraFee > 0 && (
             <span>
               {bill.extraDescription || "Taxa Extra"} <b>{brl(bill.extraFee)}</b>
+            </span>
+          )}
+          {(hallFee > 0 || bill.partyHallUsed) && (
+            <span>
+              Uso do Salão de Festas
+              {bill.partyHallDate ? ` (${brDate(bill.partyHallDate)})` : ""}{" "}
+              <b>{brl(hallFee)}</b>
             </span>
           )}
           <span>

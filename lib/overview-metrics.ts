@@ -318,7 +318,14 @@ export function buildConsolidatedExpenses(params: {
 
   for (const b of params.condoBills ?? []) {
     if (!b?.month || !YEAR_MONTH_RE.test(b.month)) continue;
-    const amount = b.condominiumFee + b.extraFee + b.sewageTax + b.reserveFund;
+    const partyHallFee =
+      typeof b.partyHallFee === "number" &&
+      Number.isFinite(b.partyHallFee) &&
+      b.partyHallFee > 0
+        ? b.partyHallFee
+        : 0;
+    const amount =
+      b.condominiumFee + b.extraFee + partyHallFee + b.sewageTax + b.reserveFund;
     if (!(amount > 0)) continue;
     const date = b.paidDate && isValidIsoDate(b.paidDate) ? b.paidDate : b.dueDate && isValidIsoDate(b.dueDate) ? b.dueDate : `${b.month}-10`;
     items.push({
@@ -328,7 +335,7 @@ export function buildConsolidatedExpenses(params: {
       group: "casa",
       category: "condo",
       title: "Condomínio",
-      subtitle: `Taxa ${formatBrl(b.condominiumFee)} · Esgoto ${formatBrl(b.sewageTax)} · Fundo ${formatBrl(b.reserveFund)}${b.extraFee > 0 ? ` · ${b.extraDescription || "Taxa extra"} ${formatBrl(b.extraFee)}` : ""}${b.paidDate ? " · Paga" : " · Em aberto"}`,
+      subtitle: `Taxa ${formatBrl(b.condominiumFee)} · Esgoto ${formatBrl(b.sewageTax)} · Fundo ${formatBrl(b.reserveFund)}${b.extraFee > 0 ? ` · ${b.extraDescription || "Taxa extra"} ${formatBrl(b.extraFee)}` : ""}${partyHallFee > 0 ? ` · Salão de Festas${b.partyHallDate ? ` (${formatBrDate(b.partyHallDate)})` : ""} ${formatBrl(partyHallFee)}` : ""}${b.paidDate ? " · Paga" : " · Em aberto"}`,
       amount,
     });
   }

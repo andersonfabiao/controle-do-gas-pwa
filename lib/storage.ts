@@ -17,7 +17,20 @@ export type AppCategory = "overview" | "gas" | "water" | "energy" | "car" | "sub
 export type FixedCategory = "subscription" | "condo";
 export type FixedItem = { id: number; name: string; category: FixedCategory; amount: number; dueDay: number; includesSewage?: boolean; active: boolean };
 export type FixedPayment = { id: number; itemId: number; itemName: string; category: FixedCategory; amount: number; dueDate: string; paidDate: string };
-export type CondoBill = { id: number; month: string; dueDate: string; paidDate?: string; condominiumFee: number; extraFee: number; extraDescription: string; sewageTax: number; reserveFund: number };
+export type CondoBill = {
+  id: number;
+  month: string;
+  dueDate: string;
+  paidDate?: string;
+  condominiumFee: number;
+  extraFee: number;
+  extraDescription: string;
+  partyHallUsed?: boolean;
+  partyHallDate?: string;
+  partyHallFee?: number;
+  sewageTax: number;
+  reserveFund: number;
+};
 export type Theme = "auto" | "light" | "dark";
 
 export type AppBackupSettings = {

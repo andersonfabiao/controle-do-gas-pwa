@@ -673,4 +673,31 @@ test("overview: computes month-scoped metrics, available months and month shifti
   assert.equal(jan.previousMonthTotal, 480);
   assert.equal(jan.activeControlCount, 0);
   assert.equal(jan.topControl, null);
+
+  // Condo bill with party hall usage includes partyHallFee and partyHallDate
+  const condoConsolidated = buildConsolidatedExpenses({
+    gasEntries: [],
+    waterEntries: [],
+    energyBills: [],
+    carFuels: [],
+    carMaintenances: [],
+    condoBills: [
+      {
+        id: 1,
+        month: "2026-06",
+        dueDate: "2026-06-10",
+        condominiumFee: 231.1,
+        extraFee: 0,
+        extraDescription: "",
+        partyHallUsed: true,
+        partyHallDate: "2026-06-06",
+        partyHallFee: 93.75,
+        sewageTax: 43.86,
+        reserveFund: 10,
+      },
+    ],
+  });
+  assert.equal(condoConsolidated.length, 1);
+  assert.equal(Number(condoConsolidated[0].amount.toFixed(2)), 378.71);
+  assert.match(condoConsolidated[0].subtitle, /Salão de Festas \(06\/06\/2026\)/);
 });

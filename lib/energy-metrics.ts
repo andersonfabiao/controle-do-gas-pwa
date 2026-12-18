@@ -59,6 +59,10 @@ export type EnergyBill = {
   breakdown?: EnergyBillBreakdown;
   /** Bandeiras tarifárias por subperíodo do ciclo (opcional) */
   tariffFlagPeriods?: EnergyTariffFlagPeriod[];
+  /** Forma de pagamento (ex.: Pix, Cartão de crédito, Boleto, Débito em conta) */
+  mode?: string;
+  /** Parcelas quando pago no cartão de crédito */
+  installments?: number;
   /** Observações */
   notes?: string;
 };
@@ -745,11 +749,27 @@ export function sanitizeAndSortEnergyBills(bills: EnergyBill[]): EnergyBill[] {
           )
         : undefined;
 
+      const mode = typeof b.mode === "string" ? b.mode.trim() : "";
+      const isCredit = mode
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .includes("credito");
+      const installments =
+        isCredit &&
+        typeof b.installments === "number" &&
+        Number.isFinite(b.installments) &&
+        b.installments >= 1
+          ? Math.min(48, Math.round(b.installments))
+          : undefined;
+
       return {
         ...b,
         dueDate: isValidIsoDate(b.dueDate) ? b.dueDate : `${b.month}-10`,
         paid: Boolean(b.paid),
         tariffFlag,
+        ...(mode ? { mode } : {}),
+        ...(installments !== undefined ? { installments } : {}),
         ...(billingDays !== null ? { billingDays } : {}),
         ...(previousReading !== null ? { previousReading } : {}),
         ...(b.previousReadingDate && isValidIsoDate(b.previousReadingDate)
@@ -1195,16 +1215,22 @@ export function buildEnergyReportCsv(
 
   lines.push("HISTÓRICO DE CONTAS NO PERÍODO");
   lines.push(
-    "Mês Ref.;Vencimento;Status;Dias;Consumo (kWh);kWh/dia;Valor (R$);R$/kWh;Impostos (R$);Ilum. Pública (R$);Bandeira;Concessionária;Observações",
+    "Mês Ref.;Vencimento;Status;Pagamento;Dias;Consumo (kWh);kWh/dia;Valor (R$);R$/kWh;Impostos (R$);Ilum. Pública (R$);Bandeira;Concessionária;Observações",
   );
   for (const b of [...filtered].reverse()) {
     const costPerKwh = getCostPerKwh(b);
     const dailyKwh = getDailyKwh(b);
+    const payLabel = b.mode
+      ? b.installments && b.installments >= 1
+        ? `${b.mode} (${b.installments}×)`
+        : b.mode
+      : "";
     lines.push(
       [
         formatBrMonth(b.month),
         formatBrDate(b.dueDate),
         b.paid ? "Paga" : "Em aberto",
+        escapeCsvCell(payLabel),
         b.billingDays ? String(b.billingDays) : "-",
         String(b.kwh),
         dailyKwh !== null ? dailyKwh.toFixed(2).replace(".", ",") : "-",
@@ -1239,10 +1265,16 @@ export function buildEnergyPrintableReportHtml(
     .map((b) => {
       const rate = getCostPerKwh(b);
       const daily = getDailyKwh(b);
+      const payLabel = b.mode
+        ? b.installments && b.installments >= 1
+          ? `${b.mode} (${b.installments}×)`
+          : b.mode
+        : "—";
       return `<tr>
         <td>${escapeHtml(formatBrMonth(b.month))}</td>
         <td>${escapeHtml(formatBrDate(b.dueDate))}</td>
         <td>${b.paid ? "Paga" : "Em aberto"}</td>
+        <td>${escapeHtml(payLabel)}</td>
         <td>${b.billingDays ? `${b.billingDays} d` : "—"}</td>
         <td>${b.kwh} kWh${daily !== null ? ` (${daily.toFixed(1).replace(".", ",")}/d)` : ""}</td>
         <td>${escapeHtml(formatBrl(b.amount))}</td>
@@ -1281,9 +1313,9 @@ export function buildEnergyPrintableReportHtml(
   </div>
   <table>
     <thead>
-      <tr><th>Ref.</th><th>Vencimento</th><th>Status</th><th>Ciclo</th><th>Consumo</th><th>Valor</th><th>R$/kWh</th><th>Impostos</th><th>Bandeira</th></tr>
+      <tr><th>Ref.</th><th>Vencimento</th><th>Status</th><th>Pagamento</th><th>Ciclo</th><th>Consumo</th><th>Valor</th><th>R$/kWh</th><th>Impostos</th><th>Bandeira</th></tr>
     </thead>
-    <tbody>${rows || '<tr><td colspan="9">Sem contas registradas neste período.</td></tr>'}</tbody>
+    <tbody>${rows || '<tr><td colspan="10">Sem contas registradas neste período.</td></tr>'}</tbody>
   </table>
 </body>
 </html>`;

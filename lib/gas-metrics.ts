@@ -6,6 +6,7 @@ export type GasEntry = {
   date: string;
   price: number;
   mode: string;
+  installments?: number;
   vendor: string;
   notes?: string;
   category?: SupplyCategory;
@@ -1020,7 +1021,22 @@ export function buildReportCsv(
       ? "Data;Fornecedor;Qtd (20L);Valor total (R$);Valor unitário (R$);Forma de pagamento;Observações"
       : "Data;Fornecedor;Valor (R$);Forma de pagamento;Observações",
   );
+function formatGasPayment(mode?: string, installments?: number): string {
+  const clean = typeof mode === "string" ? mode.trim() : "";
+  if (!clean) return "";
+  if (
+    typeof installments === "number" &&
+    Number.isFinite(installments) &&
+    installments >= 1 &&
+    clean.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").includes("credito")
+  ) {
+    return `${clean} (${Math.round(installments)}×)`;
+  }
+  return clean;
+}
+
   for (const entry of [...filtered].reverse()) {
+    const payLabel = formatGasPayment(entry.mode, entry.installments);
     if (isWater) {
       const qty = getEntryQuantity(entry);
       const unitPrice = getUnitPrice(entry);
@@ -1031,7 +1047,7 @@ export function buildReportCsv(
           String(qty),
           entry.price.toFixed(2).replace(".", ","),
           unitPrice.toFixed(2).replace(".", ","),
-          escapeCsvCell(entry.mode || ""),
+          escapeCsvCell(payLabel),
           escapeCsvCell(entry.notes || ""),
         ].join(";"),
       );
@@ -1041,7 +1057,7 @@ export function buildReportCsv(
           formatBrDate(entry.date),
           escapeCsvCell(entry.vendor),
           entry.price.toFixed(2).replace(".", ","),
-          escapeCsvCell(entry.mode || ""),
+          escapeCsvCell(payLabel),
           escapeCsvCell(entry.notes || ""),
         ].join(";"),
       );
@@ -1142,12 +1158,25 @@ export function buildPrintableReportHtml(
     .map((e) => {
       const qty = getEntryQuantity(e);
       const qtyCell = isWater ? `<td>${qty}× 20L</td>` : "";
+      const payText =
+        typeof e.mode === "string" && e.mode.trim()
+          ? typeof e.installments === "number" &&
+            Number.isFinite(e.installments) &&
+            e.installments >= 1 &&
+            e.mode
+              .toLowerCase()
+              .normalize("NFD")
+              .replace(/[\u0300-\u036f]/g, "")
+              .includes("credito")
+            ? `${e.mode.trim()} (${Math.round(e.installments)}×)`
+            : e.mode.trim()
+          : "—";
       return `
       <tr>
         <td>${formatBrDate(e.date)}</td>
         <td>${escapeHtml(e.vendor)}</td>
         ${qtyCell}
-        <td>${escapeHtml(e.mode || "—")}</td>
+        <td>${escapeHtml(payText)}</td>
         <td>${escapeHtml(e.notes || "—")}</td>
         <td class="num">${formatBrl(e.price)}</td>
       </tr>`;

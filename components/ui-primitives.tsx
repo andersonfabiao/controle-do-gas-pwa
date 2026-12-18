@@ -10,6 +10,13 @@ import {
   type TouchEvent as ReactTouchEvent,
 } from "react";
 import type { PeriodOption } from "@/lib/gas-metrics";
+import {
+  brl,
+  CREDIT_INSTALLMENT_PRESETS,
+  isCreditCardMode,
+  MAX_INSTALLMENTS,
+  MODES,
+} from "@/lib/format";
 
 export const PERIOD_ORDER: PeriodOption[] = ["6 meses", "1 ano", "Tudo"];
 
@@ -73,6 +80,7 @@ export type ControlIconName =
   | "subscription"
   | "receipt"
   | "chart"
+  | "card"
   | "chevron_left"
   | "chevron_right";
 
@@ -244,6 +252,15 @@ export function ControlIcon({
       <svg {...common} strokeLinecap="round" strokeLinejoin="round">
         <path d="M5 3.5h14v17l-2.3-1.5-2.3 1.5-2.4-1.5-2.4 1.5-2.3-1.5L5 20.5v-17Z" />
         <path d="M8.5 8.5h7M8.5 12h7M8.5 15.5h4" />
+      </svg>
+    );
+  }
+  if (name === "card") {
+    return (
+      <svg {...common} strokeLinecap="round" strokeLinejoin="round">
+        <rect x="2.5" y="5" width="19" height="14" rx="2" />
+        <path d="M2.5 10h19" />
+        <path d="M6.5 15h4" />
       </svg>
     );
   }
@@ -452,6 +469,128 @@ export function Chips({
       onChange={onChange}
       labels={labels}
     />
+  );
+}
+
+export function PaymentMethodField({
+  mode,
+  installments,
+  onChangeMode,
+  onChangeInstallments,
+  amount,
+  optional = true,
+  legend = "Forma de pagamento",
+}: {
+  mode: string;
+  installments: number | undefined;
+  onChangeMode: (nextMode: string) => void;
+  onChangeInstallments: (nextInstallments: number | undefined) => void;
+  amount?: number | null;
+  optional?: boolean;
+  legend?: string;
+}) {
+  const isCredit = isCreditCardMode(mode);
+  const activeInst =
+    typeof installments === "number" &&
+    Number.isFinite(installments) &&
+    installments >= 1
+      ? Math.min(MAX_INSTALLMENTS, Math.round(installments))
+      : 1;
+  const hasAmount =
+    typeof amount === "number" && Number.isFinite(amount) && amount > 0;
+
+  return (
+    <fieldset className="payment-method-fieldset">
+      <legend>
+        {legend}
+        {optional && (
+          <>
+            {" "}
+            <span className="optional-tag">(opcional)</span>
+          </>
+        )}
+      </legend>
+      <Chips
+        variant="grid"
+        columns={4}
+        values={MODES}
+        value={mode}
+        onChange={(v) => {
+          if (optional && mode === v) {
+            onChangeMode("");
+            onChangeInstallments(undefined);
+            return;
+          }
+          onChangeMode(v);
+          if (isCreditCardMode(v)) {
+            onChangeInstallments(
+              typeof installments === "number" && installments >= 1
+                ? installments
+                : 1,
+            );
+          } else {
+            onChangeInstallments(undefined);
+          }
+        }}
+      />
+      {isCredit && (
+        <div className="payment-installments-box">
+          <div className="payment-installments-head">
+            <span>Parcelamento no cartão</span>
+            <strong>
+              {activeInst === 1
+                ? hasAmount
+                  ? `1× à vista (${brl(amount)})`
+                  : "1× à vista"
+                : hasAmount
+                  ? `${activeInst}× de ${brl(amount / activeInst)}`
+                  : `${activeInst}×`}
+            </strong>
+          </div>
+          <div
+            className="payment-installments-presets"
+            role="group"
+            aria-label="Quantidade de parcelas"
+          >
+            {CREDIT_INSTALLMENT_PRESETS.map((n) => (
+              <button
+                key={n}
+                type="button"
+                className={
+                  activeInst === n
+                    ? "payment-inst-btn active"
+                    : "payment-inst-btn"
+                }
+                aria-pressed={activeInst === n}
+                onClick={() => onChangeInstallments(n)}
+              >
+                {n}×
+              </button>
+            ))}
+          </div>
+          <div className="payment-installments-custom">
+            <span>Outra quantidade:</span>
+            <input
+              type="number"
+              min={1}
+              max={MAX_INSTALLMENTS}
+              inputMode="numeric"
+              aria-label="Quantidade personalizada de parcelas"
+              value={String(activeInst)}
+              onChange={(e) => {
+                const raw = Number(e.target.value.replace(/\D/g, ""));
+                if (!Number.isFinite(raw) || raw < 1) {
+                  onChangeInstallments(1);
+                } else {
+                  onChangeInstallments(Math.min(MAX_INSTALLMENTS, Math.round(raw)));
+                }
+              }}
+            />
+            <small>vezes</small>
+          </div>
+        </div>
+      )}
+    </fieldset>
   );
 }
 

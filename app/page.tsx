@@ -95,8 +95,10 @@ import {
   brl,
   brMonth,
   download,
+  formatPaymentDetail,
+  formatPaymentLabel,
   iosConfirm,
-  MODES,
+  normalizeInstallments,
   printHtmlReport,
   shortBrDate,
 } from "@/lib/format";
@@ -123,6 +125,7 @@ import {
 import {
   Chips,
   CountUpValue,
+  PaymentMethodField,
   useSlidingIndicator,
 } from "@/components/ui-primitives";
 
@@ -3532,6 +3535,7 @@ function Add({
     return "";
   });
   const [mode, setMode] = useState("");
+  const [installments, setInstallments] = useState<number | undefined>(undefined);
   const [vendor, setVendor] = useState("");
   const [notes, setNotes] = useState("");
 
@@ -3593,10 +3597,12 @@ function Add({
     const cleanNotes = notes.trim();
     const cleanBrand = isWater ? jugBrand.trim() : "";
     const refillIds = isWater ? selectedJugIds : [];
+    const safeInstallments = normalizeInstallments(mode, installments);
     const record: Entry = {
       date,
       price: p,
       mode,
+      ...(safeInstallments !== undefined ? { installments: safeInstallments } : {}),
       vendor: vendorName,
       category,
       ...(isWater ? { quantity: safeQty } : {}),
@@ -3637,6 +3643,7 @@ function Add({
     setSelectedJugIds([]);
     setJugBrand("");
     setMode("");
+    setInstallments(undefined);
     setVendor("");
     setNotes("");
     notify(
@@ -3807,17 +3814,14 @@ function Add({
           </div>
         )}
 
-        <fieldset>
-          <legend>
-            Forma de pagamento <span className="optional-tag">(opcional)</span>
-          </legend>
-          <Chips
-            variant="grid"
-            values={MODES}
-            value={mode}
-            onChange={(v) => setMode(mode === v ? "" : v)}
-          />
-        </fieldset>
+        <PaymentMethodField
+          mode={mode}
+          installments={installments}
+          onChangeMode={setMode}
+          onChangeInstallments={setInstallments}
+          amount={parsedPrice}
+          optional
+        />
 
         <label className="form-textarea-row">
           <span>
@@ -4135,7 +4139,7 @@ function History({
                         <span>
                           {brDate(e.date)}
                           {isWater && qty > 1 ? ` · ${brl(unitPrice)}/un.` : ""}
-                          {e.mode ? ` · ${e.mode}` : ""}
+                          {e.mode ? ` · ${formatPaymentLabel(e.mode, e.installments)}` : ""}
                         </span>
                       </div>
                       <div className="row-right">
@@ -4189,7 +4193,8 @@ function History({
                           </span>
                           {e.mode && (
                             <span>
-                              Pagamento: <b>{e.mode}</b>
+                              Pagamento:{" "}
+                              <b>{formatPaymentDetail(e.mode, e.installments, e.price)}</b>
                             </span>
                           )}
                           {isWater && e.jugBrand && (
@@ -4272,6 +4277,9 @@ function EditEntry({
   const [quantity, setQuantity] = useState(getEntryQuantity(entry));
   const [jugBrand, setJugBrand] = useState(entry.jugBrand || "");
   const [mode, setMode] = useState(entry.mode || "");
+  const [installments, setInstallments] = useState<number | undefined>(
+    normalizeInstallments(entry.mode, entry.installments),
+  );
   const [vendor, setVendor] = useState(entry.vendor);
   const [notes, setNotes] = useState(entry.notes || "");
   const isWater = itemCategory === "water";
@@ -4361,17 +4369,14 @@ function EditEntry({
             ))}
           </datalist>
         </label>
-        <fieldset>
-          <legend>
-            Forma de pagamento <span className="optional-tag">(opcional)</span>
-          </legend>
-          <Chips
-            variant="grid"
-            values={MODES}
-            value={mode}
-            onChange={(v) => setMode(mode === v ? "" : v)}
-          />
-        </fieldset>
+        <PaymentMethodField
+          mode={mode}
+          installments={installments}
+          onChangeMode={setMode}
+          onChangeInstallments={setInstallments}
+          amount={Number(price.replace(",", "."))}
+          optional
+        />
         <label>
           <span>
             Observações <small className="optional-tag">(opcional)</small>
@@ -4409,6 +4414,7 @@ function EditEntry({
                 );
               }
               const cleanNotes = notes.trim();
+              const safeInstallments = normalizeInstallments(mode, installments);
               const updated: Entry = {
                 ...entry,
                 date,
@@ -4417,6 +4423,11 @@ function EditEntry({
                 vendor: vendorName,
                 category: itemCategory,
               };
+              if (safeInstallments !== undefined) {
+                updated.installments = safeInstallments;
+              } else {
+                delete updated.installments;
+              }
               if (isWater) {
                 updated.quantity = safeQty;
                 if (jugBrand.trim()) {

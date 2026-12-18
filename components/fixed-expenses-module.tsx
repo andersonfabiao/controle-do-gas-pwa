@@ -7,7 +7,10 @@ import {
   brMonth,
   download,
   fmtDecimal,
+  formatPaymentDetail,
+  formatPaymentLabel,
   iosConfirm,
+  normalizeInstallments,
   printHtmlReport,
   shortMonthLabel,
 } from "@/lib/format";
@@ -18,6 +21,7 @@ import {
   ControlIcon,
   CountUpValue,
   Empty,
+  PaymentMethodField,
   TrendLineChart,
 } from "@/components/ui-primitives";
 
@@ -76,7 +80,7 @@ function buildSubscriptionsCsv(
     `Gerado em;${brDate(getTodayIso())}`,
     `Total no período (R$);${total.toFixed(2).replace(".", ",")}`,
     "",
-    "Serviço;Competência;Vencimento;Pago em;Valor (R$)",
+    "Serviço;Competência;Vencimento;Pago em;Pagamento;Valor (R$)",
   ];
   for (const p of payments) {
     lines.push(
@@ -85,6 +89,7 @@ function buildSubscriptionsCsv(
         brMonth(p.dueDate.slice(0, 7)),
         brDate(p.dueDate),
         brDate(p.paidDate),
+        escapeCsvCell(formatPaymentLabel(p.mode, p.installments)),
         p.amount.toFixed(2).replace(".", ","),
       ].join(";"),
     );
@@ -104,6 +109,7 @@ function buildSubscriptionsHtml(
         <td>${escapeHtml(brMonth(p.dueDate.slice(0, 7)))}</td>
         <td>${escapeHtml(brDate(p.dueDate))}</td>
         <td>${escapeHtml(brDate(p.paidDate))}</td>
+        <td>${escapeHtml(formatPaymentLabel(p.mode, p.installments) || "—")}</td>
         <td><strong>${escapeHtml(brl(p.amount))}</strong></td>
       </tr>`,
     )
@@ -135,8 +141,8 @@ function buildSubscriptionsHtml(
     <div class="card"><span>Total no período</span><strong>${escapeHtml(brl(total))}</strong></div>
   </div>
   <table>
-    <thead><tr><th>Serviço</th><th>Competência</th><th>Vencimento</th><th>Pago em</th><th>Valor</th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="5">Nenhum pagamento neste período.</td></tr>'}</tbody>
+    <thead><tr><th>Serviço</th><th>Competência</th><th>Vencimento</th><th>Pago em</th><th>Pagamento</th><th>Valor</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="6">Nenhum pagamento neste período.</td></tr>'}</tbody>
   </table>
 </body>
 </html>`;
@@ -160,6 +166,10 @@ export function FixedExpensesModule({
   const [name, setName] = useState("");
   const [amount, setAmount] = useState("");
   const [day, setDay] = useState("10");
+  const [payMode, setPayMode] = useState("");
+  const [installments, setInstallments] = useState<number | undefined>(
+    undefined,
+  );
 
   const [dashboardPeriod, setDashboardPeriod] = useState<PeriodOption>("6 meses");
   const [historyPeriod, setHistoryPeriod] = useState<PeriodOption>("Tudo");
@@ -200,15 +210,21 @@ export function FixedExpensesModule({
       notify("Informe nome, valor válido e dia de vencimento.", true);
       return;
     }
+    const safeMode = payMode.trim();
+    const safeInstallments = normalizeInstallments(safeMode, installments);
     await db.put("fixedItems", {
       name: name.trim(),
       category: "subscription",
       amount: value,
       dueDay: Number(day),
       active: true,
+      ...(safeMode ? { mode: safeMode } : {}),
+      ...(safeInstallments !== undefined ? { installments: safeInstallments } : {}),
     });
     setName("");
     setAmount("");
+    setPayMode("");
+    setInstallments(undefined);
     await refresh();
     notify("Assinatura cadastrada.");
   };
@@ -221,6 +237,8 @@ export function FixedExpensesModule({
       notify(`${item.name} reaberto neste mês.`);
       return;
     }
+    const safeMode = item.mode?.trim() || "";
+    const safeInstallments = normalizeInstallments(safeMode, item.installments);
     await db.put("fixedPayments", {
       itemId: item.id,
       itemName: item.name,
@@ -228,6 +246,8 @@ export function FixedExpensesModule({
       amount: item.amount,
       dueDate: dueDateForCurrentMonth(item.dueDay),
       paidDate: getTodayIso(),
+      ...(safeMode ? { mode: safeMode } : {}),
+      ...(safeInstallments !== undefined ? { installments: safeInstallments } : {}),
     });
     await refresh();
     notify(`${item.name} marcado como pago.`);
@@ -324,6 +344,14 @@ export function FixedExpensesModule({
               required
             />
           </label>
+          <PaymentMethodField
+            mode={payMode}
+            installments={installments}
+            onChangeMode={setPayMode}
+            onChangeInstallments={setInstallments}
+            amount={Number(amount.replace(",", "."))}
+            optional
+          />
           <button type="submit">Salvar assinatura</button>
         </form>
       </section>
@@ -467,6 +495,9 @@ export function FixedExpensesModule({
                       </div>
                       <span>
                         Pago em {brDate(p.paidDate)} · Venc. {brDate(p.dueDate)}
+                        {p.mode
+                          ? ` · ${formatPaymentLabel(p.mode, p.installments)}`
+                          : ""}
                       </span>
                     </div>
                     <div className="row-right">
@@ -511,6 +542,18 @@ export function FixedExpensesModule({
                         <span>
                           Pago em: <b>{brDate(p.paidDate)}</b>
                         </span>
+                        {p.mode && (
+                          <span>
+                            Pagamento:{" "}
+                            <b>
+                              {formatPaymentDetail(
+                                p.mode,
+                                p.installments,
+                                p.amount,
+                              )}
+                            </b>
+                          </span>
+                        )}
                         {linked && (
                           <span>
                             Plano:{" "}
@@ -749,6 +792,9 @@ export function FixedExpensesModule({
                           : overdue
                             ? ` · Vencido em ${brDate(due)}`
                             : ` · Próx. ${brDate(due)}`}
+                        {item.mode
+                          ? ` · ${formatPaymentLabel(item.mode, item.installments)}`
+                          : ""}
                       </span>
                     </div>
                     <div className="row-right">
@@ -804,6 +850,18 @@ export function FixedExpensesModule({
                         <span>
                           Vencimento mensal: <b>Dia {item.dueDay}</b>
                         </span>
+                        {item.mode && (
+                          <span>
+                            Pagamento:{" "}
+                            <b>
+                              {formatPaymentDetail(
+                                item.mode,
+                                item.installments,
+                                item.amount,
+                              )}
+                            </b>
+                          </span>
+                        )}
                         <span>
                           Custo anual: <b>{brl(item.amount * 12)}</b>
                         </span>
@@ -862,6 +920,10 @@ function EditSubscriptionItemModal({
   const [name, setName] = useState(item.name);
   const [amount, setAmount] = useState(item.amount.toFixed(2).replace(".", ","));
   const [day, setDay] = useState(String(item.dueDay));
+  const [payMode, setPayMode] = useState(item.mode || "");
+  const [installments, setInstallments] = useState<number | undefined>(
+    normalizeInstallments(item.mode, item.installments),
+  );
 
   return (
     <div className="modal">
@@ -891,6 +953,14 @@ function EditSubscriptionItemModal({
             />
           </label>
         </div>
+        <PaymentMethodField
+          mode={payMode}
+          installments={installments}
+          onChangeMode={setPayMode}
+          onChangeInstallments={setInstallments}
+          amount={Number(amount.replace(",", "."))}
+          optional
+        />
         <div className="actions">
           <button
             type="button"
@@ -916,12 +986,28 @@ function EditSubscriptionItemModal({
               if (!name.trim() || !Number.isFinite(val) || val <= 0 || d < 1 || d > 31) {
                 return notify("Verifique nome, valor e dia de vencimento.", true);
               }
-              await db.put("fixedItems", {
+              const safeMode = payMode.trim();
+              const safeInstallments = normalizeInstallments(
+                safeMode,
+                installments,
+              );
+              const nextItem: FixedItem = {
                 ...item,
                 name: name.trim(),
                 amount: Number(val.toFixed(2)),
                 dueDay: d,
-              });
+              };
+              if (safeMode) {
+                nextItem.mode = safeMode;
+              } else {
+                delete nextItem.mode;
+              }
+              if (safeInstallments !== undefined) {
+                nextItem.installments = safeInstallments;
+              } else {
+                delete nextItem.installments;
+              }
+              await db.put("fixedItems", nextItem);
               await done("Assinatura atualizada.");
             }}
           >
@@ -950,6 +1036,10 @@ function EditSubscriptionPaymentModal({
   );
   const [dueDate, setDueDate] = useState(payment.dueDate);
   const [paidDate, setPaidDate] = useState(payment.paidDate);
+  const [payMode, setPayMode] = useState(payment.mode || "");
+  const [installments, setInstallments] = useState<number | undefined>(
+    normalizeInstallments(payment.mode, payment.installments),
+  );
 
   return (
     <div className="modal">
@@ -988,6 +1078,14 @@ function EditSubscriptionPaymentModal({
             />
           </label>
         </div>
+        <PaymentMethodField
+          mode={payMode}
+          installments={installments}
+          onChangeMode={setPayMode}
+          onChangeInstallments={setInstallments}
+          amount={Number(amount.replace(",", "."))}
+          optional
+        />
         <div className="actions">
           <button
             type="button"
@@ -1012,13 +1110,29 @@ function EditSubscriptionPaymentModal({
               if (!itemName.trim() || !Number.isFinite(val) || val <= 0 || !dueDate || !paidDate) {
                 return notify("Verifique os dados do pagamento.", true);
               }
-              await db.put("fixedPayments", {
+              const safeMode = payMode.trim();
+              const safeInstallments = normalizeInstallments(
+                safeMode,
+                installments,
+              );
+              const nextPayment: FixedPayment = {
                 ...payment,
                 itemName: itemName.trim(),
                 amount: Number(val.toFixed(2)),
                 dueDate,
                 paidDate,
-              });
+              };
+              if (safeMode) {
+                nextPayment.mode = safeMode;
+              } else {
+                delete nextPayment.mode;
+              }
+              if (safeInstallments !== undefined) {
+                nextPayment.installments = safeInstallments;
+              } else {
+                delete nextPayment.installments;
+              }
+              await db.put("fixedPayments", nextPayment);
               await done("Pagamento atualizado.");
             }}
           >

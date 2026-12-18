@@ -29,7 +29,10 @@ import {
   brl,
   brMonth,
   fmtDecimal,
+  formatPaymentDetail,
+  formatPaymentLabel,
   iosConfirm,
+  normalizeInstallments,
   shortBrDate,
   shortMonthLabel,
 } from "@/lib/format";
@@ -39,6 +42,7 @@ import {
   CountUpValue,
   ControlIcon,
   Empty,
+  PaymentMethodField,
   TrendLineChart,
 } from "@/components/ui-primitives";
 
@@ -256,6 +260,9 @@ export function EnergyDashboard({
                     ? ` · R$ ${fmtDecimal(lastRate, 2)}/kWh`
                     : ""}
                   {` · Venc. ${shortBrDate(last.dueDate)}`}
+                  {last.mode
+                    ? ` · ${formatPaymentLabel(last.mode, last.installments)}`
+                    : ""}
                 </p>
                 {typeof last.previousReading === "number" &&
                   typeof last.meterReading === "number" && (
@@ -608,6 +615,10 @@ export function EnergyAdd({
   const [amount, setAmount] = useState("");
   const [tariffFlag, setTariffFlag] = useState<EnergyTariffFlag>("verde");
   const [paid, setPaid] = useState(true);
+  const [payMode, setPayMode] = useState("");
+  const [installments, setInstallments] = useState<number | undefined>(
+    undefined,
+  );
   const [provider, setProvider] = useState(
     profile.providerName || last?.provider || "",
   );
@@ -749,6 +760,9 @@ export function EnergyAdd({
       otherServices: parseOptionalDecimal(otherServices),
     } satisfies EnergyBillBreakdown);
 
+    const safeMode = payMode.trim();
+    const safeInstallments = normalizeInstallments(safeMode, installments);
+
     await db.put("energyBills", {
       month,
       dueDate: safeDue,
@@ -758,6 +772,10 @@ export function EnergyAdd({
       amount: parsedAmount,
       tariffFlag,
       provider: provider.trim() || undefined,
+      ...(safeMode ? { mode: safeMode } : {}),
+      ...(safeInstallments !== undefined
+        ? { installments: safeInstallments }
+        : {}),
       meterReading:
         parsedMeter !== null && parsedMeter > 0 ? parsedMeter : null,
       ...(parsedPrevMeter !== null && parsedPrevMeter >= 0
@@ -790,6 +808,8 @@ export function EnergyAdd({
     setPublicLighting("");
     setOtherServices("");
     setTariffFlagPeriods([]);
+    setPayMode("");
+    setInstallments(undefined);
     setNotes("");
     await refresh();
     notify("Conta de energia registrada.");
@@ -918,6 +938,15 @@ export function EnergyAdd({
             labels={{ paid: "Paga", open: "Em aberto" }}
           />
         </fieldset>
+
+        <PaymentMethodField
+          mode={payMode}
+          installments={installments}
+          onChangeMode={setPayMode}
+          onChangeInstallments={setInstallments}
+          amount={parsedAmount}
+          optional
+        />
 
         <div className="form-row-2">
           <label>
@@ -1162,6 +1191,7 @@ export function EnergyHistory({
             const billBreakdown = buildEnergyBreakdownSummary([b]);
             const hasExtra =
               Boolean(billBreakdown) ||
+              Boolean(b.mode) ||
               typeof b.billingDays === "number" ||
               typeof b.previousReading === "number" ||
               (b.tariffFlagPeriods && b.tariffFlagPeriods.length > 0);
@@ -1197,6 +1227,9 @@ export function EnergyHistory({
                       {rate !== null ? ` · R$ ${fmtDecimal(rate, 2)}/kWh` : ""}
                       {` · Venc. ${brDate(b.dueDate)}`}
                       {b.provider ? ` · ${b.provider}` : ""}
+                      {b.mode
+                        ? ` · ${formatPaymentLabel(b.mode, b.installments)}`
+                        : ""}
                     </span>
                     {b.notes && <small className="row-notes">{b.notes}</small>}
                   </div>
@@ -1247,8 +1280,21 @@ export function EnergyHistory({
                   <div className="energy-row-detail">
                     {(typeof b.previousReading === "number" ||
                       typeof b.meterReading === "number" ||
-                      typeof b.billingDays === "number") && (
+                      typeof b.billingDays === "number" ||
+                      Boolean(b.mode)) && (
                       <div className="energy-detail-meta">
+                        {b.mode && (
+                          <span>
+                            Pagamento:{" "}
+                            <b>
+                              {formatPaymentDetail(
+                                b.mode,
+                                b.installments,
+                                b.amount,
+                              )}
+                            </b>
+                          </span>
+                        )}
                         {typeof b.previousReading === "number" &&
                           typeof b.meterReading === "number" && (
                             <span>
@@ -1348,6 +1394,10 @@ function EditEnergyModal({
   const [kwh, setKwh] = useState(String(bill.kwh));
   const [tariffFlag, setTariffFlag] = useState<EnergyTariffFlag>(bill.tariffFlag);
   const [paid, setPaid] = useState(bill.paid);
+  const [payMode, setPayMode] = useState(bill.mode || "");
+  const [installments, setInstallments] = useState<number | undefined>(
+    normalizeInstallments(bill.mode, bill.installments),
+  );
   const [provider, setProvider] = useState(bill.provider || "");
   const [meterReading, setMeterReading] = useState(
     bill.meterReading ? String(bill.meterReading) : "",
@@ -1443,6 +1493,14 @@ function EditEnergyModal({
             labels={{ paid: "Paga", open: "Em aberto" }}
           />
         </fieldset>
+        <PaymentMethodField
+          mode={payMode}
+          installments={installments}
+          onChangeMode={setPayMode}
+          onChangeInstallments={setInstallments}
+          amount={Number(amount.replace(",", "."))}
+          optional
+        />
         <label>
           Concessionária
           <input
@@ -1565,7 +1623,12 @@ function EditEnergyModal({
                 publicLighting: parseOptionalDecimal(publicLighting),
                 otherServices: parseOptionalDecimal(otherServices),
               });
-              await db.put("energyBills", {
+              const safeMode = payMode.trim();
+              const safeInstallments = normalizeInstallments(
+                safeMode,
+                installments,
+              );
+              const nextBill: EnergyBill = {
                 ...bill,
                 month,
                 dueDate: isValidIsoDate(dueDate) ? dueDate : bill.dueDate,
@@ -1584,7 +1647,18 @@ function EditEnergyModal({
                     : undefined,
                 breakdown: nextBreakdown,
                 notes: notes.trim() || undefined,
-              });
+              };
+              if (safeMode) {
+                nextBill.mode = safeMode;
+              } else {
+                delete nextBill.mode;
+              }
+              if (safeInstallments !== undefined) {
+                nextBill.installments = safeInstallments;
+              } else {
+                delete nextBill.installments;
+              }
+              await db.put("energyBills", nextBill);
               done("Conta atualizada.");
             }}
           >

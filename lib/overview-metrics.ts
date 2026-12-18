@@ -2,6 +2,7 @@ import type { GasEntry } from "./gas-metrics";
 import type { EnergyBill } from "./energy-metrics";
 import type { CarFuelEntry, CarMaintenanceEntry } from "./car-metrics";
 import type { CondoBill, FixedPayment } from "./storage";
+import type { PaymentMethodKey } from "./payment";
 
 export type OverviewPeriodOption = "6 meses" | "1 ano" | "Tudo";
 
@@ -26,6 +27,47 @@ export type ConsolidatedExpenseItem = {
   subtitle: string;
   amount: number;
   mode?: string;
+  installments?: number;
+};
+
+export type CreditCardInstallmentBucket = {
+  installments: number;
+  count: number;
+  total: number;
+  percentOfCredit: number;
+  monthlyInstallmentSum: number;
+};
+
+export type PaymentMethodBreakdownItem = {
+  key: PaymentMethodKey;
+  label: string;
+  total: number;
+  count: number;
+  percent: number;
+  lastDate: string | null;
+  installmentCount: number;
+  installmentTotal: number;
+  cashCreditTotal: number;
+  maxInstallments: number;
+  monthlyInstallmentSum: number;
+};
+
+export type PaymentMethodSummary = {
+  totalSpent: number;
+  informedSpent: number;
+  unspecifiedSpent: number;
+  count: number;
+  items: PaymentMethodBreakdownItem[];
+  creditCardBuckets: CreditCardInstallmentBucket[];
+  creditCardInstallmentTotal: number;
+  creditCardInstallmentMonthlySum: number;
+};
+
+export type MonthlyPaymentPoint = {
+  month: string;
+  label: string;
+  byMethod: Record<PaymentMethodKey, number>;
+  total: number;
 };
 
 export type MonthlyConsolidatedPoint = {
@@ -205,6 +247,91 @@ export function getAvailableOverviewMonths(
   return Array.from(months).sort((a, b) => b.localeCompare(a));
 }
 
+const OVERVIEW_PAYMENT_ORDER: PaymentMethodKey[] = [
+  "pix",
+  "credit_card",
+  "debit_card",
+  "boleto",
+  "auto_debit",
+  "account_payment",
+  "cash",
+  "other",
+  "unspecified",
+];
+
+const OVERVIEW_PAYMENT_LABELS: Record<PaymentMethodKey, string> = {
+  pix: "Pix",
+  credit_card: "Cartão de crédito",
+  debit_card: "Cartão de débito",
+  boleto: "Boleto",
+  auto_debit: "Débito em conta",
+  account_payment: "Pagamento em conta",
+  cash: "Dinheiro",
+  other: "Outros",
+  unspecified: "Não informado",
+};
+
+function resolveOverviewPaymentKey(mode?: string): PaymentMethodKey {
+  const clean =
+    typeof mode === "string"
+      ? mode
+          .trim()
+          .toLowerCase()
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+      : "";
+  if (!clean) return "unspecified";
+  if (clean === "pix" || clean.includes("pix")) return "pix";
+  if (
+    clean.includes("debito em conta") ||
+    clean.includes("debito automatico") ||
+    clean.includes("debito autom")
+  ) {
+    return "auto_debit";
+  }
+  if (
+    clean.includes("pagamento em conta") ||
+    clean.includes("saldo em conta") ||
+    clean.includes("transferencia") ||
+    clean === "ted" ||
+    clean === "doc"
+  ) {
+    return "account_payment";
+  }
+  if (clean.includes("credito")) return "credit_card";
+  if (clean.includes("debito")) return "debit_card";
+  if (clean.includes("boleto")) return "boleto";
+  if (clean.includes("dinheiro") || clean.includes("especie")) return "cash";
+  return "other";
+}
+
+function cleanOverviewInstallments(
+  mode?: string,
+  installments?: number,
+): number | undefined {
+  if (resolveOverviewPaymentKey(mode) !== "credit_card") return undefined;
+  if (
+    typeof installments === "number" &&
+    Number.isFinite(installments) &&
+    installments >= 1
+  ) {
+    return Math.min(48, Math.round(installments));
+  }
+  return undefined;
+}
+
+function formatOverviewPaymentLabel(
+  mode?: string,
+  installments?: number,
+): string {
+  const clean = typeof mode === "string" ? mode.trim() : "";
+  if (!clean) return "";
+  const inst = cleanOverviewInstallments(clean, installments);
+  if (inst && inst > 1) return `${clean} (${inst}×)`;
+  if (inst === 1) return `${clean} (1×)`;
+  return clean;
+}
+
 export function buildConsolidatedExpenses(params: {
   gasEntries: GasEntry[];
   waterEntries: GasEntry[];
@@ -218,6 +345,9 @@ export function buildConsolidatedExpenses(params: {
 
   for (const g of params.gasEntries) {
     if (!g?.date || !isValidIsoDate(g.date) || !(g.price > 0)) continue;
+    const mode = g.mode?.trim() || undefined;
+    const installments = cleanOverviewInstallments(mode, g.installments);
+    const payLabel = formatOverviewPaymentLabel(mode, installments);
     items.push({
       id: `gas-${g.id ?? g.date}-${g.price}`,
       date: g.date,
@@ -225,9 +355,10 @@ export function buildConsolidatedExpenses(params: {
       group: "casa",
       category: "gas",
       title: g.vendor?.trim() || "Compra de gás",
-      subtitle: g.mode || "Botijão de gás",
+      subtitle: payLabel || "Botijão de gás",
       amount: g.price,
-      mode: g.mode,
+      ...(mode ? { mode } : {}),
+      ...(installments !== undefined ? { installments } : {}),
     });
   }
 
@@ -237,6 +368,9 @@ export function buildConsolidatedExpenses(params: {
       typeof w.quantity === "number" && w.quantity >= 1
         ? Math.round(w.quantity)
         : 1;
+    const mode = w.mode?.trim() || undefined;
+    const installments = cleanOverviewInstallments(mode, w.installments);
+    const payLabel = formatOverviewPaymentLabel(mode, installments);
     items.push({
       id: `water-${w.id ?? w.date}-${w.price}`,
       date: w.date,
@@ -244,9 +378,10 @@ export function buildConsolidatedExpenses(params: {
       group: "casa",
       category: "water",
       title: w.vendor?.trim() || "Água 20L",
-      subtitle: `${qty}× garrafão 20L${w.mode ? ` · ${w.mode}` : ""}`,
+      subtitle: `${qty}× garrafão 20L${payLabel ? ` · ${payLabel}` : ""}`,
       amount: w.price,
-      mode: w.mode,
+      ...(mode ? { mode } : {}),
+      ...(installments !== undefined ? { installments } : {}),
     });
   }
 
@@ -258,6 +393,8 @@ export function buildConsolidatedExpenses(params: {
         : e.dueDate && isValidIsoDate(e.dueDate)
           ? e.dueDate
           : `${e.month}-10`;
+    const mode = e.mode?.trim() || undefined;
+    const installments = cleanOverviewInstallments(mode, e.installments);
     items.push({
       id: `energy-${e.id ?? e.month}-${e.amount}`,
       date: refDate,
@@ -269,11 +406,15 @@ export function buildConsolidatedExpenses(params: {
         : `Conta de energia (${shortMonthLabel(e.month)})`,
       subtitle: `${e.kwh} kWh · ${e.paid ? "Paga" : "Em aberto"}`,
       amount: e.amount,
+      ...(mode ? { mode } : {}),
+      ...(installments !== undefined ? { installments } : {}),
     });
   }
 
   for (const f of params.carFuels) {
     if (!f?.date || !isValidIsoDate(f.date) || !(f.totalPrice > 0)) continue;
+    const mode = f.mode?.trim() || undefined;
+    const installments = cleanOverviewInstallments(mode, f.installments);
     items.push({
       id: `fuel-${f.id ?? f.date}-${f.totalPrice}`,
       date: f.date,
@@ -283,12 +424,15 @@ export function buildConsolidatedExpenses(params: {
       title: f.station?.trim() || "Abastecimento",
       subtitle: `${f.liters.toFixed(1).replace(".", ",")} L${f.odometer ? ` · ${f.odometer.toLocaleString("pt-BR")} km` : ""}`,
       amount: f.totalPrice,
-      mode: f.mode,
+      ...(mode ? { mode } : {}),
+      ...(installments !== undefined ? { installments } : {}),
     });
   }
 
   for (const m of params.carMaintenances) {
     if (!m?.date || !isValidIsoDate(m.date) || !(m.cost > 0)) continue;
+    const mode = m.mode?.trim() || undefined;
+    const installments = cleanOverviewInstallments(mode, m.installments);
     items.push({
       id: `maint-${m.id ?? m.date}-${m.cost}`,
       date: m.date,
@@ -298,12 +442,15 @@ export function buildConsolidatedExpenses(params: {
       title: m.title?.trim() || "Manutenção do carro",
       subtitle: m.provider?.trim() || "Automóvel",
       amount: m.cost,
-      mode: m.mode,
+      ...(mode ? { mode } : {}),
+      ...(installments !== undefined ? { installments } : {}),
     });
   }
 
   for (const p of params.fixedPayments ?? []) {
     if (!p?.paidDate || !isValidIsoDate(p.paidDate) || !(p.amount > 0)) continue;
+    const mode = p.mode?.trim() || undefined;
+    const installments = cleanOverviewInstallments(mode, p.installments);
     items.push({
       id: `fixed-${p.id}`,
       date: p.paidDate,
@@ -313,6 +460,8 @@ export function buildConsolidatedExpenses(params: {
       title: p.itemName,
       subtitle: `Vencimento ${formatBrDate(p.dueDate)}`,
       amount: p.amount,
+      ...(mode ? { mode } : {}),
+      ...(installments !== undefined ? { installments } : {}),
     });
   }
 
@@ -343,6 +492,8 @@ export function buildConsolidatedExpenses(params: {
                 : ""
           } ${formatBrl(partyHallFee)}`
         : "";
+    const mode = b.mode?.trim() || undefined;
+    const installments = cleanOverviewInstallments(mode, b.installments);
     items.push({
       id: `condo-bill-${b.id}`,
       date,
@@ -352,6 +503,8 @@ export function buildConsolidatedExpenses(params: {
       title: "Condomínio",
       subtitle: `Taxa ${formatBrl(b.condominiumFee)} · Esgoto ${formatBrl(b.sewageTax)} · Fundo ${formatBrl(b.reserveFund)}${b.extraFee > 0 ? ` · ${b.extraDescription || "Taxa extra"} ${formatBrl(b.extraFee)}` : ""}${partyHallText}${b.paidDate ? " · Paga" : " · Em aberto"}`,
       amount,
+      ...(mode ? { mode } : {}),
+      ...(installments !== undefined ? { installments } : {}),
     });
   }
 
@@ -655,6 +808,152 @@ export function computeConsolidatedMetrics(
   };
 }
 
+export function computePaymentMethodBreakdown(
+  items: ConsolidatedExpenseItem[],
+): PaymentMethodSummary {
+  const buckets = new Map<PaymentMethodKey, PaymentMethodBreakdownItem>();
+  const creditInstallmentMap = new Map<
+    number,
+    { count: number; total: number; monthlyInstallmentSum: number }
+  >();
+
+  let totalSpent = 0;
+  let informedSpent = 0;
+  let unspecifiedSpent = 0;
+  let creditCardTotal = 0;
+  let creditCardInstallmentTotal = 0;
+  let creditCardInstallmentMonthlySum = 0;
+
+  for (const item of items) {
+    if (!(item.amount > 0)) continue;
+    totalSpent += item.amount;
+    const key = resolveOverviewPaymentKey(item.mode);
+    if (key === "unspecified") unspecifiedSpent += item.amount;
+    else informedSpent += item.amount;
+
+    const bucket = buckets.get(key) ?? {
+      key,
+      label: OVERVIEW_PAYMENT_LABELS[key],
+      total: 0,
+      count: 0,
+      percent: 0,
+      lastDate: null,
+      installmentCount: 0,
+      installmentTotal: 0,
+      cashCreditTotal: 0,
+      maxInstallments: 0,
+      monthlyInstallmentSum: 0,
+    };
+
+    bucket.total += item.amount;
+    bucket.count += 1;
+    if (!bucket.lastDate || item.date > bucket.lastDate) {
+      bucket.lastDate = item.date;
+    }
+
+    if (key === "credit_card") {
+      creditCardTotal += item.amount;
+      const inst = cleanOverviewInstallments(item.mode, item.installments) ?? 1;
+      const monthlySlice = item.amount / inst;
+      if (inst > 1) {
+        bucket.installmentCount += 1;
+        bucket.installmentTotal += item.amount;
+        bucket.maxInstallments = Math.max(bucket.maxInstallments, inst);
+        bucket.monthlyInstallmentSum += monthlySlice;
+        creditCardInstallmentTotal += item.amount;
+        creditCardInstallmentMonthlySum += monthlySlice;
+      } else {
+        bucket.cashCreditTotal += item.amount;
+      }
+      const prev = creditInstallmentMap.get(inst) ?? {
+        count: 0,
+        total: 0,
+        monthlyInstallmentSum: 0,
+      };
+      prev.count += 1;
+      prev.total += item.amount;
+      prev.monthlyInstallmentSum += monthlySlice;
+      creditInstallmentMap.set(inst, prev);
+    }
+
+    buckets.set(key, bucket);
+  }
+
+  const list = Array.from(buckets.values())
+    .map((b) => ({
+      ...b,
+      percent: totalSpent > 0 ? (b.total / totalSpent) * 100 : 0,
+    }))
+    .sort((a, b) => {
+      if (a.key === "unspecified" && b.key !== "unspecified") return 1;
+      if (b.key === "unspecified" && a.key !== "unspecified") return -1;
+      if (b.total !== a.total) return b.total - a.total;
+      return (
+        OVERVIEW_PAYMENT_ORDER.indexOf(a.key) -
+        OVERVIEW_PAYMENT_ORDER.indexOf(b.key)
+      );
+    });
+
+  const creditCardBuckets: CreditCardInstallmentBucket[] = Array.from(
+    creditInstallmentMap.entries(),
+  )
+    .sort(([a], [b]) => a - b)
+    .map(([installments, data]) => ({
+      installments,
+      count: data.count,
+      total: data.total,
+      percentOfCredit:
+        creditCardTotal > 0 ? (data.total / creditCardTotal) * 100 : 0,
+      monthlyInstallmentSum: data.monthlyInstallmentSum,
+    }));
+
+  return {
+    totalSpent,
+    informedSpent,
+    unspecifiedSpent,
+    count: items.length,
+    items: list,
+    creditCardBuckets,
+    creditCardInstallmentTotal,
+    creditCardInstallmentMonthlySum,
+  };
+}
+
+export function computeMonthlyPaymentSeries(
+  allItems: ConsolidatedExpenseItem[],
+  period: OverviewPeriodOption,
+  referenceDate: string = getTodayIso(),
+): MonthlyPaymentPoint[] {
+  const filtered = filterConsolidatedByPeriod(allItems, period, referenceDate);
+  const map = new Map<string, MonthlyPaymentPoint>();
+
+  for (const item of filtered) {
+    if (!(item.amount > 0)) continue;
+    const key = resolveOverviewPaymentKey(item.mode);
+    const pt = map.get(item.month) ?? {
+      month: item.month,
+      label: shortMonthLabel(item.month),
+      byMethod: {
+        pix: 0,
+        credit_card: 0,
+        debit_card: 0,
+        boleto: 0,
+        auto_debit: 0,
+        account_payment: 0,
+        cash: 0,
+        other: 0,
+        unspecified: 0,
+      },
+      total: 0,
+    };
+    pt.byMethod[key] += item.amount;
+    pt.total += item.amount;
+    map.set(item.month, pt);
+  }
+
+  return Array.from(map.values()).sort((a, b) => a.month.localeCompare(b.month));
+}
+
 export function buildConsolidatedReportCsv(
   allItems: ConsolidatedExpenseItem[],
   period: OverviewPeriodOption,
@@ -701,8 +1000,23 @@ export function buildConsolidatedReportCsv(
   }
   lines.push("");
 
+  lines.push("RESUMO POR FORMA DE PAGAMENTO");
+  lines.push("Forma de pagamento;Registros;Total (R$);Participação (%)");
+  const paymentSummary = computePaymentMethodBreakdown(filtered);
+  for (const pm of paymentSummary.items) {
+    lines.push(
+      [
+        escapeCsvCell(pm.label),
+        String(pm.count),
+        pm.total.toFixed(2).replace(".", ","),
+        pm.percent.toFixed(1).replace(".", ","),
+      ].join(";"),
+    );
+  }
+  lines.push("");
+
   lines.push("EXTRATO UNIFICADO");
-  lines.push("Data;Mês;Grupo;Categoria;Descrição;Detalhe;Valor (R$)");
+  lines.push("Data;Mês;Grupo;Categoria;Descrição;Detalhe;Pagamento;Valor (R$)");
   for (const item of [...filtered].reverse()) {
     lines.push(
       [
@@ -712,6 +1026,7 @@ export function buildConsolidatedReportCsv(
         CONSOLIDATED_CATEGORY_LABELS[item.category],
         escapeCsvCell(item.title),
         escapeCsvCell(item.subtitle),
+        escapeCsvCell(formatOverviewPaymentLabel(item.mode, item.installments)),
         item.amount.toFixed(2).replace(".", ","),
       ].join(";"),
     );
@@ -740,6 +1055,18 @@ export function buildConsolidatedPrintableReportHtml(
     )
     .join("");
 
+  const paymentSummary = computePaymentMethodBreakdown(filtered);
+  const paymentRows = paymentSummary.items
+    .map(
+      (p) => `<tr>
+        <td>${escapeHtml(p.label)}</td>
+        <td>${p.count}</td>
+        <td>${escapeHtml(formatBrl(p.total))}</td>
+        <td>${p.percent.toFixed(1).replace(".", ",")}%</td>
+      </tr>`,
+    )
+    .join("");
+
   const itemRows = [...filtered]
     .reverse()
     .slice(0, 120)
@@ -749,6 +1076,7 @@ export function buildConsolidatedPrintableReportHtml(
         <td>${i.group === "casa" ? "Casa" : "Carro"}</td>
         <td>${escapeHtml(CONSOLIDATED_CATEGORY_LABELS[i.category])}</td>
         <td>${escapeHtml(i.title)}</td>
+        <td>${escapeHtml(formatOverviewPaymentLabel(i.mode, i.installments) || "—")}</td>
         <td>${escapeHtml(formatBrl(i.amount))}</td>
       </tr>`,
     )
@@ -787,10 +1115,15 @@ export function buildConsolidatedPrintableReportHtml(
     <thead><tr><th>Grupo</th><th>Categoria</th><th>Registros</th><th>Total</th><th>%</th></tr></thead>
     <tbody>${catRows}</tbody>
   </table>
+  <h2>Por forma de pagamento</h2>
+  <table>
+    <thead><tr><th>Forma de pagamento</th><th>Registros</th><th>Total</th><th>%</th></tr></thead>
+    <tbody>${paymentRows || '<tr><td colspan="4">Nenhum lançamento neste período.</td></tr>'}</tbody>
+  </table>
   <h2>Últimos lançamentos (${filtered.length})</h2>
   <table>
-    <thead><tr><th>Data</th><th>Grupo</th><th>Categoria</th><th>Descrição</th><th>Valor</th></tr></thead>
-    <tbody>${itemRows || '<tr><td colspan="5">Nenhum lançamento neste período.</td></tr>'}</tbody>
+    <thead><tr><th>Data</th><th>Grupo</th><th>Categoria</th><th>Descrição</th><th>Pagamento</th><th>Valor</th></tr></thead>
+    <tbody>${itemRows || '<tr><td colspan="6">Nenhum lançamento neste período.</td></tr>'}</tbody>
   </table>
 </body>
 </html>`;

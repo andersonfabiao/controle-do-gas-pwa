@@ -7,7 +7,10 @@ import {
   brMonth,
   download,
   fmtDecimal,
+  formatPaymentDetail,
+  formatPaymentLabel,
   iosConfirm,
+  normalizeInstallments,
   printHtmlReport,
   shortMonthLabel,
 } from "@/lib/format";
@@ -18,6 +21,7 @@ import {
   ControlIcon,
   CountUpValue,
   Empty,
+  PaymentMethodField,
   TrendLineChart,
 } from "@/components/ui-primitives";
 
@@ -121,7 +125,7 @@ function buildCondoReportCsv(bills: CondoBill[], period: PeriodOption): string {
     `Gerado em;${brDate(today)}`,
     `Total no período (R$);${totalSpent.toFixed(2).replace(".", ",")}`,
     "",
-    "Referência;Vencimento;Status;Pago em;Taxa Condomínio (R$);Taxa Extra (R$);Descrição Extra;Salão de Festas (R$);Água/Esgoto (R$);Fundo Reserva (R$);Total (R$)",
+    "Referência;Vencimento;Status;Pago em;Pagamento;Taxa Condomínio (R$);Taxa Extra (R$);Descrição Extra;Salão de Festas (R$);Água/Esgoto (R$);Fundo Reserva (R$);Total (R$)",
   ];
   for (const b of bills) {
     const hall = getPartyHallTotal(b);
@@ -132,6 +136,7 @@ function buildCondoReportCsv(bills: CondoBill[], period: PeriodOption): string {
         brDate(b.dueDate),
         b.paidDate ? "Paga" : "Em aberto",
         b.paidDate ? brDate(b.paidDate) : "-",
+        escapeCsvCell(formatPaymentLabel(b.mode, b.installments)),
         b.condominiumFee.toFixed(2).replace(".", ","),
         b.extraFee.toFixed(2).replace(".", ","),
         escapeCsvCell(b.extraDescription || ""),
@@ -156,6 +161,7 @@ function buildCondoReportHtml(bills: CondoBill[], period: PeriodOption): string 
         <td>${escapeHtml(brMonth(b.month))}</td>
         <td>${escapeHtml(brDate(b.dueDate))}</td>
         <td>${b.paidDate ? `Paga (${escapeHtml(brDate(b.paidDate))})` : "Em aberto"}</td>
+        <td>${escapeHtml(formatPaymentLabel(b.mode, b.installments) || "—")}</td>
         <td>${escapeHtml(brl(b.condominiumFee))}</td>
         <td>${escapeHtml(brl(b.extraFee))}</td>
         <td>${escapeHtml(brl(hall))}</td>
@@ -193,8 +199,8 @@ function buildCondoReportHtml(bills: CondoBill[], period: PeriodOption): string 
     <div class="card"><span>Média mensal</span><strong>${escapeHtml(brl(avg))}</strong></div>
   </div>
   <table>
-    <thead><tr><th>Ref.</th><th>Venc.</th><th>Status</th><th>Condomínio</th><th>Extra</th><th>Salão</th><th>Esgoto</th><th>Fundo</th><th>Total</th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="9">Nenhuma cobrança neste período.</td></tr>'}</tbody>
+    <thead><tr><th>Ref.</th><th>Venc.</th><th>Status</th><th>Pagamento</th><th>Condomínio</th><th>Extra</th><th>Salão</th><th>Esgoto</th><th>Fundo</th><th>Total</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="10">Nenhuma cobrança neste período.</td></tr>'}</tbody>
   </table>
 </body>
 </html>`;
@@ -225,6 +231,10 @@ export function CondoExpensesModule({
   const [sewageTax, setSewageTax] = useState("43,86");
   const [reserveFund, setReserveFund] = useState("10,00");
   const [paidDate, setPaidDate] = useState("");
+  const [payMode, setPayMode] = useState("");
+  const [installments, setInstallments] = useState<number | undefined>(
+    undefined,
+  );
   const [editingBill, setEditingBill] = useState<CondoBill | null>(null);
 
   const [dashboardPeriod, setDashboardPeriod] = useState<PeriodOption>("6 meses");
@@ -282,6 +292,8 @@ export function CondoExpensesModule({
     setSewageTax(fmtMoneyInput(existing.sewageTax));
     setReserveFund(fmtMoneyInput(existing.reserveFund));
     setPaidDate(existing.paidDate || "");
+    setPayMode(existing.mode || "");
+    setInstallments(normalizeInstallments(existing.mode, existing.installments));
   };
 
   const addPartyHallRow = () => {
@@ -341,11 +353,15 @@ export function CondoExpensesModule({
     }
     const current = bills.find((bill) => bill.month === month);
     const resolvedPaidDate = paidDate.trim() || undefined;
+    const safeMode = payMode.trim();
+    const safeInstallments = normalizeInstallments(safeMode, installments);
     await db.put("condoBills", {
       ...(current ? { id: current.id } : {}),
       month,
       dueDate,
       ...(resolvedPaidDate ? { paidDate: resolvedPaidDate } : {}),
+      ...(safeMode ? { mode: safeMode } : {}),
+      ...(safeInstallments !== undefined ? { installments: safeInstallments } : {}),
       condominiumFee: values[0],
       extraFee: values[1],
       extraDescription: extraDescription.trim(),
@@ -363,6 +379,8 @@ export function CondoExpensesModule({
     setPartyHallUsed(false);
     setPartyHallRows([{ date: "", fee: "" }]);
     setPaidDate("");
+    setPayMode("");
+    setInstallments(undefined);
     await refresh();
     notify(`Cobrança do condomínio de ${brMonth(month)} salva (${brl(values.reduce((a, b) => a + b, 0))}).`);
   };
@@ -553,6 +571,14 @@ export function CondoExpensesModule({
                 : "Deixe em branco para salvar como em aberto."}
             </small>
           </div>
+          <PaymentMethodField
+            mode={payMode}
+            installments={installments}
+            onChangeMode={setPayMode}
+            onChangeInstallments={setInstallments}
+            amount={previewTotal}
+            optional
+          />
           <div className="condo-total">
             <span>Total da cobrança</span>
             <strong>{brl(previewTotal)}</strong>
@@ -963,6 +989,9 @@ function CondoBillRow({
           <span>
             Venc. {brDate(bill.dueDate)}
             {bill.paidDate ? ` · Pago em ${brDate(bill.paidDate)}` : ""}
+            {bill.mode
+              ? ` · ${formatPaymentLabel(bill.mode, bill.installments)}`
+              : ""}
             {bill.extraFee > 0 ? ` · ${bill.extraDescription || "Taxa extra"}` : ""}
           </span>
         </div>
@@ -1019,6 +1048,14 @@ function CondoBillRow({
                 {bill.paidDate ? `Paga em ${brDate(bill.paidDate)}` : "Em aberto"}
               </b>
             </span>
+            {bill.mode && (
+              <span>
+                Pagamento:{" "}
+                <b>
+                  {formatPaymentDetail(bill.mode, bill.installments, total)}
+                </b>
+              </span>
+            )}
             {hallUsages.length > 0 && (
               <span>
                 Salão de Festas:{" "}
@@ -1107,6 +1144,10 @@ function EditCondoBillModal({
   const [reserveFund, setReserveFund] = useState(fmtMoneyInput(bill.reserveFund));
   const [paid, setPaid] = useState(Boolean(bill.paidDate));
   const [paidDate, setPaidDate] = useState(bill.paidDate || getTodayIso());
+  const [payMode, setPayMode] = useState(bill.mode || "");
+  const [installments, setInstallments] = useState<number | undefined>(
+    normalizeInstallments(bill.mode, bill.installments),
+  );
 
   const addRow = () => {
     setPartyHallRows((prev) => [
@@ -1303,6 +1344,14 @@ function EditCondoBillModal({
             />
           </label>
         )}
+        <PaymentMethodField
+          mode={payMode}
+          installments={installments}
+          onChangeMode={setPayMode}
+          onChangeInstallments={setInstallments}
+          amount={previewTotal}
+          optional
+        />
         <div className="condo-total">
           <span>Total da cobrança</span>
           <strong>{brl(previewTotal)}</strong>
@@ -1357,6 +1406,11 @@ function EditCondoBillModal({
               if (values.some((v) => !Number.isFinite(v) || v < 0)) {
                 return notify("Os valores não podem ser negativos.", true);
               }
+              const safeMode = payMode.trim();
+              const safeInstallments = normalizeInstallments(
+                safeMode,
+                installments,
+              );
               const nextBill: CondoBill = {
                 id: bill.id,
                 month,
@@ -1366,6 +1420,10 @@ function EditCondoBillModal({
                 extraDescription: extraDescription.trim(),
                 sewageTax: values[3],
                 reserveFund: values[4],
+                ...(safeMode ? { mode: safeMode } : {}),
+                ...(safeInstallments !== undefined
+                  ? { installments: safeInstallments }
+                  : {}),
                 ...(partyHallUsed
                   ? {
                       partyHallUsed: true,

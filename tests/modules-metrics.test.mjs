@@ -32,9 +32,19 @@ import {
   buildConsolidatedReportCsv,
   computeConsolidatedMetrics,
   computeMonthConsolidatedMetrics,
+  computeMonthlyPaymentSeries,
+  computePaymentMethodBreakdown,
   getAvailableOverviewMonths,
   shiftMonthKey,
 } from "../lib/overview-metrics.ts";
+import {
+  formatPaymentDetail,
+  formatPaymentLabel,
+  isCreditCardMode,
+  normalizeInstallments,
+  PAYMENT_MODES,
+  resolvePaymentMethodKey,
+} from "../lib/payment.ts";
 
 test("energy: computes kWh rate, MoM, YoY, unpaid alerts, ICS and reports", () => {
   const bills = [
@@ -733,4 +743,158 @@ test("overview: computes month-scoped metrics, available months and month shifti
   assert.equal(Number(multiHall[0].amount.toFixed(2)), 472.46);
   assert.match(multiHall[0].subtitle, /Salão de Festas \(2×\)/);
   assert.equal(multiHall[0].date, "2026-01-09");
+});
+
+test("payment: normalizes payment methods, credit card installments, and overview breakdown", () => {
+  assert.ok(PAYMENT_MODES.includes("Pix"));
+  assert.ok(PAYMENT_MODES.includes("Cartão de crédito"));
+  assert.ok(PAYMENT_MODES.includes("Boleto"));
+  assert.ok(PAYMENT_MODES.includes("Débito em conta"));
+  assert.ok(PAYMENT_MODES.includes("Pagamento em conta"));
+
+  assert.equal(resolvePaymentMethodKey("Pix"), "pix");
+  assert.equal(resolvePaymentMethodKey("Cartão de crédito"), "credit_card");
+  assert.equal(resolvePaymentMethodKey("Cartão de débito"), "debit_card");
+  assert.equal(resolvePaymentMethodKey("Boleto"), "boleto");
+  assert.equal(resolvePaymentMethodKey("Débito em conta"), "auto_debit");
+  assert.equal(resolvePaymentMethodKey("Pagamento em conta"), "account_payment");
+  assert.equal(resolvePaymentMethodKey("Dinheiro"), "cash");
+  assert.equal(resolvePaymentMethodKey(""), "unspecified");
+
+  assert.equal(isCreditCardMode("Cartão de crédito"), true);
+  assert.equal(isCreditCardMode("Pix"), false);
+
+  assert.equal(normalizeInstallments("Cartão de crédito", 6), 6);
+  assert.equal(normalizeInstallments("Cartão de crédito", 1), 1);
+  assert.equal(normalizeInstallments("Pix", 6), undefined);
+
+  assert.equal(formatPaymentLabel("Cartão de crédito", 3), "Cartão de crédito (3×)");
+  assert.equal(formatPaymentLabel("Pix", 3), "Pix");
+  assert.match(
+    formatPaymentDetail("Cartão de crédito", 3, 600),
+    /Cartão de crédito · 3× de R\$\s*200,00/,
+  );
+
+  const expenses = buildConsolidatedExpenses({
+    gasEntries: [
+      { id: 1, date: "2026-12-01", price: 100, mode: "Pix", vendor: "Revenda" },
+    ],
+    waterEntries: [
+      {
+        id: 2,
+        date: "2026-12-02",
+        price: 50,
+        quantity: 2,
+        mode: "Dinheiro",
+        vendor: "Indaiá",
+        category: "water",
+      },
+    ],
+    energyBills: [
+      {
+        id: 1,
+        month: "2026-12",
+        dueDate: "2026-12-10",
+        paid: true,
+        kwh: 200,
+        amount: 250,
+        tariffFlag: "verde",
+        mode: "Débito em conta",
+      },
+    ],
+    carFuels: [
+      {
+        id: 1,
+        date: "2026-12-05",
+        odometer: 51000,
+        fuelType: "gasolina",
+        liters: 40,
+        pricePerLiter: 5,
+        totalPrice: 200,
+        fullTank: true,
+        station: "Posto A",
+        mode: "Cartão de crédito",
+        installments: 1,
+      },
+    ],
+    carMaintenances: [
+      {
+        id: 1,
+        date: "2026-12-08",
+        category: "pneus",
+        title: "Jogo de pneus",
+        cost: 1200,
+        provider: "Auto Center",
+        mode: "Cartão de crédito",
+        installments: 6,
+      },
+    ],
+    fixedPayments: [
+      {
+        id: 1,
+        itemId: 1,
+        itemName: "Netflix",
+        category: "subscription",
+        amount: 60,
+        dueDate: "2026-12-10",
+        paidDate: "2026-12-10",
+        mode: "Cartão de crédito",
+        installments: 1,
+      },
+    ],
+    condoBills: [
+      {
+        id: 1,
+        month: "2026-12",
+        dueDate: "2026-12-10",
+        paidDate: "2026-12-09",
+        condominiumFee: 300,
+        extraFee: 0,
+        extraDescription: "",
+        sewageTax: 30,
+        reserveFund: 10,
+        mode: "Boleto",
+      },
+    ],
+  });
+
+  assert.equal(expenses.length, 7);
+  const summary = computePaymentMethodBreakdown(expenses);
+  assert.equal(summary.totalSpent, 2200);
+  assert.equal(summary.unspecifiedSpent, 0);
+  assert.equal(summary.items[0].key, "credit_card");
+  assert.equal(summary.items[0].total, 1460); // 200 + 1200 + 60
+  assert.equal(summary.items[0].count, 3);
+  assert.equal(summary.items[0].installmentCount, 1);
+  assert.equal(summary.items[0].installmentTotal, 1200);
+  assert.equal(summary.items[0].maxInstallments, 6);
+  assert.equal(summary.creditCardInstallmentTotal, 1200);
+  assert.equal(summary.creditCardInstallmentMonthlySum, 200);
+  assert.equal(summary.creditCardBuckets.length, 2);
+  assert.equal(summary.creditCardBuckets[0].installments, 1);
+  assert.equal(summary.creditCardBuckets[0].total, 260);
+  assert.equal(summary.creditCardBuckets[1].installments, 6);
+  assert.equal(summary.creditCardBuckets[1].total, 1200);
+  assert.equal(summary.creditCardBuckets[1].monthlyInstallmentSum, 200);
+
+  const boletoItem = summary.items.find((i) => i.key === "boleto");
+  assert.equal(boletoItem?.total, 340);
+  const autoDebitItem = summary.items.find((i) => i.key === "auto_debit");
+  assert.equal(autoDebitItem?.total, 250);
+
+  const monthlySeries = computeMonthlyPaymentSeries(expenses, "6 meses", "2026-12-15");
+  assert.equal(monthlySeries.length, 1);
+  assert.equal(monthlySeries[0].byMethod.credit_card, 1460);
+  assert.equal(monthlySeries[0].byMethod.boleto, 340);
+  assert.equal(monthlySeries[0].byMethod.auto_debit, 250);
+
+  const csv = buildConsolidatedReportCsv(expenses, "Tudo", "2026-12-15");
+  assert.match(csv, /RESUMO POR FORMA DE PAGAMENTO/);
+  assert.match(csv, /Cartão de crédito \(6×\)/);
+  assert.match(csv, /Débito em conta/);
+  assert.match(csv, /Boleto/);
+
+  const html = buildConsolidatedPrintableReportHtml(expenses, "Tudo", "2026-12-15");
+  assert.match(html, /Por forma de pagamento/);
+  assert.match(html, /Cartão de crédito \(6×\)/);
 });

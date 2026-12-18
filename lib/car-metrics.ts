@@ -32,6 +32,7 @@ export type CarFuelEntry = {
   fullTank: boolean;
   station: string;
   mode: string;
+  installments?: number;
   notes?: string;
 };
 
@@ -64,6 +65,7 @@ export type CarMaintenanceEntry = {
   odometer?: number | null;
   provider: string;
   mode: string;
+  installments?: number;
   nextDueDate?: string | null;
   nextDueKm?: number | null;
   notes?: string;
@@ -443,7 +445,18 @@ export function sanitizeAndSortCarFuels(fuels: CarFuelEntry[]): CarFuelEntry[] {
             : "gasolina",
         fullTank: Boolean(f.fullTank),
         station: typeof f.station === "string" ? f.station.trim() : "",
-        mode: typeof f.mode === "string" ? f.mode : "",
+        mode: typeof f.mode === "string" ? f.mode.trim() : "",
+        ...(typeof f.installments === "number" &&
+        Number.isFinite(f.installments) &&
+        f.installments >= 1 &&
+        typeof f.mode === "string" &&
+        f.mode
+          .toLowerCase()
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .includes("credito")
+          ? { installments: Math.min(48, Math.round(f.installments)) }
+          : { installments: undefined }),
       };
     })
     .sort((a, b) => {
@@ -483,7 +496,18 @@ export function sanitizeAndSortCarMaintenances(
           ? Math.round(m.odometer)
           : null,
       provider: typeof m.provider === "string" ? m.provider.trim() : "",
-      mode: typeof m.mode === "string" ? m.mode : "",
+      mode: typeof m.mode === "string" ? m.mode.trim() : "",
+      ...(typeof m.installments === "number" &&
+      Number.isFinite(m.installments) &&
+      m.installments >= 1 &&
+      typeof m.mode === "string" &&
+      m.mode
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .includes("credito")
+        ? { installments: Math.min(48, Math.round(m.installments)) }
+        : { installments: undefined }),
       nextDueDate:
         typeof m.nextDueDate === "string" && isValidIsoDate(m.nextDueDate)
           ? m.nextDueDate
@@ -1103,6 +1127,11 @@ export function buildCarReportCsv(
     "Data;Odômetro (km);Combustível;Litros;R$/L;Desconto (R$);Total pago (R$);Tanque cheio;Posto;Pagamento;Observações",
   );
   for (const f of [...fSorted].reverse()) {
+    const payLabel = f.mode
+      ? f.installments && f.installments >= 1
+        ? `${f.mode} (${f.installments}×)`
+        : f.mode
+      : "";
     lines.push(
       [
         formatBrDate(f.date),
@@ -1114,7 +1143,7 @@ export function buildCarReportCsv(
         f.totalPrice.toFixed(2).replace(".", ","),
         f.fullTank ? "Sim" : "Parcial",
         escapeCsvCell(f.station || ""),
-        escapeCsvCell(f.mode || ""),
+        escapeCsvCell(payLabel),
         escapeCsvCell(f.notes || ""),
       ].join(";"),
     );
@@ -1123,9 +1152,14 @@ export function buildCarReportCsv(
 
   lines.push("MANUTENÇÕES E DESPESAS NO PERÍODO");
   lines.push(
-    "Data;Categoria;Serviço/Despesa;Valor (R$);Odômetro (km);Oficina/Local;Próx. Data;Próx. km;Observações",
+    "Data;Categoria;Serviço/Despesa;Valor (R$);Odômetro (km);Oficina/Local;Pagamento;Próx. Data;Próx. km;Observações",
   );
   for (const m of [...mSorted].reverse()) {
+    const payLabel = m.mode
+      ? m.installments && m.installments >= 1
+        ? `${m.mode} (${m.installments}×)`
+        : m.mode
+      : "";
     lines.push(
       [
         formatBrDate(m.date),
@@ -1134,6 +1168,7 @@ export function buildCarReportCsv(
         m.cost.toFixed(2).replace(".", ","),
         m.odometer ? String(m.odometer) : "-",
         escapeCsvCell(m.provider || ""),
+        escapeCsvCell(payLabel),
         m.nextDueDate ? formatBrDate(m.nextDueDate) : "-",
         m.nextDueKm ? String(m.nextDueKm) : "-",
         escapeCsvCell(m.notes || ""),
@@ -1170,31 +1205,43 @@ export function buildCarPrintableReportHtml(
 
   const fuelRows = [...fSorted]
     .reverse()
-    .map(
-      (f) => `<tr>
+    .map((f) => {
+      const payLabel = f.mode
+        ? f.installments && f.installments >= 1
+          ? `${f.mode} (${f.installments}×)`
+          : f.mode
+        : "—";
+      return `<tr>
         <td>${escapeHtml(formatBrDate(f.date))}</td>
         <td>${f.odometer ? `${f.odometer.toLocaleString("pt-BR")} km` : "—"}</td>
         <td>${escapeHtml(FUEL_TYPE_LABELS[f.fuelType])}</td>
         <td>${f.liters.toFixed(2).replace(".", ",")} ${FUEL_UNIT_LABELS[f.fuelType]}</td>
         <td>${escapeHtml(formatBrl(f.pricePerLiter))}</td>
         <td>${escapeHtml(formatBrl(f.totalPrice))}</td>
+        <td>${escapeHtml(payLabel)}</td>
         <td>${escapeHtml(f.station || "—")}</td>
-      </tr>`,
-    )
+      </tr>`;
+    })
     .join("");
 
   const maintRows = [...mSorted]
     .reverse()
-    .map(
-      (m) => `<tr>
+    .map((m) => {
+      const payLabel = m.mode
+        ? m.installments && m.installments >= 1
+          ? `${m.mode} (${m.installments}×)`
+          : m.mode
+        : "—";
+      return `<tr>
         <td>${escapeHtml(formatBrDate(m.date))}</td>
         <td>${escapeHtml(MAINTENANCE_CATEGORY_LABELS[m.category])}</td>
         <td>${escapeHtml(m.title)}</td>
         <td>${escapeHtml(formatBrl(m.cost))}</td>
+        <td>${escapeHtml(payLabel)}</td>
         <td>${m.odometer ? `${m.odometer.toLocaleString("pt-BR")} km` : "—"}</td>
         <td>${escapeHtml(m.provider || "—")}</td>
-      </tr>`,
-    )
+      </tr>`;
+    })
     .join("");
 
   return `<!DOCTYPE html>
@@ -1227,13 +1274,13 @@ export function buildCarPrintableReportHtml(
   </div>
   <h2>Abastecimentos (${fSorted.length})</h2>
   <table>
-    <thead><tr><th>Data</th><th>Km</th><th>Combustível</th><th>Qtd</th><th>R$/L</th><th>Total</th><th>Posto</th></tr></thead>
-    <tbody>${fuelRows || '<tr><td colspan="7">Nenhum abastecimento neste período.</td></tr>'}</tbody>
+    <thead><tr><th>Data</th><th>Km</th><th>Combustível</th><th>Qtd</th><th>R$/L</th><th>Total</th><th>Pagamento</th><th>Posto</th></tr></thead>
+    <tbody>${fuelRows || '<tr><td colspan="8">Nenhum abastecimento neste período.</td></tr>'}</tbody>
   </table>
   <h2>Manutenções (${mSorted.length})</h2>
   <table>
-    <thead><tr><th>Data</th><th>Categoria</th><th>Serviço</th><th>Valor</th><th>Km</th><th>Local</th></tr></thead>
-    <tbody>${maintRows || '<tr><td colspan="6">Nenhuma manutenção neste período.</td></tr>'}</tbody>
+    <thead><tr><th>Data</th><th>Categoria</th><th>Serviço</th><th>Valor</th><th>Pagamento</th><th>Km</th><th>Local</th></tr></thead>
+    <tbody>${maintRows || '<tr><td colspan="7">Nenhuma manutenção neste período.</td></tr>'}</tbody>
   </table>
 </body>
 </html>`;

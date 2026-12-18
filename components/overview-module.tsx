@@ -4,6 +4,8 @@ import { useMemo, useState } from "react";
 import {
   computeConsolidatedMetrics,
   computeMonthConsolidatedMetrics,
+  computeMonthlyPaymentSeries,
+  computePaymentMethodBreakdown,
   CONSOLIDATED_CATEGORY_LABELS,
   filterConsolidatedByPeriod,
   getAvailableOverviewMonths,
@@ -12,6 +14,8 @@ import {
   type ConsolidatedCategory,
   type ConsolidatedExpenseItem,
   type MonthlyConsolidatedPoint,
+  type MonthlyPaymentPoint,
+  type PaymentMethodSummary,
 } from "@/lib/overview-metrics";
 import { getTodayIso, type PeriodOption } from "@/lib/gas-metrics";
 import type { EnergyProfile } from "@/lib/energy-metrics";
@@ -22,8 +26,13 @@ import {
   brDate,
   brl,
   fmtDecimal,
+  formatPaymentDetail,
+  formatPaymentLabel,
   fullMonthLabel,
+  PAYMENT_METHOD_LABELS,
+  PAYMENT_METHOD_ORDER,
   shortMonthLabel,
+  type PaymentMethodKey,
 } from "@/lib/format";
 import {
   Chips,
@@ -70,6 +79,18 @@ const CONTROL_ICON: Record<ConsolidatedCategory, ControlIconName> = {
   car_maintenance: "car_maintenance",
   subscription: "subscription",
   condo: "condo",
+};
+
+const PAYMENT_COLOR: Record<PaymentMethodKey, string> = {
+  pix: "var(--pay-pix)",
+  credit_card: "var(--pay-credit)",
+  debit_card: "var(--pay-debit)",
+  boleto: "var(--pay-boleto)",
+  auto_debit: "var(--pay-auto-debit)",
+  account_payment: "var(--pay-account)",
+  cash: "var(--pay-cash)",
+  other: "var(--pay-other)",
+  unspecified: "var(--pay-unspecified)",
 };
 
 function getMonthCategoryValue(
@@ -122,6 +143,7 @@ function describeArc(
 
 function ControlsStackedBarChart({
   series,
+  paymentSeries,
   period,
   onChangePeriod,
   categoryList,
@@ -129,32 +151,51 @@ function ControlsStackedBarChart({
   onSelectMonth,
 }: {
   series: MonthlyConsolidatedPoint[];
+  paymentSeries: MonthlyPaymentPoint[];
   period: PeriodOption;
   onChangePeriod: (period: PeriodOption) => void;
   categoryList: CategoryBreakdownItem[];
   selectedMonth: string | null;
   onSelectMonth?: (month: string) => void;
 }) {
+  const [groupBy, setGroupBy] = useState<"control" | "payment">("control");
   const [inspectedMonth, setInspectedMonth] = useState<string | null>(null);
   const [focusedControl, setFocusedControl] =
     useState<ConsolidatedCategory | null>(null);
+  const [focusedPayment, setFocusedPayment] =
+    useState<PaymentMethodKey | null>(null);
 
-  if (series.length === 0) {
+  const isPaymentMode = groupBy === "payment";
+  const activeSeriesCount = isPaymentMode ? paymentSeries.length : series.length;
+
+  if (activeSeriesCount === 0) {
     return (
       <article className="chart-card carbon-panel">
         <div className="chart-header">
           <div>
-            <h2>Evolução mensal por controle</h2>
+            <h2>
+              {isPaymentMode
+                ? "Evolução mensal por pagamento"
+                : "Evolução mensal por controle"}
+            </h2>
             <span className="chart-period">
               Série mensal independente do filtro por mês
             </span>
           </div>
           <div className="overview-evolution-header-right">
-            <Chips
-              values={["6 meses", "1 ano", "Tudo"]}
-              value={period}
-              onChange={(v) => onChangePeriod(v as PeriodOption)}
-            />
+            <div className="overview-chart-toggle">
+              <Chips
+                values={["control", "payment"]}
+                value={groupBy}
+                onChange={(v) => setGroupBy(v as "control" | "payment")}
+                labels={{ control: "Controles", payment: "Pagamentos" }}
+              />
+              <Chips
+                values={["6 meses", "1 ano", "Tudo"]}
+                value={period}
+                onChange={(v) => onChangePeriod(v as PeriodOption)}
+              />
+            </div>
           </div>
         </div>
         <p className="chart-empty-copy">
@@ -164,11 +205,20 @@ function ControlsStackedBarChart({
     );
   }
 
-  const displaySeries = series.slice(-12);
+  const displayControlSeries = series.slice(-12);
+  const displayPaymentSeries = paymentSeries.slice(-12);
+  const displayMonths = isPaymentMode
+    ? displayPaymentSeries.map((pt) => ({ month: pt.month, label: pt.label }))
+    : displayControlSeries.map((pt) => ({ month: pt.month, label: pt.label }));
+
   const activeLegendCategories = CONTROL_ORDER.filter((cat) => {
     const item = categoryList.find((c) => c.category === cat);
     return (item?.total ?? 0) > 0;
   });
+  const activeLegendPayments = PAYMENT_METHOD_ORDER.filter((key) =>
+    displayPaymentSeries.some((pt) => pt.byMethod[key] > 0),
+  );
+
   const visibleCategories: ConsolidatedCategory[] =
     focusedControl && activeLegendCategories.includes(focusedControl)
       ? [focusedControl]
@@ -176,12 +226,23 @@ function ControlsStackedBarChart({
         ? activeLegendCategories
         : CONTROL_ORDER;
 
-  const barTotals = displaySeries.map((pt) =>
-    visibleCategories.reduce(
-      (sum, cat) => sum + getMonthCategoryValue(pt, cat),
-      0,
-    ),
-  );
+  const visiblePayments: PaymentMethodKey[] =
+    focusedPayment && activeLegendPayments.includes(focusedPayment)
+      ? [focusedPayment]
+      : activeLegendPayments.length > 0
+        ? activeLegendPayments
+        : PAYMENT_METHOD_ORDER;
+
+  const barTotals = isPaymentMode
+    ? displayPaymentSeries.map((pt) =>
+        visiblePayments.reduce((sum, key) => sum + pt.byMethod[key], 0),
+      )
+    : displayControlSeries.map((pt) =>
+        visibleCategories.reduce(
+          (sum, cat) => sum + getMonthCategoryValue(pt, cat),
+          0,
+        ),
+      );
   const rawMax = Math.max(...barTotals, 1);
   const niceMax =
     rawMax <= 100
@@ -192,19 +253,19 @@ function ControlsStackedBarChart({
 
   const matchedSelectedIdx =
     selectedMonth !== null
-      ? displaySeries.findIndex((pt) => pt.month === selectedMonth)
+      ? displayMonths.findIndex((pt) => pt.month === selectedMonth)
       : -1;
   const matchedInspectedIdx =
     inspectedMonth !== null
-      ? displaySeries.findIndex((pt) => pt.month === inspectedMonth)
+      ? displayMonths.findIndex((pt) => pt.month === inspectedMonth)
       : -1;
   const safeIdx =
     matchedSelectedIdx >= 0
       ? matchedSelectedIdx
       : matchedInspectedIdx >= 0
         ? matchedInspectedIdx
-        : displaySeries.length - 1;
-  const activeMonth = displaySeries[safeIdx];
+        : displayMonths.length - 1;
+  const activeMonthMeta = displayMonths[safeIdx];
   const activeMonthTotal = barTotals[safeIdx] ?? 0;
 
   const handleBarSelect = (month: string) => {
@@ -224,7 +285,7 @@ function ControlsStackedBarChart({
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
 
-  const slotW = plotW / Math.max(displaySeries.length, 1);
+  const slotW = plotW / Math.max(displayMonths.length, 1);
   const barW = Math.min(28, Math.max(10, slotW * 0.46));
 
   const yTicks = [0, 0.5, 1].map((ratio) => ({
@@ -232,74 +293,144 @@ function ControlsStackedBarChart({
     y: padTop + plotH - ratio * plotH,
   }));
 
-  const activeMonthItems = activeMonth
-    ? visibleCategories
-        .map((cat) => ({
-          cat,
-          label: CONSOLIDATED_CATEGORY_LABELS[cat],
-          amount: getMonthCategoryValue(activeMonth, cat),
-        }))
-        .filter((item) => item.amount > 0)
-        .sort((a, b) => b.amount - a.amount)
+  const activeMonthItems: Array<{
+    key: string;
+    label: string;
+    color: string;
+    amount: number;
+  }> = activeMonthMeta
+    ? isPaymentMode
+      ? visiblePayments
+          .map((key) => ({
+            key,
+            label: PAYMENT_METHOD_LABELS[key],
+            color: PAYMENT_COLOR[key],
+            amount: displayPaymentSeries[safeIdx]?.byMethod[key] ?? 0,
+          }))
+          .filter((item) => item.amount > 0)
+          .sort((a, b) => b.amount - a.amount)
+      : visibleCategories
+          .map((cat) => ({
+            key: cat,
+            label: CONSOLIDATED_CATEGORY_LABELS[cat],
+            color: CONTROL_COLOR[cat],
+            amount: displayControlSeries[safeIdx]
+              ? getMonthCategoryValue(displayControlSeries[safeIdx], cat)
+              : 0,
+          }))
+          .filter((item) => item.amount > 0)
+          .sort((a, b) => b.amount - a.amount)
     : [];
+
+  const focusedLabel = isPaymentMode
+    ? focusedPayment
+      ? PAYMENT_METHOD_LABELS[focusedPayment]
+      : null
+    : focusedControl
+      ? CONSOLIDATED_CATEGORY_LABELS[focusedControl]
+      : null;
 
   return (
     <article className="chart-card carbon-panel">
       <div className="chart-header">
         <div>
-          <h2>Evolução mensal por controle</h2>
+          <h2>
+            {isPaymentMode
+              ? "Evolução mensal por pagamento"
+              : "Evolução mensal por controle"}
+          </h2>
           <span className="chart-period">
-            {focusedControl
-              ? `Filtrado: ${CONSOLIDATED_CATEGORY_LABELS[focusedControl]} · clique na legenda para ver todos`
+            {focusedLabel
+              ? `Filtrado: ${focusedLabel} · clique na legenda para ver todos`
               : selectedMonth !== null
                 ? "Série independente · toque em um mês para filtrar ou na legenda"
-                : `${period} · toque em um mês ou controle na legenda`}
+                : `${period} · toque em um mês ou item na legenda`}
           </span>
         </div>
         <div className="overview-evolution-header-right">
-          <Chips
-            values={["6 meses", "1 ano", "Tudo"]}
-            value={period}
-            onChange={(v) => onChangePeriod(v as PeriodOption)}
-          />
-          {activeMonth && (
+          <div className="overview-chart-toggle">
+            <Chips
+              values={["control", "payment"]}
+              value={groupBy}
+              onChange={(v) => setGroupBy(v as "control" | "payment")}
+              labels={{ control: "Controles", payment: "Pagamentos" }}
+            />
+            <Chips
+              values={["6 meses", "1 ano", "Tudo"]}
+              value={period}
+              onChange={(v) => onChangePeriod(v as PeriodOption)}
+            />
+          </div>
+          {activeMonthMeta && (
             <div className="chart-selected">
-              <strong><CountUpValue value={activeMonthTotal} format={brl} /></strong>
-              <span>{activeMonth.label}</span>
+              <strong>
+                <CountUpValue value={activeMonthTotal} format={brl} />
+              </strong>
+              <span>{activeMonthMeta.label}</span>
             </div>
           )}
         </div>
       </div>
 
-      <div className="carbon-legend" role="group" aria-label="Filtrar controle">
-        {activeLegendCategories.map((cat) => {
-          const isFocused = focusedControl === cat;
-          const isDimmed = focusedControl !== null && !isFocused;
-          return (
-            <button
-              key={cat}
-              type="button"
-              className={`carbon-legend-item${isFocused ? " active" : ""}${isDimmed ? " dimmed" : ""}`}
-              onClick={() =>
-                setFocusedControl((prev) => (prev === cat ? null : cat))
-              }
-              aria-pressed={isFocused}
-            >
-              <i
-                className="carbon-swatch"
-                style={{ backgroundColor: CONTROL_COLOR[cat] }}
-              />
-              <span>{CONSOLIDATED_CATEGORY_LABELS[cat]}</span>
-            </button>
-          );
-        })}
+      <div
+        className="carbon-legend"
+        role="group"
+        aria-label={isPaymentMode ? "Filtrar forma de pagamento" : "Filtrar controle"}
+      >
+        {isPaymentMode
+          ? activeLegendPayments.map((key) => {
+              const isFocused = focusedPayment === key;
+              const isDimmed = focusedPayment !== null && !isFocused;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  className={`carbon-legend-item${isFocused ? " active" : ""}${isDimmed ? " dimmed" : ""}`}
+                  onClick={() =>
+                    setFocusedPayment((prev) => (prev === key ? null : key))
+                  }
+                  aria-pressed={isFocused}
+                >
+                  <i
+                    className="carbon-swatch"
+                    style={{ backgroundColor: PAYMENT_COLOR[key] }}
+                  />
+                  <span>{PAYMENT_METHOD_LABELS[key]}</span>
+                </button>
+              );
+            })
+          : activeLegendCategories.map((cat) => {
+              const isFocused = focusedControl === cat;
+              const isDimmed = focusedControl !== null && !isFocused;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  className={`carbon-legend-item${isFocused ? " active" : ""}${isDimmed ? " dimmed" : ""}`}
+                  onClick={() =>
+                    setFocusedControl((prev) => (prev === cat ? null : cat))
+                  }
+                  aria-pressed={isFocused}
+                >
+                  <i
+                    className="carbon-swatch"
+                    style={{ backgroundColor: CONTROL_COLOR[cat] }}
+                  />
+                  <span>{CONSOLIDATED_CATEGORY_LABELS[cat]}</span>
+                </button>
+              );
+            })}
       </div>
 
       <div className="chart-canvas">
         <svg
           viewBox={`0 0 ${width} ${height}`}
           role="img"
-          aria-label="Evolução mensal por controle"
+          aria-label={
+            isPaymentMode
+              ? "Evolução mensal por forma de pagamento"
+              : "Evolução mensal por controle"
+          }
         >
           {yTicks.map((tick, idx) => (
             <g key={idx}>
@@ -321,19 +452,30 @@ function ControlsStackedBarChart({
             </g>
           ))}
 
-          {displaySeries.map((pt, idx) => {
+          {displayMonths.map((pt, idx) => {
             const centerX = padLeft + idx * slotW + slotW / 2;
             const barX = centerX - barW / 2;
             const isSelected = idx === safeIdx;
             const monthTotal = barTotals[idx];
 
             let cursorY = padTop + plotH;
-            const segments = visibleCategories
-              .map((cat) => ({
-                cat,
-                value: getMonthCategoryValue(pt, cat),
-              }))
-              .filter((s) => s.value > 0);
+            const segments = isPaymentMode
+              ? visiblePayments
+                  .map((key) => ({
+                    key,
+                    color: PAYMENT_COLOR[key],
+                    value: displayPaymentSeries[idx]?.byMethod[key] ?? 0,
+                  }))
+                  .filter((s) => s.value > 0)
+              : visibleCategories
+                  .map((cat) => ({
+                    key: cat,
+                    color: CONTROL_COLOR[cat],
+                    value: displayControlSeries[idx]
+                      ? getMonthCategoryValue(displayControlSeries[idx], cat)
+                      : 0,
+                  }))
+                  .filter((s) => s.value > 0);
 
             return (
               <g
@@ -369,16 +511,18 @@ function ControlsStackedBarChart({
                   cursorY = y;
                   return (
                     <rect
-                      key={seg.cat}
+                      key={seg.key}
                       x={barX}
                       y={y}
                       width={barW}
                       height={actualH}
                       rx={1.5}
-                      fill={CONTROL_COLOR[seg.cat]}
+                      fill={seg.color}
                       opacity={isSelected ? 1 : 0.62}
                       className="carbon-bar-seg"
-                      style={{ animationDelay: `${0.18 + idx * 0.055 + sIdx * 0.035}s` }}
+                      style={{
+                        animationDelay: `${0.18 + idx * 0.055 + sIdx * 0.035}s`,
+                      }}
                     />
                   );
                 })}
@@ -409,15 +553,12 @@ function ControlsStackedBarChart({
         </svg>
       </div>
 
-      {activeMonth && (
+      {activeMonthMeta && (
         <div className="carbon-month-strip">
           {activeMonthItems.length === 0 ? (
             <span className="carbon-month-empty">
-              Sem lançamentos em {activeMonth.label}
-              {focusedControl
-                ? ` para ${CONSOLIDATED_CATEGORY_LABELS[focusedControl]}`
-                : ""}
-              .
+              Sem lançamentos em {activeMonthMeta.label}
+              {focusedLabel ? ` para ${focusedLabel}` : ""}.
             </span>
           ) : (
             activeMonthItems.map((item) => {
@@ -426,11 +567,11 @@ function ControlsStackedBarChart({
                   ? (item.amount / activeMonthTotal) * 100
                   : 0;
               return (
-                <div className="carbon-month-chip" key={item.cat}>
+                <div className="carbon-month-chip" key={item.key}>
                   <span className="carbon-month-chip-label">
                     <i
                       className="carbon-swatch"
-                      style={{ backgroundColor: CONTROL_COLOR[item.cat] }}
+                      style={{ backgroundColor: item.color }}
                     />
                     {item.label}
                   </span>
@@ -636,6 +777,218 @@ function ControlsShareCard({
   );
 }
 
+function PaymentMethodsShareCard({
+  summary,
+  scopeLabel,
+}: {
+  summary: PaymentMethodSummary;
+  scopeLabel: string;
+}) {
+  const [activeKey, setActiveKey] = useState<PaymentMethodKey | null>(null);
+
+  const activeSlices = useMemo(
+    () => summary.items.filter((item) => item.total > 0),
+    [summary.items],
+  );
+  const focusedItem =
+    activeKey !== null
+      ? (activeSlices.find((item) => item.key === activeKey) ?? null)
+      : null;
+
+  const cx = 92;
+  const cy = 92;
+  const radius = 68;
+  const gapDeg = activeSlices.length > 1 ? 2.4 : 0;
+
+  const arcs = useMemo(() => {
+    const result: Array<{
+      slice: (typeof activeSlices)[number];
+      path: string;
+    }> = [];
+    let angle = 0;
+    for (const slice of activeSlices) {
+      const sweep = (slice.percent / 100) * 360;
+      const startAngle = angle + gapDeg / 2;
+      const endAngle = angle + Math.max(sweep - gapDeg / 2, gapDeg / 2 + 1);
+      angle += sweep;
+      result.push({
+        slice,
+        path: describeArc(cx, cy, radius, startAngle, endAngle),
+      });
+    }
+    return result;
+  }, [activeSlices, gapDeg]);
+
+  const hasInstallments = summary.creditCardBuckets.some(
+    (b) => b.installments > 1,
+  );
+
+  return (
+    <article className="stats-card carbon-panel">
+      <div className="stats-head">
+        <div>
+          <h2>Formas de pagamento</h2>
+          <span className="chart-period">
+            {scopeLabel} · como suas contas estão sendo pagas
+          </span>
+        </div>
+      </div>
+
+      {activeSlices.length === 0 ? (
+        <p className="chart-empty-copy">
+          Sem lançamentos em {scopeLabel} para exibir a distribuição por forma de pagamento.
+        </p>
+      ) : (
+        <>
+          <div className="carbon-share-layout">
+            <div className="carbon-donut-wrap">
+              <svg
+                viewBox="0 0 184 184"
+                className="carbon-donut-svg"
+                role="img"
+                aria-label="Distribuição de gastos por forma de pagamento"
+              >
+                <circle
+                  cx={cx}
+                  cy={cy}
+                  r={radius}
+                  fill="none"
+                  className="carbon-donut-track"
+                  strokeWidth={14}
+                />
+                {arcs.map(({ slice, path }, idx) => {
+                  const isHighlighted = activeKey === slice.key;
+                  const isDimmed = activeKey !== null && !isHighlighted;
+                  return (
+                    <path
+                      key={slice.key}
+                      d={path}
+                      fill="none"
+                      stroke={PAYMENT_COLOR[slice.key]}
+                      strokeWidth={isHighlighted ? 18 : 14}
+                      strokeLinecap="butt"
+                      pathLength={100}
+                      style={{ animationDelay: `${0.2 + idx * 0.12}s` }}
+                      opacity={isDimmed ? 0.35 : 1}
+                      className="carbon-donut-slice"
+                      onMouseEnter={() => setActiveKey(slice.key)}
+                      onMouseLeave={() => setActiveKey(null)}
+                      onClick={() =>
+                        setActiveKey((prev) =>
+                          prev === slice.key ? null : slice.key,
+                        )
+                      }
+                    />
+                  );
+                })}
+              </svg>
+              <div className="carbon-donut-center">
+                <span>{focusedItem ? focusedItem.label : "PAGAMENTOS"}</span>
+                <strong>
+                  <CountUpValue
+                    value={focusedItem ? focusedItem.total : summary.totalSpent}
+                    format={brl}
+                  />
+                </strong>
+                <small>
+                  {focusedItem
+                    ? `${fmtDecimal(focusedItem.percent, 1)}% · ${focusedItem.count}×`
+                    : `${activeSlices.length} ${activeSlices.length === 1 ? "meio usado" : "meios usados"}`}
+                </small>
+              </div>
+            </div>
+
+            <div className="carbon-control-list">
+              {activeSlices.map((item) => {
+                const isHighlighted = activeKey === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    className={`carbon-control-row${isHighlighted ? " active" : ""}`}
+                    onMouseEnter={() => setActiveKey(item.key)}
+                    onMouseLeave={() => setActiveKey(null)}
+                    onClick={() =>
+                      setActiveKey((prev) =>
+                        prev === item.key ? null : item.key,
+                      )
+                    }
+                  >
+                    <div className="carbon-control-top">
+                      <span className="carbon-control-name">
+                        <i
+                          className="carbon-swatch"
+                          style={{ backgroundColor: PAYMENT_COLOR[item.key] }}
+                        />
+                        <strong>{item.label}</strong>
+                      </span>
+                      <span className="carbon-control-values">
+                        <b>{brl(item.total)}</b>
+                        <small>{fmtDecimal(item.percent, 1)}%</small>
+                      </span>
+                    </div>
+                    <div className="carbon-meter-track">
+                      <div
+                        className="carbon-meter-fill"
+                        style={{
+                          width: `${Math.max(2, item.percent)}%`,
+                          backgroundColor: PAYMENT_COLOR[item.key],
+                        }}
+                      />
+                    </div>
+                    <small className="carbon-control-meta">
+                      {item.count}{" "}
+                      {item.count === 1 ? "lançamento" : "lançamentos"}
+                      {item.key === "credit_card" && item.installmentCount > 0
+                        ? ` · ${item.installmentCount} parcelado${item.installmentCount === 1 ? "" : "s"} (até ${item.maxInstallments}×)`
+                        : item.lastDate
+                          ? ` · último em ${brDate(item.lastDate)}`
+                          : ""}
+                    </small>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {hasInstallments && (
+            <div className="payment-installments-summary">
+              <div className="payment-installments-summary-head">
+                <span>Parcelamento no Cartão de Crédito</span>
+                <small>
+                  Parcelado: {brl(summary.creditCardInstallmentTotal)} (parcela
+                  mensal aprox. {brl(summary.creditCardInstallmentMonthlySum)})
+                </small>
+              </div>
+              <div className="payment-installments-grid">
+                {summary.creditCardBuckets.map((bucket) => (
+                  <div
+                    className="payment-installment-chip"
+                    key={`inst-${bucket.installments}`}
+                  >
+                    <span>
+                      {bucket.installments === 1
+                        ? "1× à vista"
+                        : `${bucket.installments}× parcelado`}{" "}
+                      · {bucket.count}×
+                    </span>
+                    <strong>{brl(bucket.total)}</strong>
+                    <small>
+                      {bucket.installments > 1
+                        ? `${brl(bucket.monthlyInstallmentSum)}/mês · ${Math.round(bucket.percentOfCredit)}% do cartão`
+                        : `${Math.round(bucket.percentOfCredit)}% do cartão`}
+                    </small>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </article>
+  );
+}
+
 export function OverviewDashboard({
   expenses,
   alerts,
@@ -694,6 +1047,18 @@ export function OverviewDashboard({
     () => computeConsolidatedMetrics(expenses, evolutionPeriod, todayIso),
     [expenses, evolutionPeriod, todayIso],
   );
+
+  const monthlyPaymentSeries = useMemo(
+    () => computeMonthlyPaymentSeries(expenses, evolutionPeriod, todayIso),
+    [expenses, evolutionPeriod, todayIso],
+  );
+
+  const scopedPaymentSummary = useMemo(() => {
+    const scoped = isAllMonths
+      ? expenses
+      : expenses.filter((item) => item.month === selectedMonth);
+    return computePaymentMethodBreakdown(scoped);
+  }, [expenses, isAllMonths, selectedMonth]);
 
   const allTimeTopControl = useMemo(() => {
     if (!allTimeMetrics) return null;
@@ -998,8 +1363,14 @@ export function OverviewDashboard({
             onSelectCategory={onSelectCategory}
           />
 
+          <PaymentMethodsShareCard
+            summary={scopedPaymentSummary}
+            scopeLabel={shareScopeLabel}
+          />
+
           <ControlsStackedBarChart
             series={evolutionMetrics.monthlySeries}
+            paymentSeries={monthlyPaymentSeries}
             period={evolutionPeriod}
             onChangePeriod={setEvolutionPeriod}
             categoryList={evolutionMetrics.categoryList}
@@ -1228,7 +1599,9 @@ export function OverviewHistory({
                     </div>
                     <span>
                       {brDate(item.date)}
-                      {item.mode ? ` · ${item.mode}` : ""}
+                      {item.mode
+                        ? ` · ${formatPaymentLabel(item.mode, item.installments)}`
+                        : ""}
                     </span>
                   </div>
                   <div className="row-right">
@@ -1266,7 +1639,14 @@ export function OverviewHistory({
                       </span>
                       {item.mode && (
                         <span>
-                          Pagamento: <b>{item.mode}</b>
+                          Pagamento:{" "}
+                          <b>
+                            {formatPaymentDetail(
+                              item.mode,
+                              item.installments,
+                              item.amount,
+                            )}
+                          </b>
                         </span>
                       )}
                     </div>

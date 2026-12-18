@@ -15,8 +15,28 @@ import type {
 
 export type AppCategory = "overview" | "gas" | "water" | "energy" | "car" | "subscriptions" | "condo";
 export type FixedCategory = "subscription" | "condo";
-export type FixedItem = { id: number; name: string; category: FixedCategory; amount: number; dueDay: number; includesSewage?: boolean; active: boolean };
-export type FixedPayment = { id: number; itemId: number; itemName: string; category: FixedCategory; amount: number; dueDate: string; paidDate: string };
+export type FixedItem = {
+  id: number;
+  name: string;
+  category: FixedCategory;
+  amount: number;
+  dueDay: number;
+  includesSewage?: boolean;
+  active: boolean;
+  mode?: string;
+  installments?: number;
+};
+export type FixedPayment = {
+  id: number;
+  itemId: number;
+  itemName: string;
+  category: FixedCategory;
+  amount: number;
+  dueDate: string;
+  paidDate: string;
+  mode?: string;
+  installments?: number;
+};
 export type CondoPartyHallUsage = {
   date: string;
   fee: number;
@@ -35,6 +55,8 @@ export type CondoBill = {
   partyHallUsages?: CondoPartyHallUsage[];
   sewageTax: number;
   reserveFund: number;
+  mode?: string;
+  installments?: number;
 };
 export type Theme = "auto" | "light" | "dark";
 

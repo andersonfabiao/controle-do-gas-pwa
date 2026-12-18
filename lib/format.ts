@@ -1,9 +1,22 @@
-export const MODES = [
-  "Pix",
-  "Dinheiro",
-  "Cartão de crédito",
-  "Cartão de débito",
-];
+import { PAYMENT_MODES } from "@/lib/payment";
+
+export const MODES: string[] = [...PAYMENT_MODES];
+
+export {
+  CREDIT_CARD_MODE,
+  CREDIT_INSTALLMENT_PRESETS,
+  formatPaymentDetail,
+  formatPaymentLabel,
+  isCreditCardMode,
+  MAX_INSTALLMENTS,
+  normalizeInstallments,
+  normalizePaymentMode,
+  PAYMENT_METHOD_LABELS,
+  PAYMENT_METHOD_ORDER,
+  PAYMENT_MODES,
+  resolvePaymentMethodKey,
+  type PaymentMethodKey,
+} from "@/lib/payment";
 
 export const BASE_PATH = "/controle-do-gas-pwa";
 

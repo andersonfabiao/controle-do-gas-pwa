@@ -26,8 +26,11 @@ import {
   brl,
   fmtDecimal,
   fmtInt,
+  formatPaymentDetail,
+  formatPaymentLabel,
   iosConfirm,
   MODES,
+  normalizeInstallments,
   shortBrDate,
 } from "@/lib/format";
 import { db } from "@/lib/storage";
@@ -36,6 +39,7 @@ import {
   CountUpValue,
   ControlIcon,
   Empty,
+  PaymentMethodField,
   TrendLineChart,
 } from "@/components/ui-primitives";
 
@@ -766,6 +770,9 @@ function CarFuelForm({
   const [fullTank, setFullTank] = useState(true);
   const [station, setStation] = useState(recentStations[0] ?? "");
   const [payMode, setPayMode] = useState(MODES[0]);
+  const [installments, setInstallments] = useState<number | undefined>(
+    undefined,
+  );
   const [notes, setNotes] = useState("");
 
   const submit = async (e: React.FormEvent) => {
@@ -803,11 +810,15 @@ function CarFuelForm({
       fullTank,
       station: station.trim(),
       mode: payMode,
+      ...(normalizeInstallments(payMode, installments) !== undefined
+        ? { installments: normalizeInstallments(payMode, installments) }
+        : {}),
       notes: notes.trim() || undefined,
     } satisfies CarFuelEntry);
 
     resetPricing();
     setOdometer("");
+    setInstallments(undefined);
     setNotes("");
     await refresh();
     notify("Abastecimento registrado.");
@@ -992,10 +1003,14 @@ function CarFuelForm({
         </div>
       )}
 
-      <fieldset>
-        <legend>Forma de pagamento</legend>
-        <Chips variant="grid" values={MODES} value={payMode} onChange={setPayMode} />
-      </fieldset>
+      <PaymentMethodField
+        mode={payMode}
+        installments={installments}
+        onChangeMode={setPayMode}
+        onChangeInstallments={setInstallments}
+        amount={pricing.paidTotal}
+        optional={false}
+      />
 
       <label>
         Observações (opcional)
@@ -1049,6 +1064,9 @@ function CarMaintenanceForm({
   );
   const [provider, setProvider] = useState("");
   const [payMode, setPayMode] = useState(MODES[0]);
+  const [installments, setInstallments] = useState<number | undefined>(
+    undefined,
+  );
   const [nextDueDate, setNextDueDate] = useState("");
   const [nextDueKm, setNextDueKm] = useState("");
   const [notes, setNotes] = useState("");
@@ -1080,6 +1098,9 @@ function CarMaintenanceForm({
           : null,
       provider: provider.trim(),
       mode: payMode,
+      ...(normalizeInstallments(payMode, installments) !== undefined
+        ? { installments: normalizeInstallments(payMode, installments) }
+        : {}),
       nextDueDate:
         nextDueDate && isValidIsoDate(nextDueDate) ? nextDueDate : null,
       nextDueKm:
@@ -1095,6 +1116,7 @@ function CarMaintenanceForm({
     setCost("");
     setNextDueDate("");
     setNextDueKm("");
+    setInstallments(undefined);
     setNotes("");
     await refresh();
     notify("Manutenção registrada.");
@@ -1189,10 +1211,14 @@ function CarMaintenanceForm({
         </div>
       )}
 
-      <fieldset>
-        <legend>Forma de pagamento</legend>
-        <Chips variant="grid" values={MODES} value={payMode} onChange={setPayMode} />
-      </fieldset>
+      <PaymentMethodField
+        mode={payMode}
+        installments={installments}
+        onChangeMode={setPayMode}
+        onChangeInstallments={setInstallments}
+        amount={Number(cost.replace(",", "."))}
+        optional={false}
+      />
 
       <div className="next-due-box">
         <span className="eyebrow">PRÓXIMA REVISÃO / LEMBRETE (OPCIONAL)</span>
@@ -1418,6 +1444,9 @@ export function CarHistory({
                         {brDate(f.date)}
                         {` · ${fmtDecimal(f.liters, 2)} ${unit} × ${brl(f.pricePerLiter)}`}
                         {f.station ? ` · ${f.station}` : ""}
+                        {f.mode
+                          ? ` · ${formatPaymentLabel(f.mode, f.installments)}`
+                          : ""}
                       </span>
                     </div>
                     <div className="row-right">
@@ -1468,7 +1497,14 @@ export function CarHistory({
                         )}
                         {f.mode && (
                           <span>
-                            Pagamento: <b>{f.mode}</b>
+                            Pagamento:{" "}
+                            <b>
+                              {formatPaymentDetail(
+                                f.mode,
+                                f.installments,
+                                f.totalPrice,
+                              )}
+                            </b>
                           </span>
                         )}
                       </div>
@@ -1545,6 +1581,9 @@ export function CarHistory({
                       {brDate(m.date)}
                       {m.odometer ? ` · ${fmtInt(m.odometer)} km` : ""}
                       {m.provider ? ` · ${m.provider}` : ""}
+                      {m.mode
+                        ? ` · ${formatPaymentLabel(m.mode, m.installments)}`
+                        : ""}
                     </span>
                   </div>
                   <div className="row-right">
@@ -1599,7 +1638,14 @@ export function CarHistory({
                       )}
                       {m.mode && (
                         <span>
-                          Pagamento: <b>{m.mode}</b>
+                          Pagamento:{" "}
+                          <b>
+                            {formatPaymentDetail(
+                              m.mode,
+                              m.installments,
+                              m.cost,
+                            )}
+                          </b>
                         </span>
                       )}
                     </div>
@@ -1711,6 +1757,9 @@ function EditFuelModal({
   const [fullTank, setFullTank] = useState(fuel.fullTank);
   const [station, setStation] = useState(fuel.station);
   const [payMode, setPayMode] = useState(fuel.mode || "");
+  const [installments, setInstallments] = useState<number | undefined>(
+    normalizeInstallments(fuel.mode, fuel.installments),
+  );
   const [notes, setNotes] = useState(fuel.notes || "");
   const unitLabel = FUEL_UNIT_LABELS[fuelType];
 
@@ -1836,15 +1885,14 @@ function EditFuelModal({
           Posto
           <input value={station} onChange={(e) => setStation(e.target.value)} />
         </label>
-        <fieldset>
-          <legend>Forma de pagamento</legend>
-          <Chips
-            variant="grid"
-            values={MODES}
-            value={payMode}
-            onChange={(v) => setPayMode(payMode === v ? "" : v)}
-          />
-        </fieldset>
+        <PaymentMethodField
+          mode={payMode}
+          installments={installments}
+          onChangeMode={setPayMode}
+          onChangeInstallments={setInstallments}
+          amount={pricing.paidTotal}
+          optional
+        />
         <label>
           Observações
           <textarea
@@ -1884,6 +1932,10 @@ function EditFuelModal({
               if (!isValidIsoDate(date) || !pricing.valid) {
                 return notify("Verifique data, valor e litros.", true);
               }
+              const safeInstallments = normalizeInstallments(
+                payMode,
+                installments,
+              );
               const nextFuel: CarFuelEntry = {
                 ...fuel,
                 date,
@@ -1897,6 +1949,11 @@ function EditFuelModal({
                 mode: payMode,
                 notes: notes.trim() || undefined,
               };
+              if (safeInstallments !== undefined) {
+                nextFuel.installments = safeInstallments;
+              } else {
+                delete nextFuel.installments;
+              }
               if (pricing.discount > 0) {
                 nextFuel.discount = Number(pricing.discount.toFixed(2));
               } else {
@@ -1934,6 +1991,9 @@ function EditMaintenanceModal({
   );
   const [provider, setProvider] = useState(item.provider);
   const [payMode, setPayMode] = useState(item.mode || "");
+  const [installments, setInstallments] = useState<number | undefined>(
+    normalizeInstallments(item.mode, item.installments),
+  );
   const [nextDueDate, setNextDueDate] = useState(item.nextDueDate || "");
   const [nextDueKm, setNextDueKm] = useState(
     item.nextDueKm ? String(item.nextDueKm) : "",
@@ -1995,20 +2055,19 @@ function EditMaintenanceModal({
             />
           </label>
         </div>
-        <fieldset>
-          <legend>Forma de pagamento</legend>
-          <Chips
-            variant="grid"
-            values={MODES}
-            value={payMode}
-            onChange={(v) => setPayMode(payMode === v ? "" : v)}
-          />
-          {payMode && !MODES.includes(payMode) && (
-            <small className="field-hint">
-              Atual: {payMode} (toque em uma opção acima para alterar)
-            </small>
-          )}
-        </fieldset>
+        <PaymentMethodField
+          mode={payMode}
+          installments={installments}
+          onChangeMode={setPayMode}
+          onChangeInstallments={setInstallments}
+          amount={Number(cost.replace(",", "."))}
+          optional
+        />
+        {payMode && !MODES.includes(payMode) && (
+          <small className="field-hint">
+            Atual: {payMode} (toque em uma opção acima para alterar)
+          </small>
+        )}
         <div className="form-row-2">
           <label>
             Próx. data (opcional)
@@ -2068,7 +2127,11 @@ function EditMaintenanceModal({
               const nKm = nextDueKm.trim()
                 ? Math.round(Number(nextDueKm.replace(/\D/g, "")))
                 : null;
-              await db.put("carMaintenances", {
+              const safeInstallments = normalizeInstallments(
+                payMode,
+                installments,
+              );
+              const nextMaint: CarMaintenanceEntry = {
                 ...item,
                 date,
                 category,
@@ -2083,7 +2146,13 @@ function EditMaintenanceModal({
                     : null,
                 nextDueKm: nKm && nKm > 0 ? nKm : null,
                 notes: notes.trim() || undefined,
-              });
+              };
+              if (safeInstallments !== undefined) {
+                nextMaint.installments = safeInstallments;
+              } else {
+                delete nextMaint.installments;
+              }
+              await db.put("carMaintenances", nextMaint);
               done("Manutenção atualizada.");
             }}
           >

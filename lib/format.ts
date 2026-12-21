@@ -93,11 +93,15 @@ export const fullMonthLabel = (ym: string) => {
 };
 
 export const download = (name: string, text: string, type: string) => {
+  const url = URL.createObjectURL(new Blob([text], { type }));
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.href = url;
   a.download = name;
+  a.rel = "noopener";
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(a.href);
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
 };
 
 export const printHtmlReport = (html: string) => {

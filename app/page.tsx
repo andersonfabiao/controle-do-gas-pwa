@@ -89,7 +89,7 @@ import { CondoExpensesModule } from "@/components/condo-expenses-module";
 import { AppStatus } from "@/components/app-status";
 import { Settings } from "@/components/settings-module";
 import { HealthExpensesModule } from "@/components/health-expenses-module";
-import { parseBackupDocument } from "@/lib/backup-validation";
+import { parseBackupText } from "@/lib/backup-validation";
 import {
   BASE_PATH,
   brDate,
@@ -402,6 +402,7 @@ export default function Home() {
     seq: number;
   }>({ dir: 0, seq: 0 });
   const importRef = useRef<HTMLInputElement>(null);
+  const notifyTimerRef = useRef<number | null>(null);
   const categoryBarRef = useRef<HTMLDivElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const pageDragRef = useRef<HTMLDivElement>(null);
@@ -770,7 +771,16 @@ export default function Home() {
     setMessage(text);
     setError(isError);
     if (!isError) navigator.vibrate?.(10);
-    window.setTimeout(() => setMessage(""), 1800);
+    if (notifyTimerRef.current !== null) {
+      window.clearTimeout(notifyTimerRef.current);
+    }
+    notifyTimerRef.current = window.setTimeout(
+      () => {
+        setMessage("");
+        notifyTimerRef.current = null;
+      },
+      isError ? 4500 : 2200,
+    );
   };
 
   const selectCategory = async (
@@ -1273,9 +1283,26 @@ export default function Home() {
       "application/json",
     );
 
+  const readFileText = async (file: File): Promise<string> => {
+    if (typeof file.text === "function") {
+      try {
+        return await file.text();
+      } catch {
+        // Fallback para FileReader em navegadores móveis/WebViews restritivos.
+      }
+    }
+    return new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
+      reader.onerror = () => reject(new Error("Não foi possível ler o arquivo no aparelho."));
+      reader.readAsText(file, "utf-8");
+    });
+  };
+
   const importJson = async (file: File) => {
     try {
-      const data = parseBackupDocument(JSON.parse(await file.text()));
+      const rawText = await readFileText(file);
+      const data = parseBackupText(rawText);
 
       const importedEnergy = (data.energyBills ?? []) as unknown as EnergyBill[];
       const importedFuels = (data.carFuels ?? []) as unknown as CarFuelEntry[];
@@ -1394,8 +1421,12 @@ export default function Home() {
       setCarReminder(restoredCarReminder);
       await refresh();
       notify("Backup restaurado com sucesso.");
-    } catch {
-      notify("Arquivo de backup inválido ou incompatível.", true);
+    } catch (err) {
+      const detail =
+        err instanceof Error && err.message
+          ? err.message
+          : "Arquivo de backup inválido ou incompatível.";
+      notify(detail, true);
     }
   };
 
@@ -1873,14 +1904,18 @@ export default function Home() {
       </nav>
 
       <input
+        id="backup-restore-input"
         ref={importRef}
-        hidden
+        className="sr-only-file"
         type="file"
-        accept="application/json,.json"
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) importJson(f);
-          e.target.value = "";
+        onChange={async (e) => {
+          const input = e.currentTarget;
+          const f = input.files?.[0];
+          try {
+            if (f) await importJson(f);
+          } finally {
+            input.value = "";
+          }
         }}
       />
     </div>

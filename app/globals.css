@@ -5816,3 +5816,19 @@ nav button.selected .nav-icon {
   gap: 8px;
   flex-wrap: wrap;
 }
+.sr-only-file {
+  position: fixed;
+  top: -100px;
+  left: -100px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+label.setting-button {
+  width: 100%;
+  font-size: 15px;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}

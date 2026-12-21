@@ -158,7 +158,11 @@ export const db = {
           INITIAL_HEALTH_BILLS.forEach((bill) => healthStore.add(bill));
         }
       };
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => {
+        const database = request.result;
+        database.onversionchange = () => database.close();
+        resolve(database);
+      };
       request.onerror = () => reject(request.error);
     }),
 
@@ -247,15 +251,27 @@ export const db = {
       cb.clear();
       hb.clear();
 
-      entries.forEach((e) => es.put(e));
-      vendors.forEach((v) => vs.put(v));
-      (extra?.energyBills ?? []).forEach((b) => eb.put(b));
-      (extra?.carFuels ?? []).forEach((f) => cf.put(f));
-      (extra?.carMaintenances ?? []).forEach((m) => cm.put(m));
-      (extra?.fixedItems ?? []).forEach((item) => fi.put(item));
-      (extra?.fixedPayments ?? []).forEach((payment) => fp.put(payment));
-      (extra?.condoBills ?? []).forEach((bill) => cb.put(bill));
-      (extra?.healthBills ?? []).forEach((bill) => hb.put(bill));
+      const safePut = (store: IDBObjectStore, record: unknown) => {
+        if (!record || typeof record !== "object") return;
+        const copy = { ...(record as Record<string, unknown>) };
+        if (
+          "id" in copy &&
+          (copy.id === null || copy.id === undefined || copy.id === "")
+        ) {
+          delete copy.id;
+        }
+        store.put(copy);
+      };
+
+      entries.forEach((e) => safePut(es, e));
+      vendors.forEach((v) => safePut(vs, v));
+      (extra?.energyBills ?? []).forEach((b) => safePut(eb, b));
+      (extra?.carFuels ?? []).forEach((f) => safePut(cf, f));
+      (extra?.carMaintenances ?? []).forEach((m) => safePut(cm, m));
+      (extra?.fixedItems ?? []).forEach((item) => safePut(fi, item));
+      (extra?.fixedPayments ?? []).forEach((payment) => safePut(fp, payment));
+      (extra?.condoBills ?? []).forEach((bill) => safePut(cb, bill));
+      (extra?.healthBills ?? []).forEach((bill) => safePut(hb, bill));
 
       if (settings?.theme) {
         ss.put({ key: "theme", value: settings.theme });

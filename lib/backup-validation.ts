@@ -23,7 +23,7 @@ function readRecordArray(
   key: string,
 ): Record<string, unknown>[] | undefined {
   const value = source[key];
-  if (value === undefined) return undefined;
+  if (value === undefined || value === null) return undefined;
   if (!Array.isArray(value) || !value.every(isRecord)) {
     throw new Error(`A seção ${key} está inválida.`);
   }
@@ -42,41 +42,184 @@ function requireFields(
 }
 
 const stringValue = (value: unknown) => typeof value === "string";
-const numberValue = (value: unknown) => typeof value === "number" && Number.isFinite(value);
-const booleanValue = (value: unknown) => typeof value === "boolean";
+const optionalString = (value: unknown) =>
+  value === undefined || value === null || typeof value === "string";
+const numberValue = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value);
+const optionalNumber = (value: unknown) =>
+  value === undefined ||
+  value === null ||
+  (typeof value === "number" && Number.isFinite(value));
+const optionalBoolean = (value: unknown) =>
+  value === undefined || value === null || typeof value === "boolean";
+
+const normalizeString = (value: unknown): string =>
+  typeof value === "string" ? value : "";
+const normalizeNumber = (value: unknown, fallback = 0): number =>
+  typeof value === "number" && Number.isFinite(value) ? value : fallback;
+
+export function parseBackupText(rawText: string): BackupDocument {
+  const cleaned = rawText.replace(/^\uFEFF/, "").trim();
+  if (!cleaned) {
+    throw new Error("O arquivo selecionado está vazio.");
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    throw new Error("O arquivo selecionado não é um JSON válido.");
+  }
+  return parseBackupDocument(parsed);
+}
 
 export function parseBackupDocument(value: unknown): BackupDocument {
   if (!isRecord(value)) throw new Error("O arquivo não contém um objeto JSON.");
 
-  const legacy = value.format === "gastracker-backup" && value.version === 1;
+  const legacy = value.format === "gastracker-backup" && Number(value.version) === 1;
   const current =
     value.format === "meus-controles-backup" &&
     [1, 2, 3, 4, 5, 6].includes(Number(value.version));
-  if (!legacy && !current) throw new Error("Formato ou versão de backup incompatível.");
+  if (!legacy && !current) {
+    throw new Error("Formato ou versão de backup incompatível.");
+  }
 
-  const entries = readRecordArray(value, "entries");
-  const vendors = readRecordArray(value, "vendors");
-  if (!entries || !vendors) throw new Error("Compras e fornecedores são obrigatórios.");
-  requireFields(entries, "entries", { date: stringValue, price: numberValue, mode: stringValue, vendor: stringValue });
-  requireFields(vendors, "vendors", { name: stringValue, phone: stringValue });
+  const rawEntries = readRecordArray(value, "entries");
+  const rawVendors = readRecordArray(value, "vendors");
+  if (!rawEntries || !rawVendors) {
+    throw new Error("Compras e fornecedores são obrigatórios.");
+  }
+  requireFields(rawEntries, "entries", {
+    date: stringValue,
+    price: numberValue,
+    mode: optionalString,
+    vendor: optionalString,
+  });
+  requireFields(rawVendors, "vendors", {
+    name: stringValue,
+    phone: optionalString,
+  });
 
-  const settings = value.settings === undefined ? {} : value.settings;
-  if (!isRecord(settings)) throw new Error("As configurações do backup estão inválidas.");
+  const entries = rawEntries.map((row) => ({
+    ...row,
+    mode: normalizeString(row.mode),
+    vendor: normalizeString(row.vendor),
+  }));
+  const vendors = rawVendors.map((row) => ({
+    ...row,
+    phone: normalizeString(row.phone),
+  }));
 
-  const energyBills = readRecordArray(value, "energyBills");
-  const carFuels = readRecordArray(value, "carFuels");
-  const carMaintenances = readRecordArray(value, "carMaintenances");
-  const fixedItems = readRecordArray(value, "fixedItems");
-  const fixedPayments = readRecordArray(value, "fixedPayments");
-  const condoBills = readRecordArray(value, "condoBills");
-  const healthBills = readRecordArray(value, "healthBills");
-  if (energyBills) requireFields(energyBills, "energyBills", { month: stringValue, dueDate: stringValue, paid: booleanValue, kwh: numberValue, amount: numberValue });
-  if (carFuels) requireFields(carFuels, "carFuels", { date: stringValue, odometer: numberValue, liters: numberValue, totalPrice: numberValue, station: stringValue });
-  if (carMaintenances) requireFields(carMaintenances, "carMaintenances", { date: stringValue, title: stringValue, cost: numberValue, provider: stringValue });
-  if (fixedItems) requireFields(fixedItems, "fixedItems", { name: stringValue, amount: numberValue, dueDay: numberValue, active: booleanValue });
-  if (fixedPayments) requireFields(fixedPayments, "fixedPayments", { itemName: stringValue, amount: numberValue, dueDate: stringValue, paidDate: stringValue });
-  if (condoBills) requireFields(condoBills, "condoBills", { month: stringValue, dueDate: stringValue, condominiumFee: numberValue, extraFee: numberValue });
-  if (healthBills) requireFields(healthBills, "healthBills", { title: stringValue, provider: stringValue, amount: numberValue, dueDate: stringValue });
+  const settings = value.settings === undefined || value.settings === null ? {} : value.settings;
+  if (!isRecord(settings)) {
+    throw new Error("As configurações do backup estão inválidas.");
+  }
+
+  const rawEnergyBills = readRecordArray(value, "energyBills");
+  const rawCarFuels = readRecordArray(value, "carFuels");
+  const rawCarMaintenances = readRecordArray(value, "carMaintenances");
+  const rawFixedItems = readRecordArray(value, "fixedItems");
+  const rawFixedPayments = readRecordArray(value, "fixedPayments");
+  const rawCondoBills = readRecordArray(value, "condoBills");
+  const rawHealthBills = readRecordArray(value, "healthBills");
+
+  if (rawEnergyBills) {
+    requireFields(rawEnergyBills, "energyBills", {
+      month: stringValue,
+      dueDate: optionalString,
+      paid: optionalBoolean,
+      kwh: numberValue,
+      amount: numberValue,
+    });
+  }
+  if (rawCarFuels) {
+    requireFields(rawCarFuels, "carFuels", {
+      date: stringValue,
+      odometer: optionalNumber,
+      liters: numberValue,
+      totalPrice: numberValue,
+      station: optionalString,
+    });
+  }
+  if (rawCarMaintenances) {
+    requireFields(rawCarMaintenances, "carMaintenances", {
+      date: stringValue,
+      title: stringValue,
+      cost: numberValue,
+      provider: optionalString,
+    });
+  }
+  if (rawFixedItems) {
+    requireFields(rawFixedItems, "fixedItems", {
+      name: stringValue,
+      amount: numberValue,
+      dueDay: numberValue,
+      active: optionalBoolean,
+    });
+  }
+  if (rawFixedPayments) {
+    requireFields(rawFixedPayments, "fixedPayments", {
+      itemName: stringValue,
+      amount: numberValue,
+      dueDate: stringValue,
+      paidDate: stringValue,
+    });
+  }
+  if (rawCondoBills) {
+    requireFields(rawCondoBills, "condoBills", {
+      month: stringValue,
+      dueDate: optionalString,
+      condominiumFee: numberValue,
+      extraFee: optionalNumber,
+      sewageTax: optionalNumber,
+      reserveFund: optionalNumber,
+    });
+  }
+  if (rawHealthBills) {
+    requireFields(rawHealthBills, "healthBills", {
+      title: stringValue,
+      provider: optionalString,
+      amount: numberValue,
+      dueDate: stringValue,
+    });
+  }
+
+  const energyBills = rawEnergyBills?.map((row) => ({
+    ...row,
+    dueDate: normalizeString(row.dueDate),
+    paid: typeof row.paid === "boolean" ? row.paid : Boolean(row.paidDate),
+  }));
+  const carFuels = rawCarFuels?.map((row) => ({
+    ...row,
+    odometer: normalizeNumber(row.odometer, 0),
+    station: normalizeString(row.station),
+    mode: normalizeString(row.mode),
+  }));
+  const carMaintenances = rawCarMaintenances?.map((row) => ({
+    ...row,
+    provider: normalizeString(row.provider),
+    mode: normalizeString(row.mode),
+  }));
+  const fixedItems = rawFixedItems?.map((row) => ({
+    ...row,
+    active: typeof row.active === "boolean" ? row.active : true,
+  }));
+  const fixedPayments = rawFixedPayments;
+  const condoBills = rawCondoBills?.map((row) => ({
+    ...row,
+    dueDate: normalizeString(row.dueDate),
+    extraFee: normalizeNumber(row.extraFee, 0),
+    extraDescription: normalizeString(row.extraDescription),
+    sewageTax: normalizeNumber(row.sewageTax, 0),
+    reserveFund: normalizeNumber(row.reserveFund, 0),
+  }));
+  const healthBills = rawHealthBills?.map((row) => ({
+    ...row,
+    provider: normalizeString(row.provider),
+    month:
+      typeof row.month === "string" && row.month
+        ? row.month
+        : normalizeString(row.dueDate).slice(0, 7),
+  }));
 
   return {
     format: String(value.format),

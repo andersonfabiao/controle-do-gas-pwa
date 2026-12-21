@@ -478,17 +478,24 @@ export function Settings({
           </div>
         </button>
 
-        <button
-          type="button"
+        <label
+          htmlFor="backup-restore-input"
           className="setting-button"
-          onClick={() => importRef.current?.click()}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              importRef.current?.click();
+            }
+          }}
         >
           <b>↑</b>
           <div>
             <strong>Restaurar backup JSON</strong>
             <span>Substitui os dados deste aparelho</span>
           </div>
-        </button>
+        </label>
       </div>
 
       <h2 className="section-title">SOBRE</h2>

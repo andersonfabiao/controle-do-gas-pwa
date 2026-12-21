@@ -1,7 +1,7 @@
 import type { GasEntry } from "./gas-metrics";
 import type { EnergyBill } from "./energy-metrics";
 import type { CarFuelEntry, CarMaintenanceEntry } from "./car-metrics";
-import type { CondoBill, FixedPayment } from "./storage";
+import type { CondoBill, FixedPayment, HealthBill } from "./storage";
 import type { PaymentMethodKey } from "./payment";
 
 export type OverviewPeriodOption = "6 meses" | "1 ano" | "Tudo";
@@ -15,7 +15,8 @@ export type ConsolidatedCategory =
   | "car_fuel"
   | "car_maintenance"
   | "subscription"
-  | "condo";
+  | "condo"
+  | "health";
 
 export type ConsolidatedExpenseItem = {
   id: string;
@@ -80,6 +81,7 @@ export type MonthlyConsolidatedPoint = {
   carMaintenance: number;
   subscriptions: number;
   condo: number;
+  health: number;
   casaTotal: number;
   carroTotal: number;
   total: number;
@@ -144,6 +146,7 @@ export const CONSOLIDATED_CATEGORY_LABELS: Record<ConsolidatedCategory, string> 
   car_maintenance: "Manutenção",
   subscription: "Assinaturas",
   condo: "Condomínio",
+  health: "Saúde",
 };
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -340,6 +343,7 @@ export function buildConsolidatedExpenses(params: {
   carMaintenances: CarMaintenanceEntry[];
   fixedPayments?: FixedPayment[];
   condoBills?: CondoBill[];
+  healthBills?: HealthBill[];
 }): ConsolidatedExpenseItem[] {
   const items: ConsolidatedExpenseItem[] = [];
 
@@ -508,6 +512,28 @@ export function buildConsolidatedExpenses(params: {
     });
   }
 
+  for (const h of params.healthBills ?? []) {
+    if (!h?.dueDate || !isValidIsoDate(h.dueDate) || !(h.amount > 0)) continue;
+    const date =
+      h.paidDate && isValidIsoDate(h.paidDate) ? h.paidDate : h.dueDate;
+    const month =
+      h.month && YEAR_MONTH_RE.test(h.month) ? h.month : h.dueDate.slice(0, 7);
+    const mode = h.mode?.trim() || undefined;
+    const installments = cleanOverviewInstallments(mode, h.installments);
+    items.push({
+      id: `health-bill-${h.id}`,
+      date,
+      month,
+      group: "casa",
+      category: "health",
+      title: h.title?.trim() || "Saúde",
+      subtitle: `${h.provider?.trim() ? `${h.provider.trim()} · ` : ""}Vencimento ${formatBrDate(h.dueDate)}${h.paidDate ? " · Paga" : " · Em aberto"}`,
+      amount: h.amount,
+      ...(mode ? { mode } : {}),
+      ...(installments !== undefined ? { installments } : {}),
+    });
+  }
+
   return items.sort((a, b) => {
     const dDiff = a.date.localeCompare(b.date);
     if (dDiff !== 0) return dDiff;
@@ -596,6 +622,15 @@ function createEmptyByCategory(): Record<
       percent: 0,
       lastDate: null,
     },
+    health: {
+      category: "health",
+      group: "casa",
+      label: "Saúde",
+      total: 0,
+      count: 0,
+      percent: 0,
+      lastDate: null,
+    },
   };
 }
 
@@ -644,6 +679,7 @@ export function computeMonthConsolidatedMetrics(
       "car_maintenance",
       "subscription",
       "condo",
+      "health",
     ] as ConsolidatedCategory[]
   ).map((c) => byCategory[c]);
 
@@ -721,6 +757,7 @@ export function computeConsolidatedMetrics(
       carMaintenance: 0,
       subscriptions: 0,
       condo: 0,
+      health: 0,
       casaTotal: 0,
       carroTotal: 0,
       total: 0,
@@ -731,7 +768,8 @@ export function computeConsolidatedMetrics(
     else if (item.category === "car_fuel") mp.carFuel += item.amount;
     else if (item.category === "car_maintenance") mp.carMaintenance += item.amount;
     else if (item.category === "subscription") mp.subscriptions += item.amount;
-    else mp.condo += item.amount;
+    else if (item.category === "condo") mp.condo += item.amount;
+    else mp.health += item.amount;
 
     if (item.group === "casa") mp.casaTotal += item.amount;
     else mp.carroTotal += item.amount;
@@ -782,6 +820,7 @@ export function computeConsolidatedMetrics(
       "car_maintenance",
       "subscription",
       "condo",
+      "health",
     ] as ConsolidatedCategory[]
   ).map((c) => byCategory[c]);
 

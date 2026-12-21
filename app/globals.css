@@ -43,6 +43,7 @@
   --cat-car-maint: #a56eff;
   --cat-condo: #08bdba;
   --cat-subscription: #ff7eb6;
+  --cat-health: #ff832b;
   --pay-pix: #08bdba;
   --pay-credit: #a56eff;
   --pay-debit: #33b1ff;
@@ -96,6 +97,7 @@
     --cat-car-maint: #8a3ffc;
     --cat-condo: #007d79;
     --cat-subscription: #d02670;
+    --cat-health: #ba4e00;
     --pay-pix: #007d79;
     --pay-credit: #8a3ffc;
     --pay-debit: #0072c3;
@@ -147,6 +149,7 @@
   --cat-car-maint: #8a3ffc;
   --cat-condo: #007d79;
   --cat-subscription: #d02670;
+  --cat-health: #ba4e00;
   --pay-pix: #007d79;
   --pay-credit: #8a3ffc;
   --pay-debit: #0072c3;
@@ -4536,6 +4539,8 @@ a:active {
 :root[data-category="condo"][data-theme="dark"] { --accent: #08bdba; --category-accent: #08bdba; --accent-tint: rgba(8, 189, 186, 0.16); --primary-text: #161616; }
 :root[data-category="subscriptions"][data-theme="light"] { --accent: #d02670; --category-accent: #d02670; --accent-tint: rgba(208, 38, 112, 0.11); --primary-text: #fff; }
 :root[data-category="subscriptions"][data-theme="dark"] { --accent: #ff7eb6; --category-accent: #ff7eb6; --accent-tint: rgba(255, 126, 182, 0.16); --primary-text: #161616; }
+:root[data-category="health"][data-theme="light"] { --accent: #ba4e00; --category-accent: #ba4e00; --accent-tint: rgba(186, 78, 0, 0.12); --primary-text: #fff; }
+:root[data-category="health"][data-theme="dark"] { --accent: #ff832b; --category-accent: #ff832b; --accent-tint: rgba(255, 131, 43, 0.16); --primary-text: #161616; }
 
 :root[data-theme="dark"] {
   --cat-gas: #42be65;
@@ -4545,6 +4550,7 @@ a:active {
   --cat-car-maint: #a56eff;
   --cat-condo: #08bdba;
   --cat-subscription: #ff7eb6;
+  --cat-health: #ff832b;
 }
 :root[data-theme="light"] {
   --cat-gas: #198038;
@@ -4554,6 +4560,7 @@ a:active {
   --cat-car-maint: #8a3ffc;
   --cat-condo: #007d79;
   --cat-subscription: #d02670;
+  --cat-health: #ba4e00;
 }
 
 html, body { background: var(--bg); font-family: "IBM Plex Sans", Arial, sans-serif; }
@@ -4634,8 +4641,14 @@ header { border-bottom-color: var(--divider); backdrop-filter: blur(14px); -webk
   color: var(--cat-subscription);
   border-color: color-mix(in srgb, var(--cat-subscription) 30%, transparent);
 }
+.cat-pill-health {
+  background: color-mix(in srgb, var(--cat-health) 14%, transparent);
+  color: var(--cat-health);
+  border-color: color-mix(in srgb, var(--cat-health) 30%, transparent);
+}
 .cat-fill-condo { background: var(--cat-condo); }
 .cat-fill-subscription { background: var(--cat-subscription); }
+.cat-fill-health { background: var(--cat-health); }
 .carbon-kpi-primary { position: relative; overflow: hidden; border-top: 3px solid var(--accent); }
 .carbon-kpi-primary::after {
   content: ""; position: absolute; inset: 0; pointer-events: none;
@@ -5166,6 +5179,7 @@ nav button.selected .nav-icon {
 .category-pill-car { --pill-color: var(--cat-car-maint); }
 .category-pill-condo { --pill-color: var(--cat-condo); }
 .category-pill-subscriptions { --pill-color: var(--cat-subscription); }
+.category-pill-health { --pill-color: var(--cat-health); }
 :root[data-theme="dark"] .category-pill-overview { --pill-color: #78a9ff; }
 .category-pill.active {
   background: transparent;

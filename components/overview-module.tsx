@@ -59,6 +59,7 @@ const CONTROL_ORDER: ConsolidatedCategory[] = [
   "car_maintenance",
   "subscription",
   "condo",
+  "health",
 ];
 
 const CONTROL_COLOR: Record<ConsolidatedCategory, string> = {
@@ -69,6 +70,7 @@ const CONTROL_COLOR: Record<ConsolidatedCategory, string> = {
   car_maintenance: "var(--cat-car-maint)",
   subscription: "var(--cat-subscription)",
   condo: "var(--cat-condo)",
+  health: "var(--cat-health)",
 };
 
 const CONTROL_ICON: Record<ConsolidatedCategory, ControlIconName> = {
@@ -79,6 +81,7 @@ const CONTROL_ICON: Record<ConsolidatedCategory, ControlIconName> = {
   car_maintenance: "car_maintenance",
   subscription: "subscription",
   condo: "condo",
+  health: "health",
 };
 
 const PAYMENT_COLOR: Record<PaymentMethodKey, string> = {
@@ -103,7 +106,8 @@ function getMonthCategoryValue(
   if (cat === "car_fuel") return pt.carFuel;
   if (cat === "car_maintenance") return pt.carMaintenance;
   if (cat === "subscription") return pt.subscriptions;
-  return pt.condo;
+  if (cat === "condo") return pt.condo;
+  return pt.health;
 }
 
 function formatAxisCurrency(value: number): string {
@@ -627,6 +631,7 @@ function ControlsShareCard({
     if (cat === "energy") return "energy";
     if (cat === "condo") return "condo";
     if (cat === "subscription") return "subscriptions";
+    if (cat === "health") return "health";
     return "car";
   };
 
@@ -1442,6 +1447,12 @@ export function OverviewQuickAdd({
       desc: "Internet, streaming e serviços fixos",
       target: "subscriptions",
     },
+    {
+      key: "health",
+      title: "Saúde",
+      desc: "Planos de saúde, consultas e exames",
+      target: "health",
+    },
   ];
 
   return (
@@ -1533,6 +1544,7 @@ export function OverviewHistory({
             "car_maintenance",
             "condo",
             "subscription",
+            "health",
           ]}
           value={filter}
           onChange={(v) => setFilter(v as "all" | ConsolidatedCategory)}
@@ -1545,6 +1557,7 @@ export function OverviewHistory({
             car_maintenance: "Manutenção",
             condo: "Condomínio",
             subscription: "Assinaturas",
+            health: "Saúde",
           }}
         />
       </div>

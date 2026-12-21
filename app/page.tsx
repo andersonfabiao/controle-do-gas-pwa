@@ -83,11 +83,12 @@ import {
   buildConsolidatedPrintableReportHtml,
   buildConsolidatedReportCsv,
 } from "@/lib/overview-metrics";
-import { db, type AppCategory, type Theme, type FixedItem, type FixedPayment, type CondoBill } from "@/lib/storage";
+import { db, type AppCategory, type Theme, type FixedItem, type FixedPayment, type CondoBill, type HealthBill } from "@/lib/storage";
 import { FixedExpensesModule } from "@/components/fixed-expenses-module";
 import { CondoExpensesModule } from "@/components/condo-expenses-module";
 import { AppStatus } from "@/components/app-status";
 import { Settings } from "@/components/settings-module";
+import { HealthExpensesModule } from "@/components/health-expenses-module";
 import { parseBackupDocument } from "@/lib/backup-validation";
 import {
   BASE_PATH,
@@ -220,6 +221,7 @@ function CategoryIcon({
 
   if (category === "subscriptions") return <svg {...common}><rect x="4" y="3" width="16" height="18" rx="2" /><path d="M8 8h8M8 12h8M8 16h5" /></svg>;
   if (category === "condo") return <svg {...common}><path d="M3 21h18M5 21V6l7-3 7 3v15M9 9h1m4 0h1m-6 4h1m4 0h1m-5 8v-4h4v4" /></svg>;
+  if (category === "health") return <svg {...common}><path d="M19.5 12.57 12 20l-7.5-7.43a5 5 0 1 1 7.5-6.57 5 5 0 1 1 7.5 6.57Z" /><path d="M12 8.5v5M9.5 11h5" /></svg>;
 
   return (
     <svg {...common}>
@@ -300,6 +302,7 @@ const CATEGORY_ORDER: AppCategory[] = [
   "car",
   "condo",
   "subscriptions",
+  "health",
 ];
 
 function ThemeSlider({
@@ -368,6 +371,7 @@ export default function Home() {
   const [fixedItems, setFixedItems] = useState<FixedItem[]>([]);
   const [fixedPayments, setFixedPayments] = useState<FixedPayment[]>([]);
   const [condoBills, setCondoBills] = useState<CondoBill[]>([]);
+  const [healthBills, setHealthBills] = useState<HealthBill[]>([]);
   const [theme, setTheme] = useState<Theme>("auto");
   const [reminder, setReminder] = useState<ReminderSettings>(DEFAULT_REMINDER);
   const [waterReminder, setWaterReminder] = useState<ReminderSettings>(
@@ -412,7 +416,7 @@ export default function Home() {
   } | null>(null);
 
   const refresh = async () => {
-    const [eList, vList, ebList, cfList, cmList, fiList, fpList, cbList] = await Promise.all([
+    const [eList, vList, ebList, cfList, cmList, fiList, fpList, cbList, hbList] = await Promise.all([
       db.all<Entry>("entries"),
       db.all<Vendor>("vendors"),
       db.all<EnergyBill>("energyBills"),
@@ -421,6 +425,7 @@ export default function Home() {
       db.all<FixedItem>("fixedItems"),
       db.all<FixedPayment>("fixedPayments"),
       db.all<CondoBill>("condoBills"),
+      db.all<HealthBill>("healthBills"),
     ]);
     setEntries(eList);
     setVendors(vList);
@@ -430,6 +435,7 @@ export default function Home() {
     setFixedItems(fiList);
     setFixedPayments(fpList);
     setCondoBills(cbList);
+    setHealthBills(hbList);
   };
 
   useEffect(() => {
@@ -453,7 +459,8 @@ export default function Home() {
           savedCategory === "energy" ||
           savedCategory === "car" ||
           savedCategory === "condo" ||
-          savedCategory === "subscriptions"
+          savedCategory === "subscriptions" ||
+          savedCategory === "health"
         ) {
           setCategory(savedCategory);
         } else if (savedCategory === "fixed") {
@@ -625,8 +632,9 @@ export default function Home() {
         carMaintenances,
         fixedPayments,
         condoBills,
+        healthBills,
       }),
-    [gasEntries, waterEntries, energyBills, carFuels, carMaintenances, fixedPayments, condoBills],
+    [gasEntries, waterEntries, energyBills, carFuels, carMaintenances, fixedPayments, condoBills, healthBills],
   );
 
   const overviewAlerts = useMemo<OverviewAlert[]>(() => {
@@ -776,7 +784,7 @@ export default function Home() {
       setCategoryTransition((prev) => ({ dir, seq: prev.seq + 1 }));
     }
     setCategory(next);
-    if ((next === "condo" || next === "subscriptions") && tab === "vendors") {
+    if ((next === "condo" || next === "subscriptions" || next === "health") && tab === "vendors") {
       setTab("dashboard");
     }
     try {
@@ -980,7 +988,8 @@ export default function Home() {
     if (
       category === "overview" ||
       category === "condo" ||
-      category === "subscriptions"
+      category === "subscriptions" ||
+      category === "health"
     ) {
       const csv = buildConsolidatedReportCsv(
         consolidatedExpenses,
@@ -1039,7 +1048,8 @@ export default function Home() {
     if (
       category === "overview" ||
       category === "condo" ||
-      category === "subscriptions"
+      category === "subscriptions" ||
+      category === "health"
     ) {
       const html = buildConsolidatedPrintableReportHtml(
         consolidatedExpenses,
@@ -1244,6 +1254,7 @@ export default function Home() {
           fixedItems,
           fixedPayments,
           condoBills,
+          healthBills,
           settings: {
             theme,
             reminder,
@@ -1272,6 +1283,7 @@ export default function Home() {
       const importedFixedItems = (data.fixedItems ?? []) as unknown as FixedItem[];
       const importedFixedPayments = (data.fixedPayments ?? []) as unknown as FixedPayment[];
       const importedCondoBills = (data.condoBills ?? []) as unknown as CondoBill[];
+      const importedHealthBills = (data.healthBills ?? []) as unknown as HealthBill[];
 
       const extraSummary =
         importedEnergy.length + importedFuels.length + importedMaint.length > 0
@@ -1279,7 +1291,7 @@ export default function Home() {
           : "";
 
       const confirmed = await iosConfirm(
-        `Restaurar ${data.entries.length} compras, ${data.vendors.length} fornecedores${extraSummary}? Serão restaurados também ${importedFixedItems.length} itens recorrentes, ${importedFixedPayments.length} pagamentos e ${importedCondoBills.length} cobranças de condomínio. Todos os dados atuais serão substituídos.`,
+        `Restaurar ${data.entries.length} compras, ${data.vendors.length} fornecedores${extraSummary}? Serão restaurados também ${importedFixedItems.length} itens recorrentes, ${importedFixedPayments.length} pagamentos, ${importedCondoBills.length} cobranças de condomínio e ${importedHealthBills.length} registros de saúde. Todos os dados atuais serão substituídos.`,
         true,
       );
       if (!confirmed) return;
@@ -1340,6 +1352,7 @@ export default function Home() {
           fixedItems: importedFixedItems,
           fixedPayments: importedFixedPayments,
           condoBills: importedCondoBills,
+          healthBills: importedHealthBills,
         },
       );
       if (
@@ -1387,7 +1400,7 @@ export default function Home() {
   };
 
   const visibleTabs: Tab[] =
-    category === "condo" || category === "subscriptions"
+    category === "condo" || category === "subscriptions" || category === "health"
       ? ["dashboard", "add", "history", "settings"]
       : ["dashboard", "add", "history", "vendors", "settings"];
 
@@ -1421,6 +1434,8 @@ export default function Home() {
     if (category === "subscriptions" && t === "history") return "Pagamentos de assinaturas";
     if (category === "condo" && t === "add") return "Cadastrar cobrança do condomínio";
     if (category === "condo" && t === "history") return "Histórico do condomínio";
+    if (category === "health" && t === "add") return "Registrar despesa de saúde";
+    if (category === "health" && t === "history") return "Histórico de saúde";
     if (category === "energy" && t === "vendors") return "Concessionária e Metas";
     if (category === "car" && t === "vendors") return "Veículo, Postos e Oficinas";
     if (category === "overview" && t === "vendors") return "Contatos e Locais";
@@ -1438,6 +1453,7 @@ export default function Home() {
     car: `${carProfile.name || "Automóvel"} · Combustível e manutenções`,
     condo: "Condomínio · Composição mensal da cobrança",
     subscriptions: "Assinaturas · Despesas recorrentes",
+    health: "Saúde · Planos e despesas médicas",
   };
 
   return (
@@ -1583,6 +1599,9 @@ export default function Home() {
           <button type="button" role="tab" aria-selected={category === "subscriptions"} className={category === "subscriptions" ? "category-pill category-pill-subscriptions active" : "category-pill category-pill-subscriptions"} onClick={() => selectCategory("subscriptions")}>
             <CategoryIcon category="subscriptions" size={16} /><span>Assinaturas</span>
           </button>
+          <button type="button" role="tab" aria-selected={category === "health"} className={category === "health" ? "category-pill category-pill-health active" : "category-pill category-pill-health"} onClick={() => selectCategory("health")}>
+            <CategoryIcon category="health" size={16} /><span>Saúde</span>
+          </button>
         </div>
         <p className="mobile-swipe-hint" aria-hidden="true">
           Deslize para os lados para mudar de categoria
@@ -1606,6 +1625,8 @@ export default function Home() {
             <CondoExpensesModule tab={tab} bills={condoBills} refresh={refresh} notify={notify} onNavigate={setTab} />
           ) : category === "subscriptions" ? (
             <FixedExpensesModule tab={tab} items={fixedItems} payments={fixedPayments} refresh={refresh} notify={notify} onNavigate={setTab} />
+          ) : category === "health" ? (
+            <HealthExpensesModule tab={tab} bills={healthBills} refresh={refresh} notify={notify} onNavigate={setTab} />
           ) : category === "overview" ? (
             <OverviewDashboard
               expenses={consolidatedExpenses}
@@ -1661,6 +1682,8 @@ export default function Home() {
             <CondoExpensesModule tab={tab} bills={condoBills} refresh={refresh} notify={notify} onNavigate={setTab} />
           ) : category === "subscriptions" ? (
             <FixedExpensesModule tab={tab} items={fixedItems} payments={fixedPayments} refresh={refresh} notify={notify} onNavigate={setTab} />
+          ) : category === "health" ? (
+            <HealthExpensesModule tab={tab} bills={healthBills} refresh={refresh} notify={notify} onNavigate={setTab} />
           ) : category === "overview" ? (
             <OverviewQuickAdd onQuickAdd={openQuickAdd} />
           ) : category === "energy" ? (
@@ -1699,6 +1722,8 @@ export default function Home() {
             <CondoExpensesModule tab={tab} bills={condoBills} refresh={refresh} notify={notify} onNavigate={setTab} />
           ) : category === "subscriptions" ? (
             <FixedExpensesModule tab={tab} items={fixedItems} payments={fixedPayments} refresh={refresh} notify={notify} onNavigate={setTab} />
+          ) : category === "health" ? (
+            <HealthExpensesModule tab={tab} bills={healthBills} refresh={refresh} notify={notify} onNavigate={setTab} />
           ) : category === "overview" ? (
             <OverviewHistory
               expenses={consolidatedExpenses}
@@ -1742,6 +1767,8 @@ export default function Home() {
             <CondoExpensesModule tab={tab} bills={condoBills} refresh={refresh} notify={notify} onNavigate={setTab} />
           ) : category === "subscriptions" ? (
             <FixedExpensesModule tab={tab} items={fixedItems} payments={fixedPayments} refresh={refresh} notify={notify} onNavigate={setTab} />
+          ) : category === "health" ? (
+            <HealthExpensesModule tab={tab} bills={healthBills} refresh={refresh} notify={notify} onNavigate={setTab} />
           ) : category === "overview" ? (
             <OverviewPlaces
               vendorCount={vendors.length}
@@ -1788,6 +1815,7 @@ export default function Home() {
             setCarReminder={saveCarReminder}
             condoCount={condoBills.length}
             subscriptionCount={fixedItems.filter((item) => item.active && item.category === "subscription").length}
+            healthCount={healthBills.length}
             waterMetrics={waterMetrics}
             waterReminderEval={waterReminderEval}
             theme={theme}

@@ -40,6 +40,7 @@ export function Settings({
   setCarReminder,
   condoCount,
   subscriptionCount,
+  healthCount,
   waterMetrics,
   waterReminderEval,
   theme,
@@ -69,6 +70,7 @@ export function Settings({
   setCarReminder: (r: CarReminderSettings) => Promise<void>;
   condoCount: number;
   subscriptionCount: number;
+  healthCount: number;
   waterMetrics: WaterConsumptionMetrics;
   waterReminderEval: ReminderEvaluation;
   theme: Theme;
@@ -90,7 +92,7 @@ export function Settings({
   const isEnergy = category === "energy";
   const isCar = category === "car";
   const isOverview = category === "overview";
-  const isRecurringModule = category === "condo" || category === "subscriptions";
+  const isRecurringModule = category === "condo" || category === "subscriptions" || category === "health";
   const supplyCategory: SupplyCategory = isWater ? "water" : "gas";
   const [reportPeriod, setReportPeriod] = useState<PeriodOption>("Tudo");
   const [notifPerm, setNotifPerm] = useState<string>(() =>
@@ -171,6 +173,7 @@ export function Settings({
     car: "AUTOMÓVEL",
     condo: "CONDOMÍNIO",
     subscriptions: "ASSINATURAS",
+    health: "SAÚDE",
   };
 
   const requestNotifications = async () => {
@@ -207,7 +210,7 @@ export function Settings({
         energyReminder: { ...DEFAULT_ENERGY_REMINDER },
         carReminder: { ...DEFAULT_CAR_REMINDER },
       },
-      { energyBills: [], carFuels: [], carMaintenances: [] },
+      { energyBills: [], carFuels: [], carMaintenances: [], fixedItems: [], fixedPayments: [], condoBills: [], healthBills: [] },
     );
     onResetAllState();
     await refresh();
@@ -470,7 +473,7 @@ export function Settings({
           <div>
             <strong>Salvar backup JSON</strong>
             <span>
-              {`${gasCount} gás · ${waterCount} água · ${energyBills.length} energia · ${carFuels.length} abast. · ${carMaintenances.length} manut. · ${condoCount} cond. · ${subscriptionCount} assin.`}
+              {`${gasCount} gás · ${waterCount} água · ${energyBills.length} energia · ${carFuels.length} abast. · ${carMaintenances.length} manut. · ${condoCount} cond. · ${subscriptionCount} assin. · ${healthCount} saúde`}
             </span>
           </div>
         </button>
@@ -496,7 +499,7 @@ export function Settings({
         <div>
           <strong>Meus Controles</strong>
           <span>
-            Casa & Carro · Gás, Água 20L, Energia, Automóvel, Condomínio e Assinaturas · Versão 2.1.0
+            Casa & Carro · Gás, Água 20L, Energia, Automóvel, Condomínio, Assinaturas e Saúde · Versão 2.2.0
           </span>
         </div>
       </article>

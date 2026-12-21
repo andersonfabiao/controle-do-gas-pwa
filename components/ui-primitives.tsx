@@ -78,6 +78,7 @@ export type ControlIconName =
   | "car_maintenance"
   | "condo"
   | "subscription"
+  | "health"
   | "receipt"
   | "chart"
   | "card"
@@ -244,6 +245,14 @@ export function ControlIcon({
       <svg {...common} strokeLinecap="round" strokeLinejoin="round">
         <rect x="4" y="3" width="16" height="18" rx="2" />
         <path d="M8 8h8M8 12h8M8 16h5" />
+      </svg>
+    );
+  }
+  if (name === "health") {
+    return (
+      <svg {...common} strokeLinecap="round" strokeLinejoin="round">
+        <path d="M19.5 12.57 12 20l-7.5-7.43a5 5 0 1 1 7.5-6.57 5 5 0 1 1 7.5 6.57Z" />
+        <path d="M12 8.5v5M9.5 11h5" />
       </svg>
     );
   }

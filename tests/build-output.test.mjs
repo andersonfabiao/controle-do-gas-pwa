@@ -129,3 +129,24 @@ test("supports Energy, Car (fuel + maintenance), and Consolidated Overview modul
   assert.match(overviewMod, /Visão Geral/);
   assert.match(overviewMod, /TOTAL CONSOLIDADO/);
 });
+
+test("supports Saúde module with Benjamin Unimed JP initial health plan", async () => {
+  const [page, css, storage, healthMod] = await Promise.all([
+    readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
+    readFile(new URL("../lib/storage.ts", import.meta.url), "utf8"),
+    readFile(new URL("../components/health-expenses-module.tsx", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(page, /category-pill-health/);
+  assert.match(page, /<span>Saúde<\/span>/);
+  assert.match(css, /:root\[data-category="health"\]/);
+  assert.match(css, /\.cat-pill-health/);
+  assert.match(storage, /healthBills/);
+  assert.match(storage, /Plano de Saúde do Benjamin/);
+  assert.match(storage, /Unimed JP/);
+  assert.match(storage, /282\.9/);
+  assert.match(storage, /2026-12-25/);
+  assert.match(healthMod, /HealthExpensesModule/);
+  assert.match(healthMod, /Novo registro de saúde/);
+});

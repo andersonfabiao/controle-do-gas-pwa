@@ -898,3 +898,41 @@ test("payment: normalizes payment methods, credit card installments, and overvie
   assert.match(html, /Por forma de pagamento/);
   assert.match(html, /Cartão de crédito \(6×\)/);
 });
+
+test("overview: consolidates health bills (Unimed JP) into Casa and Saúde metrics", () => {
+  const expenses = buildConsolidatedExpenses({
+    gasEntries: [],
+    waterEntries: [],
+    energyBills: [],
+    carFuels: [],
+    carMaintenances: [],
+    healthBills: [
+      {
+        id: 1,
+        title: "Plano de Saúde do Benjamin",
+        provider: "Unimed JP",
+        amount: 282.9,
+        dueDate: "2026-12-25",
+        month: "2026-12",
+      },
+    ],
+  });
+
+  assert.equal(expenses.length, 1);
+  assert.equal(expenses[0].category, "health");
+  assert.equal(expenses[0].group, "casa");
+  assert.equal(expenses[0].title, "Plano de Saúde do Benjamin");
+  assert.match(expenses[0].subtitle, /Unimed JP/);
+  assert.match(expenses[0].subtitle, /25\/12\/2026/);
+
+  const metrics = computeConsolidatedMetrics(expenses, "Tudo", "2026-12-21");
+  assert.equal(metrics.totalSpent, 282.9);
+  assert.equal(metrics.casaTotal, 282.9);
+  assert.equal(metrics.byCategory.health.total, 282.9);
+  assert.equal(metrics.byCategory.health.label, "Saúde");
+  assert.equal(metrics.monthlySeries[0].health, 282.9);
+
+  const csv = buildConsolidatedReportCsv(expenses, "Tudo", "2026-12-21");
+  assert.match(csv, /Saúde/);
+  assert.match(csv, /Plano de Saúde do Benjamin/);
+});

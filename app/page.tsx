@@ -85,6 +85,7 @@ import {
 } from "@/lib/overview-metrics";
 import { db, type AppCategory, type Theme, type FixedItem, type FixedPayment, type CondoBill, type HealthBill } from "@/lib/storage";
 import { FixedExpensesModule } from "@/components/fixed-expenses-module";
+import { resolveSubscriptionMonthView } from "@/lib/subscription-metrics";
 import { CondoExpensesModule } from "@/components/condo-expenses-module";
 import { AppStatus } from "@/components/app-status";
 import { Settings } from "@/components/settings-module";
@@ -631,11 +632,12 @@ export default function Home() {
         energyBills,
         carFuels,
         carMaintenances,
+        fixedItems,
         fixedPayments,
         condoBills,
         healthBills,
       }),
-    [gasEntries, waterEntries, energyBills, carFuels, carMaintenances, fixedPayments, condoBills, healthBills],
+    [gasEntries, waterEntries, energyBills, carFuels, carMaintenances, fixedItems, fixedPayments, condoBills, healthBills],
   );
 
   const overviewAlerts = useMemo<OverviewAlert[]>(() => {
@@ -680,12 +682,40 @@ export default function Home() {
         detail: carReminderSummary.detail,
       });
     }
+    const todayStr = today();
+    const curMonth = todayStr.slice(0, 7);
+    const activeSubs = fixedItems.filter(
+      (item) => item.active && item.category === "subscription",
+    );
+    const subViews = activeSubs.map((item) =>
+      resolveSubscriptionMonthView(item, fixedPayments, curMonth, todayStr),
+    );
+    const overdueSubs = subViews.filter((v) => v.overdue);
+    if (overdueSubs.length > 0) {
+      const overdueSum = overdueSubs.reduce((sum, v) => sum + v.amount, 0);
+      list.push({
+        id: "alert-subscriptions",
+        category: "subscriptions",
+        level: "overdue",
+        badge: "Assinaturas",
+        title:
+          overdueSubs.length === 1
+            ? `${overdueSubs[0].item.name} vencida`
+            : `${overdueSubs.length} assinaturas vencidas`,
+        detail: `${brl(overdueSum)} em aberto neste mês (${overdueSubs
+          .slice(0, 3)
+          .map((v) => v.item.name)
+          .join(", ")}${overdueSubs.length > 3 ? "…" : ""}).`,
+      });
+    }
     return list;
   }, [
     gasReminderEval,
     waterReminderEval,
     energyReminderEval,
     carReminderSummary,
+    fixedItems,
+    fixedPayments,
   ]);
 
   useEffect(() => {

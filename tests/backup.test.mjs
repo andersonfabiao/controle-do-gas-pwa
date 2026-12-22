@@ -24,6 +24,31 @@ test("accepts current and legacy backups while normalizing optional data", () =>
     carFuels: [{ id: 1, date: "2026-01-02", odometer: null, liters: 40, totalPrice: 240 }],
     carMaintenances: [{ id: 1, date: "2026-01-03", title: "Óleo", cost: 300 }],
     condoBills: [{ id: 1, month: "2026-01", dueDate: "2026-01-10", condominiumFee: 231.1 }],
+    fixedItems: [
+      {
+        id: 1,
+        name: "Claro Telefone Anderson",
+        category: "subscription",
+        amount: 59.9,
+        dueDay: 10,
+        active: true,
+        group: "connectivity",
+        holder: "Anderson",
+        billingCycle: "monthly",
+      },
+    ],
+    fixedPayments: [
+      {
+        id: 1,
+        itemId: 1,
+        itemName: "Claro Telefone Anderson",
+        category: "subscription",
+        amount: 59.9,
+        dueDate: "2026-12-10",
+        holder: "Anderson",
+        group: "connectivity",
+      },
+    ],
     healthBills: [
       {
         id: 1,
@@ -40,6 +65,9 @@ test("accepts current and legacy backups while normalizing optional data", () =>
   assert.equal(current.carFuels?.[0].station, "");
   assert.equal(current.carMaintenances?.[0].provider, "");
   assert.equal(current.condoBills?.[0].extraFee, 0);
+  assert.equal(current.fixedItems?.[0].holder, "Anderson");
+  assert.equal(current.fixedPayments?.[0].month, "2026-12");
+  assert.equal(current.fixedPayments?.[0].paidDate, undefined);
   assert.equal(current.healthBills?.[0].month, "2026-12");
 
   const withBom = parseBackupText(

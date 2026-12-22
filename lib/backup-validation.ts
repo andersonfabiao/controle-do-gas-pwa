@@ -154,6 +154,9 @@ export function parseBackupDocument(value: unknown): BackupDocument {
       amount: numberValue,
       dueDay: numberValue,
       active: optionalBoolean,
+      group: optionalString,
+      holder: optionalString,
+      billingCycle: optionalString,
     });
   }
   if (rawFixedPayments) {
@@ -161,7 +164,10 @@ export function parseBackupDocument(value: unknown): BackupDocument {
       itemName: stringValue,
       amount: numberValue,
       dueDate: stringValue,
-      paidDate: stringValue,
+      paidDate: optionalString,
+      month: optionalString,
+      holder: optionalString,
+      group: optionalString,
     });
   }
   if (rawCondoBills) {
@@ -203,7 +209,23 @@ export function parseBackupDocument(value: unknown): BackupDocument {
     ...row,
     active: typeof row.active === "boolean" ? row.active : true,
   }));
-  const fixedPayments = rawFixedPayments;
+  const fixedPayments = rawFixedPayments?.map((row) => {
+    const normalizedPaid = normalizeString(row.paidDate).trim();
+    const normalizedMonth =
+      typeof row.month === "string" && row.month
+        ? row.month
+        : normalizeString(row.dueDate).slice(0, 7);
+    const next: Record<string, unknown> = {
+      ...row,
+      month: normalizedMonth,
+    };
+    if (normalizedPaid) {
+      next.paidDate = normalizedPaid;
+    } else {
+      delete next.paidDate;
+    }
+    return next;
+  });
   const condoBills = rawCondoBills?.map((row) => ({
     ...row,
     dueDate: normalizeString(row.dueDate),

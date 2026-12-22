@@ -1,7 +1,7 @@
 import type { GasEntry } from "./gas-metrics";
 import type { EnergyBill } from "./energy-metrics";
 import type { CarFuelEntry, CarMaintenanceEntry } from "./car-metrics";
-import type { CondoBill, FixedPayment, HealthBill } from "./storage";
+import type { CondoBill, FixedItem, FixedPayment, HealthBill } from "./storage";
 import type { PaymentMethodKey } from "./payment";
 
 export type OverviewPeriodOption = "6 meses" | "1 ano" | "Tudo";
@@ -335,15 +335,35 @@ function formatOverviewPaymentLabel(
   return clean;
 }
 
+function dueDateForOverviewMonth(monthKey: string, dueDay: number): string {
+  const [y, m] = monthKey.split("-").map(Number);
+  if (!Number.isFinite(y) || !Number.isFinite(m) || m < 1 || m > 12) {
+    return `${monthKey}-10`;
+  }
+  const safeDay = Math.max(1, Math.min(31, Math.round(dueDay || 1)));
+  const lastDay = new Date(y, m, 0).getDate();
+  return `${y}-${String(m).padStart(2, "0")}-${String(Math.min(safeDay, lastDay)).padStart(2, "0")}`;
+}
+
+function monthlyAmountForSubscription(item: FixedItem): number {
+  const raw = Number.isFinite(item.amount) && item.amount > 0 ? item.amount : 0;
+  if (item.billingCycle === "annual") {
+    return Math.round((raw / 12) * 100) / 100;
+  }
+  return Math.round(raw * 100) / 100;
+}
+
 export function buildConsolidatedExpenses(params: {
   gasEntries: GasEntry[];
   waterEntries: GasEntry[];
   energyBills: EnergyBill[];
   carFuels: CarFuelEntry[];
   carMaintenances: CarMaintenanceEntry[];
+  fixedItems?: FixedItem[];
   fixedPayments?: FixedPayment[];
   condoBills?: CondoBill[];
   healthBills?: HealthBill[];
+  referenceDate?: string;
 }): ConsolidatedExpenseItem[] {
   const items: ConsolidatedExpenseItem[] = [];
 
@@ -451,19 +471,85 @@ export function buildConsolidatedExpenses(params: {
     });
   }
 
+  const fixedItemById = new Map<number, FixedItem>();
+  for (const fi of params.fixedItems ?? []) {
+    if (fi && typeof fi.id === "number") {
+      fixedItemById.set(fi.id, fi);
+    }
+  }
+  const coveredSubMonths = new Set<string>();
+
   for (const p of params.fixedPayments ?? []) {
-    if (!p?.paidDate || !isValidIsoDate(p.paidDate) || !(p.amount > 0)) continue;
+    if (!p || !(p.amount > 0)) continue;
+    const validDue = Boolean(p.dueDate && isValidIsoDate(p.dueDate));
+    const validPaid = Boolean(p.paidDate && isValidIsoDate(p.paidDate));
+    if (!validDue && !validPaid) continue;
+
+    const month =
+      p.month && YEAR_MONTH_RE.test(p.month)
+        ? p.month
+        : validDue
+          ? p.dueDate.slice(0, 7)
+          : p.paidDate!.slice(0, 7);
+    const date = validPaid ? p.paidDate! : validDue ? p.dueDate : `${month}-10`;
+    const isSub = p.category !== "condo";
+    if (isSub && typeof p.itemId === "number") {
+      coveredSubMonths.add(`${p.itemId}::${month}`);
+    }
+    const linked =
+      typeof p.itemId === "number" ? fixedItemById.get(p.itemId) : undefined;
+    const holder = p.holder || linked?.holder;
     const mode = p.mode?.trim() || undefined;
     const installments = cleanOverviewInstallments(mode, p.installments);
+    const dueText = validDue ? `Vencimento ${formatBrDate(p.dueDate)}` : "";
+    const statusText = validPaid ? "Paga" : "Em aberto";
+    const subtitleParts = [
+      holder ? `Titular: ${holder}` : "",
+      dueText,
+      statusText,
+    ].filter(Boolean);
+
     items.push({
       id: `fixed-${p.id}`,
-      date: p.paidDate,
-      month: p.paidDate.slice(0, 7),
+      date,
+      month,
       group: "casa",
       category: p.category === "condo" ? "condo" : "subscription",
       title: p.itemName,
-      subtitle: `Vencimento ${formatBrDate(p.dueDate)}`,
+      subtitle: subtitleParts.join(" · "),
       amount: p.amount,
+      ...(mode ? { mode } : {}),
+      ...(installments !== undefined ? { installments } : {}),
+    });
+  }
+
+  const currentMonthKey = (params.referenceDate ?? getTodayIso()).slice(0, 7);
+  for (const fi of params.fixedItems ?? []) {
+    if (!fi || !fi.active || fi.category !== "subscription" || !(fi.amount > 0)) {
+      continue;
+    }
+    if (coveredSubMonths.has(`${fi.id}::${currentMonthKey}`)) continue;
+    const monthlyAmount = monthlyAmountForSubscription(fi);
+    if (!(monthlyAmount > 0)) continue;
+    const dueDate = dueDateForOverviewMonth(currentMonthKey, fi.dueDay);
+    const mode = fi.mode?.trim() || undefined;
+    const installments = cleanOverviewInstallments(mode, fi.installments);
+    const subtitleParts = [
+      fi.holder ? `Titular: ${fi.holder}` : "",
+      `Vencimento ${formatBrDate(dueDate)}`,
+      fi.billingCycle === "annual" ? "Anual (equiv. mensal)" : "",
+      "Em aberto",
+    ].filter(Boolean);
+
+    items.push({
+      id: `fixed-plan-${fi.id}-${currentMonthKey}`,
+      date: dueDate,
+      month: currentMonthKey,
+      group: "casa",
+      category: "subscription",
+      title: fi.name,
+      subtitle: subtitleParts.join(" · "),
+      amount: monthlyAmount,
       ...(mode ? { mode } : {}),
       ...(installments !== undefined ? { installments } : {}),
     });

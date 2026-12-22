@@ -5832,3 +5832,453 @@ label.setting-button {
   user-select: none;
   -webkit-tap-highlight-color: transparent;
 }
+
+/* Subscriptions: Groups, Holders & Mensalidades */
+.sub-presets-card {
+  display: grid;
+  gap: 10px;
+  max-width: 600px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--glass-stroke);
+}
+.sub-presets-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sub-presets-head span {
+  font-size: 12.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--label-2);
+}
+.sub-presets-head small {
+  font-size: 12px;
+  color: var(--label-2);
+}
+.sub-presets-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sub-preset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-stroke);
+  background: var(--chips-bg);
+  color: var(--label);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+.sub-preset-btn:hover {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--glass-stroke));
+}
+.sub-preset-btn.active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--label);
+}
+.sub-preset-btn.exists em {
+  font-style: normal;
+  color: var(--good);
+  font-weight: 700;
+}
+.sub-field-group {
+  display: grid;
+  gap: 7px;
+}
+.sub-field-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--label-2);
+}
+
+.sub-holder-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+.sub-holder-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--glass-stroke);
+  text-align: left;
+  cursor: pointer;
+  color: var(--label);
+  font: inherit;
+  transition: border-color 160ms ease, background-color 160ms ease, transform 140ms ease;
+}
+.sub-holder-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--glass-stroke));
+}
+.sub-holder-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sub-holder-card-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--label-2);
+}
+.sub-holder-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--label-3);
+  flex-shrink: 0;
+}
+.sub-holder-card-anderson .sub-holder-dot {
+  background: var(--cat-condo);
+}
+.sub-holder-card-juliana .sub-holder-dot {
+  background: var(--cat-subscription);
+}
+.sub-holder-card-anderson.active {
+  border-color: var(--cat-condo);
+  background: color-mix(in srgb, var(--cat-condo) 12%, var(--bg-elevated));
+}
+.sub-holder-card-juliana.active {
+  border-color: var(--cat-subscription);
+  background: color-mix(in srgb, var(--cat-subscription) 12%, var(--bg-elevated));
+}
+.sub-holder-card-unassigned.active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-elevated));
+}
+.sub-holder-card-top small {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--label-2);
+  font-variant-numeric: tabular-nums;
+}
+.sub-holder-card > strong {
+  font-family: "IBM Plex Mono", "Courier New", monospace;
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  color: var(--label);
+}
+.sub-holder-card-meta {
+  font-size: 12px;
+  color: var(--label-2);
+}
+
+.sub-controls-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.sub-control-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.sub-control-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--label-2);
+  white-space: nowrap;
+}
+.sub-control-item .chips {
+  flex: 1;
+  min-width: 0;
+}
+.sub-clear-filter-btn {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--glass-stroke));
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sub-groups-stack {
+  display: grid;
+  gap: 14px;
+}
+.sub-group-card {
+  display: grid;
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--glass-stroke);
+  overflow: hidden;
+}
+.sub-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 13px 16px;
+  border: 0;
+  background: color-mix(in srgb, var(--chips-bg) 70%, transparent);
+  color: var(--label);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.sub-group-head:hover {
+  background: var(--chips-bg);
+}
+.sub-group-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.sub-group-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.sub-group-title-wrap h2 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--label);
+}
+.sub-group-title-wrap small {
+  font-size: 12px;
+  color: var(--label-2);
+}
+.sub-group-head-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.sub-group-total {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+}
+.sub-group-total b {
+  font-family: "IBM Plex Mono", "Courier New", monospace;
+  font-size: 14.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--label);
+}
+.sub-group-total small {
+  font-size: 11px;
+  color: var(--label-2);
+  font-variant-numeric: tabular-nums;
+}
+.sub-group-chevron {
+  font-size: 13px;
+  color: var(--label-2);
+}
+.sub-group-list {
+  display: grid;
+}
+.sub-group-list .sub-item-row {
+  border: 0;
+  border-top: 1px solid var(--divider);
+  border-radius: 0;
+  background: transparent;
+}
+
+.sub-holder-pill {
+  font-weight: 600;
+}
+.sub-holder-anderson {
+  background: color-mix(in srgb, var(--cat-condo) 16%, transparent) !important;
+  color: var(--cat-condo) !important;
+  border-color: color-mix(in srgb, var(--cat-condo) 34%, transparent) !important;
+}
+.sub-holder-juliana {
+  background: color-mix(in srgb, var(--cat-subscription) 16%, transparent) !important;
+  color: var(--cat-subscription) !important;
+  border-color: color-mix(in srgb, var(--cat-subscription) 34%, transparent) !important;
+}
+
+.sub-holder-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--chips-bg);
+  border: 1px solid var(--divider);
+}
+.sub-holder-inline > span {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--label-2);
+}
+.sub-holder-toggle-group {
+  display: inline-flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sub-holder-toggle {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-stroke);
+  background: var(--bg-elevated);
+  color: var(--label-2);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.sub-holder-toggle-anderson.active {
+  background: color-mix(in srgb, var(--cat-condo) 18%, transparent);
+  border-color: var(--cat-condo);
+  color: var(--cat-condo);
+}
+.sub-holder-toggle-juliana.active {
+  background: color-mix(in srgb, var(--cat-subscription) 18%, transparent);
+  border-color: var(--cat-subscription);
+  color: var(--cat-subscription);
+}
+
+.sub-mensalidades-box {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--chips-bg);
+  border: 1px solid var(--divider);
+}
+.sub-mensalidades-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.sub-mensalidades-head > span {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--label-2);
+}
+.sub-mensalidade-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--divider);
+  flex-wrap: wrap;
+}
+.sub-mensalidade-current {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--divider));
+}
+.sub-mensalidade-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.sub-mensalidade-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.sub-mensalidade-title strong {
+  font-size: 13px;
+  color: var(--label);
+}
+.sub-mensalidade-info small {
+  font-size: 11.5px;
+  color: var(--label-2);
+}
+.sub-mensalidade-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.sub-mensalidade-right b {
+  font-family: "IBM Plex Mono", "Courier New", monospace;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--label);
+}
+
+.sub-chart-wrap {
+  display: grid;
+  gap: 10px;
+}
+.sub-chart-period-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.sub-chart-period-bar > span {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--label-2);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.sub-archived-section {
+  display: grid;
+  gap: 10px;
+}
+.sub-archived-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 11px 14px;
+  border-radius: 8px;
+  border: 1px dashed var(--glass-stroke);
+  background: transparent;
+  color: var(--label-2);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+@media (max-width: 520px) {
+  .sub-control-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .sub-holder-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

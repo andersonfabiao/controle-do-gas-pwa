@@ -15,6 +15,14 @@ import type {
 
 export type AppCategory = "overview" | "gas" | "water" | "energy" | "car" | "subscriptions" | "condo" | "health";
 export type FixedCategory = "subscription" | "condo";
+export type SubscriptionGroup =
+  | "connectivity"
+  | "streaming"
+  | "cloud"
+  | "ai"
+  | "other";
+export type SubscriptionHolder = "Anderson" | "Juliana";
+export type SubscriptionBillingCycle = "monthly" | "annual";
 export type FixedItem = {
   id: number;
   name: string;
@@ -25,6 +33,9 @@ export type FixedItem = {
   active: boolean;
   mode?: string;
   installments?: number;
+  group?: SubscriptionGroup;
+  holder?: SubscriptionHolder;
+  billingCycle?: SubscriptionBillingCycle;
 };
 export type FixedPayment = {
   id: number;
@@ -33,9 +44,13 @@ export type FixedPayment = {
   category: FixedCategory;
   amount: number;
   dueDate: string;
-  paidDate: string;
+  paidDate?: string;
+  month?: string;
+  holder?: SubscriptionHolder;
+  group?: SubscriptionGroup;
   mode?: string;
   installments?: number;
+  notes?: string;
 };
 export type CondoPartyHallUsage = {
   date: string;

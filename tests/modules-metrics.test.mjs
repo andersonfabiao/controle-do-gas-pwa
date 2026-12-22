@@ -45,6 +45,17 @@ import {
   PAYMENT_MODES,
   resolvePaymentMethodKey,
 } from "../lib/payment.ts";
+import {
+  computeHolderTotals,
+  getAnnualSubscriptionAmount,
+  getDueDateForMonth,
+  getMonthlySubscriptionAmount,
+  getPaymentCompetenceMonth,
+  groupSubscriptionViews,
+  inferSubscriptionGroup,
+  inferSubscriptionHolder,
+  resolveSubscriptionMonthView,
+} from "../lib/subscription-metrics.ts";
 
 test("energy: computes kWh rate, MoM, YoY, unpaid alerts, ICS and reports", () => {
   const bills = [
@@ -935,4 +946,173 @@ test("overview: consolidates health bills (Unimed JP) into Casa and Saúde metri
   const csv = buildConsolidatedReportCsv(expenses, "Tudo", "2026-12-21");
   assert.match(csv, /Saúde/);
   assert.match(csv, /Plano de Saúde do Benjamin/);
+});
+
+test("subscriptions: infers groups/holders, resolves mensalidades, groups by category/holder, and feeds overview monthly accurately", () => {
+  // Auto-grouping for all household subscriptions
+  assert.equal(inferSubscriptionGroup("Claro Residencial"), "connectivity");
+  assert.equal(inferSubscriptionGroup("Claro Telefone Anderson"), "connectivity");
+  assert.equal(inferSubscriptionGroup("Claro Telefone Juliana"), "connectivity");
+  assert.equal(inferSubscriptionGroup("Google One"), "cloud");
+  assert.equal(inferSubscriptionGroup("ICloud"), "cloud");
+  assert.equal(inferSubscriptionGroup("Chat GPT"), "ai");
+  assert.equal(inferSubscriptionGroup("NetFlix"), "streaming");
+  assert.equal(inferSubscriptionGroup("Amazon Prime"), "streaming");
+  assert.equal(inferSubscriptionGroup("F1 TV"), "streaming");
+
+  assert.equal(inferSubscriptionHolder("Claro Telefone Anderson"), "Anderson");
+  assert.equal(inferSubscriptionHolder("Claro Telefone Juliana"), "Juliana");
+  assert.equal(inferSubscriptionHolder("Netflix"), undefined);
+
+  // Due date clamping in shorter months
+  assert.equal(getDueDateForMonth("2026-02", 31), "2026-02-28");
+  assert.equal(getDueDateForMonth("2026-12", 10), "2026-12-10");
+
+  // Annual vs monthly equivalent
+  assert.equal(
+    getMonthlySubscriptionAmount({ amount: 120, billingCycle: "monthly" }),
+    120,
+  );
+  assert.equal(
+    getMonthlySubscriptionAmount({ amount: 166.8, billingCycle: "annual" }),
+    13.9,
+  );
+  assert.equal(
+    getAnnualSubscriptionAmount({ amount: 166.8, billingCycle: "annual" }),
+    166.8,
+  );
+
+  const items = [
+    {
+      id: 1,
+      name: "Claro Residencial",
+      category: "subscription",
+      amount: 120,
+      dueDay: 10,
+      active: true,
+      group: "connectivity",
+      holder: "Anderson",
+      billingCycle: "monthly",
+      mode: "Débito em conta",
+    },
+    {
+      id: 2,
+      name: "Claro Telefone Juliana",
+      category: "subscription",
+      amount: 60,
+      dueDay: 15,
+      active: true,
+      group: "connectivity",
+      holder: "Juliana",
+      billingCycle: "monthly",
+    },
+    {
+      id: 3,
+      name: "Amazon Prime",
+      category: "subscription",
+      amount: 166.8,
+      dueDay: 20,
+      active: true,
+      group: "streaming",
+      holder: "Anderson",
+      billingCycle: "annual",
+      mode: "Cartão de crédito",
+    },
+    {
+      id: 4,
+      name: "iCloud",
+      category: "subscription",
+      amount: 14.9,
+      dueDay: 25,
+      active: true,
+      group: "cloud",
+      holder: "Juliana",
+      billingCycle: "monthly",
+    },
+  ];
+
+  // Claro Residencial paid late (in Jan 2027) for Dec 2026 competence -> must still belong to 2026-12!
+  const payments = [
+    {
+      id: 10,
+      itemId: 1,
+      itemName: "Claro Residencial",
+      category: "subscription",
+      amount: 125, // adjusted bill for Dec
+      dueDate: "2026-12-10",
+      month: "2026-12",
+      paidDate: "2027-01-02",
+      holder: "Anderson",
+      group: "connectivity",
+      mode: "Débito em conta",
+    },
+    {
+      id: 11,
+      itemId: 4,
+      itemName: "iCloud",
+      category: "subscription",
+      amount: 14.9,
+      dueDate: "2026-11-25",
+      month: "2026-11",
+      paidDate: "2026-11-25",
+      holder: "Juliana",
+      group: "cloud",
+    },
+  ];
+
+  assert.equal(getPaymentCompetenceMonth(payments[0]), "2026-12");
+
+  const decViews = items.map((item) =>
+    resolveSubscriptionMonthView(item, payments, "2026-12", "2026-12-22"),
+  );
+  assert.equal(decViews[0].paid, true);
+  assert.equal(decViews[0].amount, 125);
+  assert.equal(decViews[1].paid, false);
+  assert.equal(decViews[1].overdue, true); // due 15 < 22
+  assert.equal(decViews[2].amount, 13.9); // annual monthly equivalent
+  assert.equal(decViews[3].overdue, false); // due 25 > 22
+
+  const byGroup = groupSubscriptionViews(decViews, "group");
+  assert.equal(byGroup.length, 3);
+  assert.equal(byGroup[0].key, "connectivity");
+  assert.equal(byGroup[0].items.length, 2);
+  assert.equal(byGroup[0].totalMonthly, 185); // 125 + 60
+
+  const byHolder = groupSubscriptionViews(decViews, "holder");
+  assert.equal(byHolder.length, 2);
+  const holderTotals = computeHolderTotals(decViews);
+  assert.equal(Number(holderTotals.anderson.total.toFixed(2)), 138.9); // 125 + 13.9
+  assert.equal(Number(holderTotals.juliana.total.toFixed(2)), 74.9); // 60 + 14.9
+
+  // Overview calculation: Dec 2026 should have 125 (paid payment, no duplicate) + 60 + 13.9 + 14.9 = 213.80
+  // Nov 2026 should have 14.90 (recorded payment)
+  // Jan 2027 should have 0 (late Dec payment does NOT leak into Jan!)
+  const consolidated = buildConsolidatedExpenses({
+    gasEntries: [],
+    waterEntries: [],
+    energyBills: [],
+    carFuels: [],
+    carMaintenances: [],
+    fixedItems: items,
+    fixedPayments: payments,
+    referenceDate: "2026-12-22",
+  });
+
+  const decMetrics = computeMonthConsolidatedMetrics(consolidated, "2026-12");
+  assert.equal(decMetrics.byCategory.subscription.count, 4);
+  assert.equal(Number(decMetrics.byCategory.subscription.total.toFixed(2)), 213.8);
+
+  const novMetrics = computeMonthConsolidatedMetrics(consolidated, "2026-11");
+  assert.equal(novMetrics.byCategory.subscription.count, 1);
+  assert.equal(Number(novMetrics.byCategory.subscription.total.toFixed(2)), 14.9);
+
+  const janMetrics = computeMonthConsolidatedMetrics(consolidated, "2027-01");
+  assert.equal(janMetrics.byCategory.subscription.count, 0);
+  assert.equal(janMetrics.byCategory.subscription.total, 0);
+
+  const claroItem = consolidated.find((e) => e.id === "fixed-10");
+  assert.ok(claroItem);
+  assert.equal(claroItem.month, "2026-12");
+  assert.match(claroItem.subtitle, /Titular: Anderson/);
+  assert.match(claroItem.subtitle, /Paga/);
 });

@@ -150,3 +150,26 @@ test("supports Saúde module with Benjamin Unimed JP initial health plan", async
   assert.match(healthMod, /HealthExpensesModule/);
   assert.match(healthMod, /Novo registro de saúde/);
 });
+
+test("supports grouped Assinaturas with Anderson/Juliana holder, mensalidades and presets", async () => {
+  const [subMod, subMetrics, css] = await Promise.all([
+    readFile(new URL("../components/fixed-expenses-module.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../lib/subscription-metrics.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(subMetrics, /Claro Residencial/);
+  assert.match(subMetrics, /Claro Telefone Anderson/);
+  assert.match(subMetrics, /Claro Telefone Juliana/);
+  assert.match(subMetrics, /Google One/);
+  assert.match(subMetrics, /ChatGPT/);
+  assert.match(subMetrics, /Netflix/);
+  assert.match(subMetrics, /Amazon Prime/);
+  assert.match(subMetrics, /F1 TV/);
+  assert.match(subMetrics, /iCloud/);
+  assert.match(subMod, /Titular da assinatura/);
+  assert.match(subMod, /Lançar mensalidade/);
+  assert.match(css, /\.sub-group-card/);
+  assert.match(css, /\.sub-holder-strip/);
+  assert.match(css, /\.sub-mensalidades-box/);
+});

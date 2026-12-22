@@ -2782,7 +2782,7 @@ function Dashboard({
   onNavigate: (tab: Tab) => void;
   onDownloadCalendar: () => void;
 }) {
-  const [period, setPeriod] = useState<PeriodOption>("Tudo");
+  const [period, setPeriod] = useState<PeriodOption>("1 ano");
   const isWater = category === "water";
 
   const referenceDate = today();
@@ -3962,7 +3962,7 @@ function History({
   onExportCsv: (period: PeriodOption) => void;
   onExportPdf: (period: PeriodOption) => void;
 }) {
-  const [period, setPeriod] = useState<PeriodOption>("Tudo");
+  const [period, setPeriod] = useState<PeriodOption>("1 ano");
   const [sort, setSort] = useState("Data ↓");
   const [edit, setEdit] = useState<Entry | null>(null);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
@@ -4582,7 +4582,7 @@ function Vendors({
   notify: (s: string, e?: boolean) => void;
 }) {
   const isWater = category === "water";
-  const [period, setPeriod] = useState<PeriodOption>("Tudo");
+  const [period, setPeriod] = useState<PeriodOption>("1 ano");
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [type, setType] = useState<Vendor["contactType"]>("whatsapp");

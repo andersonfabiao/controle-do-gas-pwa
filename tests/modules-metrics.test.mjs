@@ -19,6 +19,7 @@ import {
   buildCarReminderIcs,
   buildCarReportCsv,
   computeCarFuelMetrics,
+  computeCarInsuranceSummary,
   computeCarMaintenanceMetrics,
   computeCurrentOdometer,
   computeFuelConsumptionSegments,
@@ -1193,4 +1194,58 @@ test("overview: splits credit card installments across months (e.g. R$ 1.700 in 
   const allTime = computeConsolidatedMetrics(expenses, "Tudo", "2026-12-22");
   assert.equal(allTime.totalSpent, 1700);
   assert.equal(allTime.currentMonthTotal, 340);
+});
+
+test("car: computes insurance policy summary, renewal status, monthly equivalent and preserves policy/deductible", () => {
+  const empty = computeCarInsuranceSummary([], "2026-12-22");
+  assert.equal(empty.status, "none");
+  assert.equal(empty.latest, null);
+
+  const entries = [
+    {
+      id: 1,
+      date: "2025-01-10",
+      category: "seguro",
+      title: "Seguro anual 2025",
+      cost: 2160,
+      provider: "Azul Seguros",
+      mode: "Cartão de crédito",
+      installments: 10,
+      nextDueDate: "2026-01-10",
+      policyNumber: "0531.2025.0001",
+      deductible: 1600,
+    },
+    {
+      id: 2,
+      date: "2026-01-10",
+      category: "seguro",
+      title: "Seguro anual 2026",
+      cost: 2400,
+      provider: "Porto Seguro",
+      mode: "Cartão de crédito",
+      installments: 10,
+      nextDueDate: "2027-01-10",
+      policyNumber: "0531.2026.9876",
+      deductible: 1800,
+    },
+  ];
+
+  // 19 days before renewal -> soon
+  const soon = computeCarInsuranceSummary(entries, "2026-12-22");
+  assert.equal(soon.count, 2);
+  assert.equal(soon.status, "soon");
+  assert.equal(soon.daysRemaining, 19);
+  assert.equal(soon.monthlyEquivalent, 200);
+  assert.equal(soon.latest?.provider, "Porto Seguro");
+  assert.equal(soon.latest?.policyNumber, "0531.2026.9876");
+  assert.equal(soon.latest?.deductible, 1800);
+
+  // Farther out -> active
+  const active = computeCarInsuranceSummary(entries, "2026-06-01");
+  assert.equal(active.status, "active");
+
+  // Past renewal -> expired
+  const expired = computeCarInsuranceSummary(entries, "2027-01-15");
+  assert.equal(expired.status, "expired");
+  assert.equal(expired.daysRemaining, -5);
 });

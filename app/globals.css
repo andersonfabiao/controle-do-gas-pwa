@@ -6282,3 +6282,71 @@ label.setting-button {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* Car Insurance Card */
+.car-insurance-card {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+}
+.car-insurance-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.car-insurance-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+.car-insurance-title-row strong,
+.car-insurance-empty-title {
+  display: block;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--label);
+}
+.car-insurance-empty-title {
+  margin-top: 4px;
+}
+.car-insurance-empty-copy {
+  margin: 0;
+  font-size: 13px;
+  color: var(--label-2);
+  line-height: 1.45;
+}
+.car-insurance-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+}
+.car-insurance-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--chips-bg);
+  border: 1px solid var(--divider);
+}
+.car-insurance-grid span {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--label-2);
+}
+.car-insurance-grid b {
+  font-family: "IBM Plex Mono", "Courier New", monospace;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--label);
+}
+.car-insurance-grid small {
+  font-size: 11.5px;
+  color: var(--label-2);
+}

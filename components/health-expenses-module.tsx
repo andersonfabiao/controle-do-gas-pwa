@@ -153,8 +153,8 @@ export function HealthExpensesModule({
   );
   const [notes, setNotes] = useState("");
 
-  const [dashboardPeriod, setDashboardPeriod] = useState<PeriodOption>("6 meses");
-  const [historyPeriod, setHistoryPeriod] = useState<PeriodOption>("Tudo");
+  const [dashboardPeriod, setDashboardPeriod] = useState<PeriodOption>("1 ano");
+  const [historyPeriod, setHistoryPeriod] = useState<PeriodOption>("1 ano");
   const [statusFilter, setStatusFilter] = useState<"all" | "open" | "paid">("all");
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
 

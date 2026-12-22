@@ -68,7 +68,17 @@ export type CarMaintenanceEntry = {
   installments?: number;
   nextDueDate?: string | null;
   nextDueKm?: number | null;
+  policyNumber?: string;
+  deductible?: number | null;
   notes?: string;
+};
+
+export type CarInsuranceSummary = {
+  latest: CarMaintenanceEntry | null;
+  count: number;
+  status: "none" | "active" | "soon" | "expired" | "no_renewal";
+  daysRemaining: number | null;
+  monthlyEquivalent: number | null;
 };
 
 export type CarProfile = {
@@ -518,6 +528,14 @@ export function sanitizeAndSortCarMaintenances(
         m.nextDueKm > 0
           ? Math.round(m.nextDueKm)
           : null,
+      ...(typeof m.policyNumber === "string" && m.policyNumber.trim()
+        ? { policyNumber: m.policyNumber.trim() }
+        : { policyNumber: undefined }),
+      ...(typeof m.deductible === "number" &&
+      Number.isFinite(m.deductible) &&
+      m.deductible > 0
+        ? { deductible: Number(m.deductible.toFixed(2)) }
+        : { deductible: null }),
     }))
     .sort((a, b) => {
       const dateDiff = a.date.localeCompare(b.date);
@@ -876,6 +894,53 @@ export function computeCarMaintenanceMetrics(
     lastMaintenance: filtered[filtered.length - 1],
     byCategory,
     providers,
+  };
+}
+
+export function computeCarInsuranceSummary(
+  items: CarMaintenanceEntry[],
+  referenceDate: string = getTodayIso(),
+): CarInsuranceSummary {
+  const insurances = sanitizeAndSortCarMaintenances(items).filter(
+    (m) => m.category === "seguro",
+  );
+  if (insurances.length === 0) {
+    return {
+      latest: null,
+      count: 0,
+      status: "none",
+      daysRemaining: null,
+      monthlyEquivalent: null,
+    };
+  }
+  const latest = insurances[insurances.length - 1];
+  const monthlyEquivalent =
+    latest.cost > 0 ? Math.round((latest.cost / 12) * 100) / 100 : 0;
+
+  if (!latest.nextDueDate || !isValidIsoDate(latest.nextDueDate)) {
+    return {
+      latest,
+      count: insurances.length,
+      status: "no_renewal",
+      daysRemaining: null,
+      monthlyEquivalent,
+    };
+  }
+
+  const daysRemaining = daysBetween(referenceDate, latest.nextDueDate);
+  const status =
+    daysRemaining < 0
+      ? "expired"
+      : daysRemaining <= 30
+        ? "soon"
+        : "active";
+
+  return {
+    latest,
+    count: insurances.length,
+    status,
+    daysRemaining,
+    monthlyEquivalent,
   };
 }
 

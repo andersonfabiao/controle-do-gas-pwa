@@ -237,9 +237,9 @@ export function CondoExpensesModule({
   );
   const [editingBill, setEditingBill] = useState<CondoBill | null>(null);
 
-  const [dashboardPeriod, setDashboardPeriod] = useState<PeriodOption>("6 meses");
+  const [dashboardPeriod, setDashboardPeriod] = useState<PeriodOption>("1 ano");
   const [breakdownScope, setBreakdownScope] = useState<"period" | "last">("period");
-  const [historyPeriod, setHistoryPeriod] = useState<PeriodOption>("Tudo");
+  const [historyPeriod, setHistoryPeriod] = useState<PeriodOption>("1 ano");
   const [statusFilter, setStatusFilter] = useState<"all" | "open" | "paid">("all");
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
 

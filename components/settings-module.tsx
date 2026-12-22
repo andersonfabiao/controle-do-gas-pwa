@@ -94,7 +94,7 @@ export function Settings({
   const isOverview = category === "overview";
   const isRecurringModule = category === "condo" || category === "subscriptions" || category === "health";
   const supplyCategory: SupplyCategory = isWater ? "water" : "gas";
-  const [reportPeriod, setReportPeriod] = useState<PeriodOption>("Tudo");
+  const [reportPeriod, setReportPeriod] = useState<PeriodOption>("1 ano");
   const [notifPerm, setNotifPerm] = useState<string>(() =>
     typeof window !== "undefined" && "Notification" in window
       ? Notification.permission

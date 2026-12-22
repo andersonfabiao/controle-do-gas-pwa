@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 import {
   computeCarFuelMetrics,
+  computeCarInsuranceSummary,
   computeCarMaintenanceMetrics,
   computeCurrentOdometer,
   computeFuelPricing,
@@ -43,7 +44,20 @@ import {
   TrendLineChart,
 } from "@/components/ui-primitives";
 
-export type CarAddMode = "fuel" | "maintenance";
+export type CarAddMode = "fuel" | "maintenance" | "insurance";
+
+const INSURER_SUGGESTIONS = [
+  "Porto Seguro",
+  "Azul Seguros",
+  "Tokio Marine",
+  "Bradesco Seguros",
+  "Allianz",
+  "Yelum (Liberty)",
+  "Mapfre",
+  "HDI Seguros",
+  "Suhai",
+  "Itaú Seguros",
+];
 
 const FUEL_TYPES: FuelType[] = [
   "gasolina",
@@ -88,7 +102,7 @@ export function CarDashboard({
   onStartAdd: (mode: CarAddMode) => void;
   onDownloadCalendar: () => void;
 }) {
-  const [period, setPeriod] = useState<PeriodOption>("6 meses");
+  const [period, setPeriod] = useState<PeriodOption>("1 ano");
   const [chartMode, setChartMode] = useState<"kml" | "price">("kml");
 
   const todayIso = getTodayIso();
@@ -103,6 +117,10 @@ export function CarDashboard({
   const maintMetrics = useMemo(
     () => computeCarMaintenanceMetrics(maintenances, period, todayIso),
     [maintenances, period, todayIso],
+  );
+  const insuranceSummary = useMemo(
+    () => computeCarInsuranceSummary(maintenances, todayIso),
+    [maintenances, todayIso],
   );
   const reminderSummary = useMemo(
     () =>
@@ -244,8 +262,111 @@ export function CarDashboard({
                 >
                   + Manutenção
                 </button>
+                <button
+                  type="button"
+                  className="secondary-btn car-quick-btn"
+                  onClick={() => onStartAdd("insurance")}
+                >
+                  + Seguro
+                </button>
               </div>
             </div>
+          </article>
+
+          <article className="panel car-insurance-card">
+            <div className="car-insurance-head">
+              <div>
+                <span className="eyebrow">SEGURO DO VEÍCULO</span>
+                {insuranceSummary.latest ? (
+                  <div className="car-insurance-title-row">
+                    <strong>
+                      {insuranceSummary.latest.provider ||
+                        insuranceSummary.latest.title}
+                    </strong>
+                    <span
+                      className={`status-pill ${
+                        insuranceSummary.status === "expired"
+                          ? "flag-vermelha1"
+                          : insuranceSummary.status === "soon"
+                            ? "status-open"
+                            : "status-paid"
+                      }`}
+                    >
+                      {insuranceSummary.status === "expired"
+                        ? `Vencido há ${Math.abs(insuranceSummary.daysRemaining ?? 0)} d`
+                        : insuranceSummary.status === "soon"
+                          ? insuranceSummary.daysRemaining === 0
+                            ? "Vence hoje"
+                            : `Renova em ${insuranceSummary.daysRemaining} d`
+                          : insuranceSummary.status === "active"
+                            ? `Vigente · ${insuranceSummary.daysRemaining} d`
+                            : "Registrado"}
+                    </span>
+                  </div>
+                ) : (
+                  <strong className="car-insurance-empty-title">
+                    Nenhum seguro cadastrado
+                  </strong>
+                )}
+              </div>
+              <button
+                type="button"
+                className="condo-paid-quick-btn"
+                onClick={() => onStartAdd("insurance")}
+              >
+                {insuranceSummary.latest ? "Renovar / Novo" : "+ Cadastrar seguro"}
+              </button>
+            </div>
+
+            {insuranceSummary.latest ? (
+              <div className="car-insurance-grid">
+                <div>
+                  <span>Valor anual</span>
+                  <b>{brl(insuranceSummary.latest.cost)}</b>
+                  <small>
+                    {insuranceSummary.latest.mode
+                      ? formatPaymentDetail(
+                          insuranceSummary.latest.mode,
+                          insuranceSummary.latest.installments,
+                          insuranceSummary.latest.cost,
+                        )
+                      : insuranceSummary.monthlyEquivalent
+                        ? `equiv. ${brl(insuranceSummary.monthlyEquivalent)}/mês`
+                        : "—"}
+                  </small>
+                </div>
+                <div>
+                  <span>Vigência</span>
+                  <b>
+                    {brDate(insuranceSummary.latest.date)}
+                    {insuranceSummary.latest.nextDueDate
+                      ? ` → ${brDate(insuranceSummary.latest.nextDueDate)}`
+                      : ""}
+                  </b>
+                  <small>
+                    {insuranceSummary.latest.title}
+                  </small>
+                </div>
+                {(insuranceSummary.latest.policyNumber ||
+                  insuranceSummary.latest.deductible) && (
+                  <div>
+                    <span>Apólice / Franquia</span>
+                    <b>
+                      {insuranceSummary.latest.policyNumber || "—"}
+                    </b>
+                    <small>
+                      {insuranceSummary.latest.deductible
+                        ? `Franquia ${brl(insuranceSummary.latest.deductible)}`
+                        : "Sem franquia informada"}
+                    </small>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <p className="car-insurance-empty-copy">
+                Cadastre seguradora, vigência, valor e parcelamento para acompanhar a renovação e o custo mensal na Visão Geral.
+              </p>
+            )}
           </article>
 
           <div className="cards">
@@ -459,10 +580,14 @@ export function CarAdd({
 
       <div className="car-mode-switch">
         <Chips
-          values={["fuel", "maintenance"]}
+          values={["fuel", "maintenance", "insurance"]}
           value={mode}
           onChange={(v) => setMode(v as CarAddMode)}
-          labels={{ fuel: "Abastecimento", maintenance: "Manutenção" }}
+          labels={{
+            fuel: "Abastecimento",
+            maintenance: "Manutenção",
+            insurance: "Seguro",
+          }}
         />
       </div>
 
@@ -471,6 +596,12 @@ export function CarAdd({
           fuels={fuels}
           profile={profile}
           currentOdometer={currentOdometer}
+          refresh={refresh}
+          notify={notify}
+        />
+      ) : mode === "insurance" ? (
+        <CarInsuranceForm
+          maintenances={maintenances}
           refresh={refresh}
           notify={notify}
         />
@@ -1029,6 +1160,227 @@ function CarFuelForm({
   );
 }
 
+function CarInsuranceForm({
+  maintenances,
+  refresh,
+  notify,
+}: {
+  maintenances: CarMaintenanceEntry[];
+  refresh: () => Promise<void>;
+  notify: (s: string, e?: boolean) => void;
+}) {
+  const recentInsurers = useMemo(() => {
+    const sorted = sanitizeAndSortCarMaintenances(maintenances).filter(
+      (m) => m.category === "seguro",
+    );
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const m of [...sorted].reverse()) {
+      const p = m.provider.trim();
+      if (p && !seen.has(p.toLowerCase())) {
+        seen.add(p.toLowerCase());
+        list.push(p);
+      }
+      if (list.length >= 5) break;
+    }
+    return list;
+  }, [maintenances]);
+
+  const today = getTodayIso();
+  const [insurer, setInsurer] = useState(recentInsurers[0] ?? "");
+  const [title, setTitle] = useState("Seguro anual");
+  const [date, setDate] = useState(today);
+  const [renewalDate, setRenewalDate] = useState(addMonthsIso(today, 12));
+  const [renewalTouched, setRenewalTouched] = useState(false);
+  const [cost, setCost] = useState("");
+  const [policyNumber, setPolicyNumber] = useState("");
+  const [deductible, setDeductible] = useState("");
+  const [payMode, setPayMode] = useState("Cartão de crédito");
+  const [installments, setInstallments] = useState<number | undefined>(10);
+  const [notes, setNotes] = useState("");
+
+  const handleStartDateChange = (nextDate: string) => {
+    setDate(nextDate);
+    if (!renewalTouched && isValidIsoDate(nextDate)) {
+      setRenewalDate(addMonthsIso(nextDate, 12));
+    }
+  };
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isValidIsoDate(date)) {
+      return notify("Data de início inválida.", true);
+    }
+    const parsedCost = Number(cost.replace(",", "."));
+    if (cost.trim() === "" || !Number.isFinite(parsedCost) || parsedCost <= 0) {
+      return notify("Informe um valor válido para o seguro.", true);
+    }
+    const parsedDeductible = deductible.trim()
+      ? Number(deductible.replace(",", "."))
+      : null;
+    const safeInstallments = normalizeInstallments(payMode, installments);
+
+    await db.put("carMaintenances", {
+      date,
+      category: "seguro",
+      title: title.trim() || "Seguro anual",
+      cost: Number(parsedCost.toFixed(2)),
+      odometer: null,
+      provider: insurer.trim(),
+      mode: payMode,
+      ...(safeInstallments !== undefined
+        ? { installments: safeInstallments }
+        : {}),
+      nextDueDate:
+        renewalDate && isValidIsoDate(renewalDate) ? renewalDate : null,
+      nextDueKm: null,
+      ...(policyNumber.trim() ? { policyNumber: policyNumber.trim() } : {}),
+      ...(parsedDeductible !== null &&
+      Number.isFinite(parsedDeductible) &&
+      parsedDeductible > 0
+        ? { deductible: Number(parsedDeductible.toFixed(2)) }
+        : {}),
+      notes: notes.trim() || undefined,
+    } satisfies CarMaintenanceEntry);
+
+    setCost("");
+    setPolicyNumber("");
+    setDeductible("");
+    setNotes("");
+    await refresh();
+    notify("Seguro registrado.");
+  };
+
+  return (
+    <form className="panel form" onSubmit={submit}>
+      <label>
+        Seguradora
+        <input
+          list="car-insurer-suggestions"
+          placeholder="Ex.: Porto Seguro, Azul, Tokio Marine"
+          value={insurer}
+          onChange={(e) => setInsurer(e.target.value)}
+          required
+        />
+        <datalist id="car-insurer-suggestions">
+          {INSURER_SUGGESTIONS.map((name) => (
+            <option key={name} value={name} />
+          ))}
+        </datalist>
+      </label>
+
+      {recentInsurers.length > 0 && (
+        <div className="quick-vendors" aria-label="Seguradoras recentes">
+          <span>Seguradoras recentes:</span>
+          <div className="quick-vendor-chips">
+            {recentInsurers.map((s) => (
+              <button
+                key={s}
+                type="button"
+                className={
+                  insurer.trim().toLowerCase() === s.toLowerCase()
+                    ? "quick-chip active"
+                    : "quick-chip"
+                }
+                onClick={() => setInsurer(s)}
+              >
+                {s}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <label>
+        Cobertura / Descrição
+        <input
+          placeholder="Ex.: Seguro anual compreensivo · Franquia reduzida"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+        />
+      </label>
+
+      <div className="form-row-3">
+        <label>
+          Início da vigência
+          <input
+            type="date"
+            value={date}
+            onChange={(e) => handleStartDateChange(e.target.value)}
+            required
+          />
+        </label>
+        <label>
+          Renovação (fim)
+          <input
+            type="date"
+            value={renewalDate}
+            onChange={(e) => {
+              setRenewalDate(e.target.value);
+              setRenewalTouched(true);
+            }}
+          />
+        </label>
+        <label>
+          Valor total (R$)
+          <input
+            type="text"
+            inputMode="decimal"
+            placeholder="Ex.: 2400,00"
+            value={cost}
+            onChange={(e) => setCost(e.target.value)}
+            required
+          />
+        </label>
+      </div>
+
+      <PaymentMethodField
+        mode={payMode}
+        installments={installments}
+        onChangeMode={setPayMode}
+        onChangeInstallments={setInstallments}
+        amount={Number(cost.replace(",", "."))}
+        optional={false}
+      />
+
+      <div className="form-row-2">
+        <label>
+          Nº da apólice (opcional)
+          <input
+            placeholder="Ex.: 0531.2026.123456"
+            value={policyNumber}
+            onChange={(e) => setPolicyNumber(e.target.value)}
+          />
+        </label>
+        <label>
+          Franquia (R$, opcional)
+          <input
+            type="text"
+            inputMode="decimal"
+            placeholder="Ex.: 1800,00"
+            value={deductible}
+            onChange={(e) => setDeductible(e.target.value)}
+          />
+        </label>
+      </div>
+
+      <label>
+        Observações (opcional)
+        <textarea
+          rows={2}
+          placeholder="Ex.: Carro reserva 15 dias, vidros, assistência 24h, corretor..."
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+        />
+      </label>
+
+      <button type="submit" className="primary">
+        Salvar seguro
+      </button>
+    </form>
+  );
+}
+
 function CarMaintenanceForm({
   maintenances,
   currentOdometer,
@@ -1310,10 +1662,10 @@ export function CarHistory({
   onExportCsv: (period: PeriodOption) => void;
   onExportPdf: (period: PeriodOption) => void;
 }) {
-  const [period, setPeriod] = useState<PeriodOption>("Tudo");
-  const [typeFilter, setTypeFilter] = useState<"all" | "fuel" | "maintenance">(
-    "all",
-  );
+  const [period, setPeriod] = useState<PeriodOption>("1 ano");
+  const [typeFilter, setTypeFilter] = useState<
+    "all" | "fuel" | "maintenance" | "insurance"
+  >("all");
   const [editFuel, setEditFuel] = useState<CarFuelEntry | null>(null);
   const [editMaint, setEditMaint] = useState<CarMaintenanceEntry | null>(null);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
@@ -1334,9 +1686,11 @@ export function CarHistory({
     const merged =
       typeFilter === "fuel"
         ? fList
-        : typeFilter === "maintenance"
-          ? mList
-          : [...fList, ...mList];
+        : typeFilter === "insurance"
+          ? mList.filter((m) => m.item.category === "seguro")
+          : typeFilter === "maintenance"
+            ? mList.filter((m) => m.item.category !== "seguro")
+            : [...fList, ...mList];
 
     return merged.sort((a, b) => b.date.localeCompare(a.date));
   }, [fuels, maintenances, period, typeFilter]);
@@ -1373,16 +1727,17 @@ export function CarHistory({
 
       <div className="filter-strip">
         <Chips
-          values={["all", "fuel", "maintenance"]}
+          values={["all", "fuel", "maintenance", "insurance"]}
           value={typeFilter}
           onChange={(v) => {
-            setTypeFilter(v as "all" | "fuel" | "maintenance");
+            setTypeFilter(v as "all" | "fuel" | "maintenance" | "insurance");
             setExpandedKey(null);
           }}
           labels={{
             all: "Todos",
             fuel: "Abastecimentos",
             maintenance: "Manutenções",
+            insurance: "Seguro",
           }}
         />
       </div>
@@ -1655,9 +2010,25 @@ export function CarHistory({
                         <span>Valor</span>
                         <b>{brl(m.cost)}</b>
                       </div>
+                      {m.policyNumber && (
+                        <div className="energy-detail-line">
+                          <span>Apólice</span>
+                          <b>{m.policyNumber}</b>
+                        </div>
+                      )}
+                      {typeof m.deductible === "number" && m.deductible > 0 && (
+                        <div className="energy-detail-line">
+                          <span>Franquia</span>
+                          <b>{brl(m.deductible)}</b>
+                        </div>
+                      )}
                       {(m.nextDueDate || m.nextDueKm) && (
                         <div className="energy-detail-line">
-                          <span>Próxima revisão</span>
+                          <span>
+                            {m.category === "seguro"
+                              ? "Renovação"
+                              : "Próxima revisão"}
+                          </span>
                           <b>
                             {[
                               m.nextDueDate ? brDate(m.nextDueDate) : null,
@@ -1998,12 +2369,16 @@ function EditMaintenanceModal({
   const [nextDueKm, setNextDueKm] = useState(
     item.nextDueKm ? String(item.nextDueKm) : "",
   );
+  const [policyNumber, setPolicyNumber] = useState(item.policyNumber || "");
+  const [deductible, setDeductible] = useState(
+    item.deductible ? String(item.deductible) : "",
+  );
   const [notes, setNotes] = useState(item.notes || "");
 
   return (
     <div className="modal">
       <article>
-        <h2>Editar manutenção</h2>
+        <h2>{category === "seguro" ? "Editar seguro" : "Editar manutenção"}</h2>
         <fieldset>
           <legend>Categoria</legend>
           <Chips
@@ -2070,7 +2445,9 @@ function EditMaintenanceModal({
         )}
         <div className="form-row-2">
           <label>
-            Próx. data (opcional)
+            {category === "seguro"
+              ? "Renovação (opcional)"
+              : "Próx. data (opcional)"}
             <input
               type="date"
               value={nextDueDate}
@@ -2087,6 +2464,26 @@ function EditMaintenanceModal({
             />
           </label>
         </div>
+        {category === "seguro" && (
+          <div className="form-row-2">
+            <label>
+              Nº da apólice (opcional)
+              <input
+                value={policyNumber}
+                onChange={(e) => setPolicyNumber(e.target.value)}
+              />
+            </label>
+            <label>
+              Franquia (R$, opcional)
+              <input
+                type="text"
+                inputMode="decimal"
+                value={deductible}
+                onChange={(e) => setDeductible(e.target.value)}
+              />
+            </label>
+          </div>
+        )}
         <label>
           Observações
           <textarea
@@ -2127,6 +2524,9 @@ function EditMaintenanceModal({
               const nKm = nextDueKm.trim()
                 ? Math.round(Number(nextDueKm.replace(/\D/g, "")))
                 : null;
+              const ded = deductible.trim()
+                ? Number(deductible.replace(",", "."))
+                : null;
               const safeInstallments = normalizeInstallments(
                 payMode,
                 installments,
@@ -2147,13 +2547,27 @@ function EditMaintenanceModal({
                 nextDueKm: nKm && nKm > 0 ? nKm : null,
                 notes: notes.trim() || undefined,
               };
+              if (category === "seguro" && policyNumber.trim()) {
+                nextMaint.policyNumber = policyNumber.trim();
+              } else {
+                delete nextMaint.policyNumber;
+              }
+              if (category === "seguro" && ded && Number.isFinite(ded) && ded > 0) {
+                nextMaint.deductible = Number(ded.toFixed(2));
+              } else {
+                delete nextMaint.deductible;
+              }
               if (safeInstallments !== undefined) {
                 nextMaint.installments = safeInstallments;
               } else {
                 delete nextMaint.installments;
               }
               await db.put("carMaintenances", nextMaint);
-              done("Manutenção atualizada.");
+              done(
+                category === "seguro"
+                  ? "Seguro atualizado."
+                  : "Manutenção atualizada.",
+              );
             }}
           >
             Salvar

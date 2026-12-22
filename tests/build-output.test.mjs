@@ -173,3 +173,28 @@ test("supports grouped Assinaturas with Anderson/Juliana holder, mensalidades an
   assert.match(css, /\.sub-holder-strip/);
   assert.match(css, /\.sub-mensalidades-box/);
 });
+
+test("supports Car Insurance UI and defaults all non-overview period filters to 1 ano", async () => {
+  const [page, carMod, energyMod, condoMod, fixedMod, healthMod, overviewMod, settingsMod] =
+    await Promise.all([
+      readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+      readFile(new URL("../components/car-module.tsx", import.meta.url), "utf8"),
+      readFile(new URL("../components/energy-module.tsx", import.meta.url), "utf8"),
+      readFile(new URL("../components/condo-expenses-module.tsx", import.meta.url), "utf8"),
+      readFile(new URL("../components/fixed-expenses-module.tsx", import.meta.url), "utf8"),
+      readFile(new URL("../components/health-expenses-module.tsx", import.meta.url), "utf8"),
+      readFile(new URL("../components/overview-module.tsx", import.meta.url), "utf8"),
+      readFile(new URL("../components/settings-module.tsx", import.meta.url), "utf8"),
+    ]);
+
+  assert.match(carMod, /SEGURO DO VEÍCULO/);
+  assert.match(carMod, /\+ Seguro/);
+  assert.match(carMod, /CarInsuranceForm/);
+
+  for (const src of [page, carMod, energyMod, condoMod, fixedMod, healthMod, overviewMod, settingsMod]) {
+    assert.doesNotMatch(src, /useState<PeriodOption>\("6 meses"\)/);
+    assert.doesNotMatch(src, /useState<PeriodOption>\("Tudo"\)/);
+  }
+  // Overview main dashboard remains scoped to currentMonthKey by default
+  assert.match(overviewMod, /useState<string>\(currentMonthKey\)/);
+});

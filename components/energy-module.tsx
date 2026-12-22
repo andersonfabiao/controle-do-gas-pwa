@@ -93,7 +93,7 @@ export function EnergyDashboard({
   onNavigate: (tab: Tab) => void;
   onDownloadCalendar: () => void;
 }) {
-  const [period, setPeriod] = useState<PeriodOption>("6 meses");
+  const [period, setPeriod] = useState<PeriodOption>("1 ano");
   const [chartMode, setChartMode] = useState<"amount" | "kwh" | "daily">("amount");
   const [breakdownScope, setBreakdownScope] = useState<"period" | "last">("period");
 
@@ -1113,7 +1113,7 @@ export function EnergyHistory({
   onExportCsv: (period: PeriodOption) => void;
   onExportPdf: (period: PeriodOption) => void;
 }) {
-  const [period, setPeriod] = useState<PeriodOption>("Tudo");
+  const [period, setPeriod] = useState<PeriodOption>("1 ano");
   const [statusFilter, setStatusFilter] = useState<"all" | "paid" | "open">(
     "all",
   );

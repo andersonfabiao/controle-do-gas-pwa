@@ -252,11 +252,11 @@ export function FixedExpensesModule({
   const [groupMode, setGroupMode] = useState<GroupMode>("group");
   const [breakdownMode, setBreakdownMode] = useState<BreakdownMode>("group");
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
-  const [dashboardPeriod, setDashboardPeriod] = useState<PeriodOption>("6 meses");
+  const [dashboardPeriod, setDashboardPeriod] = useState<PeriodOption>("1 ano");
   const [showArchived, setShowArchived] = useState(false);
 
   // History state
-  const [historyPeriod, setHistoryPeriod] = useState<PeriodOption>("Tudo");
+  const [historyPeriod, setHistoryPeriod] = useState<PeriodOption>("1 ano");
   const [historyHolderFilter, setHistoryHolderFilter] = useState<string>("all");
   const [historyGroupFilter, setHistoryGroupFilter] = useState<string>("all");
   const [historyStatusFilter, setHistoryStatusFilter] = useState<

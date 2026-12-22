@@ -1025,7 +1025,7 @@ export function OverviewDashboard({
 
   const [selectedMonth, setSelectedMonth] = useState<string>(currentMonthKey);
   const [evolutionPeriod, setEvolutionPeriod] =
-    useState<PeriodOption>("6 meses");
+    useState<PeriodOption>("1 ano");
 
   const availableMonths = useMemo(() => {
     const base = getAvailableOverviewMonths(expenses, todayIso);
@@ -1504,7 +1504,7 @@ export function OverviewHistory({
   onExportCsv: (period: PeriodOption) => void;
   onExportPdf: (period: PeriodOption) => void;
 }) {
-  const [period, setPeriod] = useState<PeriodOption>("Tudo");
+  const [period, setPeriod] = useState<PeriodOption>("1 ano");
   const [filter, setFilter] = useState<"all" | ConsolidatedCategory>("all");
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
 

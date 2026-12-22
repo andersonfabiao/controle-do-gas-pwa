@@ -961,30 +961,42 @@ function PaymentMethodsShareCard({
               <div className="payment-installments-summary-head">
                 <span>Parcelamento no Cartão de Crédito</span>
                 <small>
-                  Parcelado: {brl(summary.creditCardInstallmentTotal)} (parcela
-                  mensal aprox. {brl(summary.creditCardInstallmentMonthlySum)})
+                  Parcelado ({scopeLabel}): {brl(summary.creditCardInstallmentTotal)}
+                  {Math.abs(
+                    summary.creditCardInstallmentTotal -
+                      summary.creditCardInstallmentMonthlySum,
+                  ) > 0.01
+                    ? ` (parcela mensal ${brl(summary.creditCardInstallmentMonthlySum)})`
+                    : ""}
                 </small>
               </div>
               <div className="payment-installments-grid">
-                {summary.creditCardBuckets.map((bucket) => (
-                  <div
-                    className="payment-installment-chip"
-                    key={`inst-${bucket.installments}`}
-                  >
-                    <span>
-                      {bucket.installments === 1
-                        ? "1× à vista"
-                        : `${bucket.installments}× parcelado`}{" "}
-                      · {bucket.count}×
-                    </span>
-                    <strong>{brl(bucket.total)}</strong>
-                    <small>
-                      {bucket.installments > 1
-                        ? `${brl(bucket.monthlyInstallmentSum)}/mês · ${Math.round(bucket.percentOfCredit)}% do cartão`
-                        : `${Math.round(bucket.percentOfCredit)}% do cartão`}
-                    </small>
-                  </div>
-                ))}
+                {summary.creditCardBuckets.map((bucket) => {
+                  const isPartialSlice =
+                    bucket.installments > 1 &&
+                    bucket.originalPurchaseTotal > bucket.total + 0.01;
+                  return (
+                    <div
+                      className="payment-installment-chip"
+                      key={`inst-${bucket.installments}`}
+                    >
+                      <span>
+                        {bucket.installments === 1
+                          ? "1× à vista"
+                          : `${bucket.installments}× parcelado`}{" "}
+                        · {bucket.count}×
+                      </span>
+                      <strong>{brl(bucket.total)}</strong>
+                      <small>
+                        {isPartialSlice
+                          ? `de ${brl(bucket.originalPurchaseTotal)} · ${Math.round(bucket.percentOfCredit)}% do cartão`
+                          : bucket.installments > 1
+                            ? `${brl(bucket.monthlyInstallmentSum)}/mês · ${Math.round(bucket.percentOfCredit)}% do cartão`
+                            : `${Math.round(bucket.percentOfCredit)}% do cartão`}
+                      </small>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -1609,6 +1621,13 @@ export function OverviewHistory({
                       <span className={`cat-pill cat-pill-${item.category}`}>
                         {CONSOLIDATED_CATEGORY_LABELS[item.category]}
                       </span>
+                      {item.installmentIndex &&
+                        item.installments &&
+                        item.installments > 1 && (
+                          <span className="payment-pill payment-pill-credit">
+                            Parcela {item.installmentIndex}/{item.installments}
+                          </span>
+                        )}
                     </div>
                     <span>
                       {brDate(item.date)}
@@ -1657,7 +1676,7 @@ export function OverviewHistory({
                             {formatPaymentDetail(
                               item.mode,
                               item.installments,
-                              item.amount,
+                              item.originalAmount ?? item.amount,
                             )}
                           </b>
                         </span>
@@ -1668,8 +1687,25 @@ export function OverviewHistory({
                         <span>Descrição</span>
                         <b>{item.subtitle}</b>
                       </div>
+                      {item.originalAmount &&
+                        item.installmentIndex &&
+                        item.installments &&
+                        item.installments > 1 && (
+                          <div className="energy-detail-line">
+                            <span>
+                              Compra total ({item.installments}×)
+                            </span>
+                            <b>{brl(item.originalAmount)}</b>
+                          </div>
+                        )}
                       <div className="energy-detail-line">
-                        <span>Valor</span>
+                        <span>
+                          {item.installmentIndex &&
+                          item.installments &&
+                          item.installments > 1
+                            ? `Valor da parcela (${item.installmentIndex}/${item.installments})`
+                            : "Valor"}
+                        </span>
                         <b>
                           {brl(item.amount)}{" "}
                           <small>({fmtDecimal(sharePct, 1)}% do extrato)</small>

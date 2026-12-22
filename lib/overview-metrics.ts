@@ -29,6 +29,9 @@ export type ConsolidatedExpenseItem = {
   amount: number;
   mode?: string;
   installments?: number;
+  installmentIndex?: number;
+  originalAmount?: number;
+  installmentGroupId?: string;
 };
 
 export type CreditCardInstallmentBucket = {
@@ -37,6 +40,7 @@ export type CreditCardInstallmentBucket = {
   total: number;
   percentOfCredit: number;
   monthlyInstallmentSum: number;
+  originalPurchaseTotal: number;
 };
 
 export type PaymentMethodBreakdownItem = {
@@ -231,6 +235,31 @@ export function shiftMonthKey(ym: string, deltaMonths: number): string {
   const [y, m] = ym.split("-").map(Number);
   const d = new Date(y, m - 1 + deltaMonths, 1);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function shiftIsoDateByMonths(iso: string, deltaMonths: number): string {
+  if (!isValidIsoDate(iso)) return iso;
+  const [y, m, day] = iso.split("-").map(Number);
+  const targetFirst = new Date(y, m - 1 + deltaMonths, 1);
+  const targetYear = targetFirst.getFullYear();
+  const targetMonth = targetFirst.getMonth() + 1;
+  const lastDay = new Date(targetYear, targetMonth, 0).getDate();
+  return `${targetYear}-${String(targetMonth).padStart(2, "0")}-${String(Math.min(day, lastDay)).padStart(2, "0")}`;
+}
+
+export function splitAmountIntoInstallments(
+  total: number,
+  count: number,
+): number[] {
+  const safeCount = Math.max(1, Math.round(count));
+  const totalCents = Math.round(total * 100);
+  const baseCents = Math.floor(totalCents / safeCount);
+  const remainder = totalCents - baseCents * safeCount;
+  const slices: number[] = [];
+  for (let i = 0; i < safeCount; i++) {
+    slices.push((baseCents + (i < remainder ? 1 : 0)) / 100);
+  }
+  return slices;
 }
 
 function getPreviousMonthKey(ym: string): string {
@@ -620,7 +649,40 @@ export function buildConsolidatedExpenses(params: {
     });
   }
 
-  return items.sort((a, b) => {
+  const expanded: ConsolidatedExpenseItem[] = [];
+  for (const item of items) {
+    const inst = cleanOverviewInstallments(item.mode, item.installments);
+    const shouldExpand =
+      inst !== undefined &&
+      inst > 1 &&
+      !item.id.startsWith("fixed-plan-");
+    if (!shouldExpand) {
+      expanded.push(item);
+      continue;
+    }
+    const slices = splitAmountIntoInstallments(item.amount, inst);
+    for (let i = 0; i < inst; i++) {
+      const sliceMonth = shiftMonthKey(item.month, i);
+      const sliceDate = shiftIsoDateByMonths(item.date, i);
+      const installmentNote = `Parcela ${i + 1}/${inst} de ${formatBrl(item.amount)}`;
+      expanded.push({
+        ...item,
+        id: `${item.id}-p${i + 1}of${inst}`,
+        date: sliceDate,
+        month: sliceMonth,
+        amount: slices[i],
+        installments: inst,
+        installmentIndex: i + 1,
+        originalAmount: item.amount,
+        installmentGroupId: item.id,
+        subtitle: item.subtitle
+          ? `${item.subtitle} · ${installmentNote}`
+          : installmentNote,
+      });
+    }
+  }
+
+  return expanded.sort((a, b) => {
     const dDiff = a.date.localeCompare(b.date);
     if (dDiff !== 0) return dDiff;
     return a.id.localeCompare(b.id);
@@ -939,8 +1001,15 @@ export function computePaymentMethodBreakdown(
   const buckets = new Map<PaymentMethodKey, PaymentMethodBreakdownItem>();
   const creditInstallmentMap = new Map<
     number,
-    { count: number; total: number; monthlyInstallmentSum: number }
+    {
+      count: number;
+      total: number;
+      monthlyInstallmentSum: number;
+      originalPurchaseTotal: number;
+      seenGroups: Set<string>;
+    }
   >();
+  const seenCreditInstallmentGroups = new Set<string>();
 
   let totalSpent = 0;
   let informedSpent = 0;
@@ -979,25 +1048,49 @@ export function computePaymentMethodBreakdown(
     if (key === "credit_card") {
       creditCardTotal += item.amount;
       const inst = cleanOverviewInstallments(item.mode, item.installments) ?? 1;
-      const monthlySlice = item.amount / inst;
+      const isExpandedSlice =
+        typeof item.installmentIndex === "number" && inst > 1;
+      const groupKey = item.installmentGroupId ?? item.id;
+      const originalTotal =
+        isExpandedSlice && typeof item.originalAmount === "number"
+          ? item.originalAmount
+          : item.amount;
+      const monthlySlice = originalTotal / inst;
+
       if (inst > 1) {
-        bucket.installmentCount += 1;
         bucket.installmentTotal += item.amount;
         bucket.maxInstallments = Math.max(bucket.maxInstallments, inst);
-        bucket.monthlyInstallmentSum += monthlySlice;
         creditCardInstallmentTotal += item.amount;
-        creditCardInstallmentMonthlySum += monthlySlice;
+        if (!seenCreditInstallmentGroups.has(groupKey)) {
+          seenCreditInstallmentGroups.add(groupKey);
+          bucket.installmentCount += 1;
+          bucket.monthlyInstallmentSum += monthlySlice;
+          creditCardInstallmentMonthlySum += monthlySlice;
+        }
       } else {
         bucket.cashCreditTotal += item.amount;
       }
+
       const prev = creditInstallmentMap.get(inst) ?? {
         count: 0,
         total: 0,
         monthlyInstallmentSum: 0,
+        originalPurchaseTotal: 0,
+        seenGroups: new Set<string>(),
       };
-      prev.count += 1;
       prev.total += item.amount;
-      prev.monthlyInstallmentSum += monthlySlice;
+      if (inst > 1) {
+        if (!prev.seenGroups.has(groupKey)) {
+          prev.seenGroups.add(groupKey);
+          prev.count += 1;
+          prev.monthlyInstallmentSum += monthlySlice;
+          prev.originalPurchaseTotal += originalTotal;
+        }
+      } else {
+        prev.count += 1;
+        prev.monthlyInstallmentSum += item.amount;
+        prev.originalPurchaseTotal += item.amount;
+      }
       creditInstallmentMap.set(inst, prev);
     }
 
@@ -1030,6 +1123,7 @@ export function computePaymentMethodBreakdown(
       percentOfCredit:
         creditCardTotal > 0 ? (data.total / creditCardTotal) * 100 : 0,
       monthlyInstallmentSum: data.monthlyInstallmentSum,
+      originalPurchaseTotal: data.originalPurchaseTotal,
     }));
 
   return {

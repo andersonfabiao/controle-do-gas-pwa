@@ -36,6 +36,7 @@ import {
   computePaymentMethodBreakdown,
   getAvailableOverviewMonths,
   shiftMonthKey,
+  splitAmountIntoInstallments,
 } from "../lib/overview-metrics.ts";
 import {
   formatPaymentDetail,
@@ -869,13 +870,14 @@ test("payment: normalizes payment methods, credit card installments, and overvie
     ],
   });
 
-  assert.equal(expenses.length, 7);
+  // 6 non-installment items + 6 monthly slices of the 6x tire maintenance = 12 entries
+  assert.equal(expenses.length, 12);
   const summary = computePaymentMethodBreakdown(expenses);
   assert.equal(summary.totalSpent, 2200);
   assert.equal(summary.unspecifiedSpent, 0);
   assert.equal(summary.items[0].key, "credit_card");
-  assert.equal(summary.items[0].total, 1460); // 200 + 1200 + 60
-  assert.equal(summary.items[0].count, 3);
+  assert.equal(summary.items[0].total, 1460); // 200 + 6×200 + 60
+  assert.equal(summary.items[0].count, 8);
   assert.equal(summary.items[0].installmentCount, 1);
   assert.equal(summary.items[0].installmentTotal, 1200);
   assert.equal(summary.items[0].maxInstallments, 6);
@@ -885,8 +887,21 @@ test("payment: normalizes payment methods, credit card installments, and overvie
   assert.equal(summary.creditCardBuckets[0].installments, 1);
   assert.equal(summary.creditCardBuckets[0].total, 260);
   assert.equal(summary.creditCardBuckets[1].installments, 6);
+  assert.equal(summary.creditCardBuckets[1].count, 1);
   assert.equal(summary.creditCardBuckets[1].total, 1200);
   assert.equal(summary.creditCardBuckets[1].monthlyInstallmentSum, 200);
+  assert.equal(summary.creditCardBuckets[1].originalPurchaseTotal, 1200);
+
+  // Single-month view (Dec/26) must count only the 1/6 installment (R$ 200), not full R$ 1.200
+  const decSummary = computePaymentMethodBreakdown(
+    expenses.filter((e) => e.month === "2026-12"),
+  );
+  assert.equal(decSummary.totalSpent, 1200); // 100 + 50 + 250 + 200 + 200 + 60 + 340
+  assert.equal(decSummary.creditCardInstallmentTotal, 200);
+  assert.equal(decSummary.creditCardInstallmentMonthlySum, 200);
+  const dec6x = decSummary.creditCardBuckets.find((b) => b.installments === 6);
+  assert.equal(dec6x?.total, 200);
+  assert.equal(dec6x?.originalPurchaseTotal, 1200);
 
   const boletoItem = summary.items.find((i) => i.key === "boleto");
   assert.equal(boletoItem?.total, 340);
@@ -894,10 +909,15 @@ test("payment: normalizes payment methods, credit card installments, and overvie
   assert.equal(autoDebitItem?.total, 250);
 
   const monthlySeries = computeMonthlyPaymentSeries(expenses, "6 meses", "2026-12-15");
-  assert.equal(monthlySeries.length, 1);
-  assert.equal(monthlySeries[0].byMethod.credit_card, 1460);
+  assert.equal(monthlySeries.length, 6); // 2026-12 through 2027-05
+  assert.equal(monthlySeries[0].month, "2026-12");
+  assert.equal(monthlySeries[0].byMethod.credit_card, 460); // 200 + 200 (1/6) + 60
   assert.equal(monthlySeries[0].byMethod.boleto, 340);
   assert.equal(monthlySeries[0].byMethod.auto_debit, 250);
+  assert.equal(monthlySeries[1].month, "2027-01");
+  assert.equal(monthlySeries[1].byMethod.credit_card, 200); // 2/6
+  assert.equal(monthlySeries[5].month, "2027-05");
+  assert.equal(monthlySeries[5].byMethod.credit_card, 200); // 6/6
 
   const csv = buildConsolidatedReportCsv(expenses, "Tudo", "2026-12-15");
   assert.match(csv, /RESUMO POR FORMA DE PAGAMENTO/);
@@ -1115,4 +1135,62 @@ test("subscriptions: infers groups/holders, resolves mensalidades, groups by cat
   assert.equal(claroItem.month, "2026-12");
   assert.match(claroItem.subtitle, /Titular: Anderson/);
   assert.match(claroItem.subtitle, /Paga/);
+});
+
+test("overview: splits credit card installments across months (e.g. R$ 1.700 in 5x = R$ 340/month)", () => {
+  // Exact cent-accurate splitting
+  assert.deepEqual(splitAmountIntoInstallments(1700, 5), [340, 340, 340, 340, 340]);
+  assert.deepEqual(splitAmountIntoInstallments(100, 3), [33.34, 33.33, 33.33]);
+
+  const expenses = buildConsolidatedExpenses({
+    gasEntries: [],
+    waterEntries: [],
+    energyBills: [],
+    carFuels: [],
+    carMaintenances: [
+      {
+        id: 7,
+        date: "2026-12-18",
+        category: "revisao",
+        title: "Revisão completa",
+        cost: 1700,
+        provider: "Oficina",
+        mode: "Cartão de crédito",
+        installments: 5,
+      },
+    ],
+  });
+
+  assert.equal(expenses.length, 5);
+  assert.deepEqual(
+    expenses.map((e) => ({
+      month: e.month,
+      date: e.date,
+      amount: e.amount,
+      idx: e.installmentIndex,
+      original: e.originalAmount,
+    })),
+    [
+      { month: "2026-12", date: "2026-12-18", amount: 340, idx: 1, original: 1700 },
+      { month: "2027-01", date: "2027-01-18", amount: 340, idx: 2, original: 1700 },
+      { month: "2027-02", date: "2027-02-18", amount: 340, idx: 3, original: 1700 },
+      { month: "2027-03", date: "2027-03-18", amount: 340, idx: 4, original: 1700 },
+      { month: "2027-04", date: "2027-04-18", amount: 340, idx: 5, original: 1700 },
+    ],
+  );
+
+  // December 2026 shows only the installment (R$ 340), not the full R$ 1.700
+  const dec = computeMonthConsolidatedMetrics(expenses, "2026-12");
+  assert.equal(dec.totalSpent, 340);
+  assert.equal(dec.byCategory.car_maintenance.total, 340);
+
+  // January 2027 automatically carries installment 2/5 (R$ 340)
+  const jan = computeMonthConsolidatedMetrics(expenses, "2027-01");
+  assert.equal(jan.totalSpent, 340);
+  assert.equal(jan.byCategory.car_maintenance.total, 340);
+
+  // All-time total still equals the full R$ 1.700
+  const allTime = computeConsolidatedMetrics(expenses, "Tudo", "2026-12-22");
+  assert.equal(allTime.totalSpent, 1700);
+  assert.equal(allTime.currentMonthTotal, 340);
 });

@@ -205,4 +205,6 @@ test("supports Car Insurance UI and defaults all non-overview period filters to 
   }
   // Overview main dashboard remains scoped to currentMonthKey by default
   assert.match(overviewMod, /useState<string>\(currentMonthKey\)/);
+  // Car main dashboard defaults to 1 mês while other period filters default to 1 ano
+  assert.match(carMod, /useState<CarPeriodOption>\("1 mês"\)/);
 });

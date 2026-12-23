@@ -3028,28 +3028,28 @@ a:active {
   .car-dashboard .title-row { display: grid; gap: 12px; }
   .car-dashboard .period-control { min-width: 0; }
   .car-dashboard .period-control .chips { overflow-x: auto; }
-  .car-hero-card { padding: 18px; gap: 14px; border-radius: 16px; }
+  .car-hero-card { padding: 18px; gap: 14px; border-radius: 8px; }
   .car-hero-header { align-items: flex-start; }
   .car-hero-badge { font-size: 11px; padding: 6px 9px; }
   .car-hero-odo { font-size: clamp(26px, 8vw, 34px); }
   .car-hero-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .car-hero-metric-right { align-items: flex-end; text-align: right; }
-  .car-donut-card { padding: 18px; border-radius: 16px; }
+  .car-donut-card { padding: 18px; border-radius: 8px; }
   .car-spend-grid { gap: 10px; }
   .car-spend-top { padding: 14px 8px 12px; gap: 5px; }
   .car-spend-top strong { font-size: clamp(14px, 4vw, 17px); }
   .car-spend-label { font-size: 11.5px; }
   .car-spend-add-btn { font-size: 12px; min-height: 38px; padding: 8px 4px; }
   .car-efficiency-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-  .car-efficiency-grid .kpi { min-width: 0; padding: 15px 14px; border-radius: 14px; }
+  .car-efficiency-grid .kpi { min-width: 0; padding: 15px 14px; border-radius: 8px; }
   .car-efficiency-grid .kpi strong { font-size: clamp(17px, 5vw, 22px); overflow-wrap: anywhere; }
-  .car-insurance-card { padding: 18px; gap: 14px; border-radius: 16px; }
+  .car-insurance-card { padding: 18px; gap: 14px; border-radius: 8px; }
   .car-insurance-head { align-items: flex-start; flex-direction: column; }
   .car-insurance-grid { grid-template-columns: 1fr; gap: 10px; }
   .car-insurance-grid > div { min-width: 0; }
   .car-insurance-grid b { overflow-wrap: anywhere; }
-  .car-dashboard .chart-card { min-width: 0; padding: 16px; border-radius: 16px; overflow: hidden; }
-  .car-dashboard .stats-card { padding: 18px; border-radius: 16px; }
+  .car-dashboard .chart-card { min-width: 0; padding: 16px; border-radius: 8px; overflow: hidden; }
+  .car-dashboard .stats-card { padding: 18px; border-radius: 8px; }
   .car-dashboard .chart-header { gap: 10px; }
   .car-dashboard .chart-header-right { align-items: stretch; }
   .car-dashboard .chart-header .chips { width: 100%; }
@@ -5153,10 +5153,10 @@ nav button.selected .nav-icon {
 @keyframes chart-donut-reveal { to { stroke-dashoffset: 0; } }
 
 @media (hover: hover) and (pointer: fine) {
-  .kpi, .metric, .carbon-kpi-tile, .setting-button, .vendor-card {
+  .kpi, .metric, .carbon-kpi-tile, .setting-button, .vendor-card, .car-spend-card {
     transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
   }
-  .kpi:hover, .metric:hover, .carbon-kpi-tile:hover, .setting-button:hover, .vendor-card:hover {
+  .kpi:hover, .metric:hover, .carbon-kpi-tile:hover, .setting-button:hover, .vendor-card:hover, .car-spend-card:hover {
     transform: translateY(-2px);
     border-color: color-mix(in srgb, var(--accent) 38%, var(--glass-stroke));
     box-shadow: 0 6px 16px var(--glass-shadow);
@@ -6598,7 +6598,7 @@ label.setting-button {
 .car-dashboard .car-donut-card,
 .car-dashboard .car-insurance-card {
   margin: 0;
-  border-radius: 16px;
+  border-radius: 8px;
 }
 .car-section-block {
   display: flex;
@@ -6630,12 +6630,16 @@ label.setting-button {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  border-radius: 16px;
+  border-radius: 8px;
   background: var(--bg-elevated);
   border: 1px solid var(--glass-stroke);
-  overflow: hidden;
+  box-shadow: 0 2px 8px var(--glass-shadow);
   min-width: 0;
+  animation: card-in 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) var(--enter-delay, 0.06s) both;
 }
+.car-spend-card:nth-child(1) { --enter-delay: 0.04s; }
+.car-spend-card:nth-child(2) { --enter-delay: 0.08s; }
+.car-spend-card:nth-child(3) { --enter-delay: 0.12s; }
 .car-spend-top {
   display: flex;
   flex-direction: column;
@@ -6693,6 +6697,7 @@ label.setting-button {
   padding: 9px 8px;
   border: 0;
   border-top: 1px solid var(--divider);
+  border-radius: 0 0 7px 7px;
   font: inherit;
   font-size: 13px;
   font-weight: 700;

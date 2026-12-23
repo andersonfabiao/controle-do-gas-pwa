@@ -203,7 +203,7 @@ export function CarDashboard({
   onStartAdd: (mode: CarAddMode) => void;
   onDownloadCalendar: () => void;
 }) {
-  const [period, setPeriod] = useState<CarPeriodOption>("1 ano");
+  const [period, setPeriod] = useState<CarPeriodOption>("1 mês");
   const [chartMode, setChartMode] = useState<"kml" | "price" | "costkm">("kml");
   const [expandedCategory, setExpandedCategory] =
     useState<MaintenanceCategory | null>(null);
@@ -748,7 +748,12 @@ export function CarDashboard({
                     <CarActionIcon kind="fuel" size={24} />
                   </span>
                   <span className="car-spend-label">Combustível</span>
-                  <strong>{formatCompactBrl(spendingBuckets.fuel.total)}</strong>
+                  <strong>
+                    <CountUpValue
+                      value={spendingBuckets.fuel.total}
+                      format={formatCompactBrl}
+                    />
+                  </strong>
                   <small>
                     {fuelMetrics.totalLiters > 0
                       ? `${fmtDecimal(fuelMetrics.totalLiters, 1)} L`
@@ -771,7 +776,10 @@ export function CarDashboard({
                   </span>
                   <span className="car-spend-label">Manutenção</span>
                   <strong>
-                    {formatCompactBrl(spendingBuckets.maintenance.total)}
+                    <CountUpValue
+                      value={spendingBuckets.maintenance.total}
+                      format={formatCompactBrl}
+                    />
                   </strong>
                   <small>
                     {spendingBuckets.maintenance.count}{" "}
@@ -796,7 +804,10 @@ export function CarDashboard({
                   </span>
                   <span className="car-spend-label">Seguro & Taxas</span>
                   <strong>
-                    {formatCompactBrl(spendingBuckets.insuranceTax.total)}
+                    <CountUpValue
+                      value={spendingBuckets.insuranceTax.total}
+                      format={formatCompactBrl}
+                    />
                   </strong>
                   <small>
                     {spendingBuckets.insuranceTax.count}{" "}

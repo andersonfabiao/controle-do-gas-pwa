@@ -158,6 +158,7 @@ export function HealthExpensesModule({
   const [historyPeriod, setHistoryPeriod] = useState<PeriodOption>("1 ano");
   const [statusFilter, setStatusFilter] = useState<"all" | "open" | "paid">("all");
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  const [editingBill, setEditingBill] = useState<HealthBill | null>(null);
 
   const ordered = useMemo(
     () =>
@@ -456,12 +457,28 @@ export function HealthExpensesModule({
                   onToggleExpand={() =>
                     setExpandedKey(expandedKey === rowKey ? null : rowKey)
                   }
+                  onEdit={setEditingBill}
                   onTogglePaid={togglePaid}
                   onDelete={removeBill}
                 />
               );
             })}
           </div>
+        )}
+
+        {editingBill && (
+          <EditHealthBillModal
+            bill={editingBill}
+            titleSuggestions={titleSuggestions}
+            providerSuggestions={providerSuggestions}
+            close={() => setEditingBill(null)}
+            notify={notify}
+            done={async (msg) => {
+              setEditingBill(null);
+              await refresh();
+              notify(msg);
+            }}
+          />
         )}
       </section>
     );
@@ -624,6 +641,7 @@ export function HealthExpensesModule({
                   onToggleExpand={() =>
                     setExpandedKey(expandedKey === rowKey ? null : rowKey)
                   }
+                  onEdit={setEditingBill}
                   onTogglePaid={togglePaid}
                   onDelete={removeBill}
                 />
@@ -631,6 +649,21 @@ export function HealthExpensesModule({
             })}
           </div>
         </>
+      )}
+
+      {editingBill && (
+        <EditHealthBillModal
+          bill={editingBill}
+          titleSuggestions={titleSuggestions}
+          providerSuggestions={providerSuggestions}
+          close={() => setEditingBill(null)}
+          notify={notify}
+          done={async (msg) => {
+            setEditingBill(null);
+            await refresh();
+            notify(msg);
+          }}
+        />
       )}
     </section>
   );
@@ -640,12 +673,14 @@ function HealthBillCard({
   bill,
   isExpanded,
   onToggleExpand,
+  onEdit,
   onTogglePaid,
   onDelete,
 }: {
   bill: HealthBill;
   isExpanded: boolean;
   onToggleExpand: () => void;
+  onEdit: (bill: HealthBill) => void;
   onTogglePaid: (bill: HealthBill) => void;
   onDelete: (bill: HealthBill) => void;
 }) {
@@ -683,6 +718,15 @@ function HealthBillCard({
               aria-label={`Detalhes de ${bill.title}`}
             >
               {isExpanded ? "▴" : "▾"}
+            </button>
+            <button
+              type="button"
+              className="mini-btn"
+              onClick={() => onEdit(bill)}
+              title="Editar registro"
+              aria-label={`Editar ${bill.title}`}
+            >
+              ✎
             </button>
           </div>
         </div>
@@ -724,6 +768,13 @@ function HealthBillCard({
             <button
               type="button"
               className="fixed-archive"
+              onClick={() => onEdit(bill)}
+            >
+              Editar
+            </button>
+            <button
+              type="button"
+              className="fixed-archive"
               onClick={() => void onDelete(bill)}
             >
               Excluir
@@ -732,5 +783,199 @@ function HealthBillCard({
         </div>
       )}
     </article>
+  );
+}
+
+function EditHealthBillModal({
+  bill,
+  titleSuggestions,
+  providerSuggestions,
+  close,
+  notify,
+  done,
+}: {
+  bill: HealthBill;
+  titleSuggestions: string[];
+  providerSuggestions: string[];
+  close: () => void;
+  notify: (message: string, error?: boolean) => void;
+  done: (message: string) => Promise<void>;
+}) {
+  const [title, setTitle] = useState(bill.title);
+  const [provider, setProvider] = useState(bill.provider);
+  const [amount, setAmount] = useState(bill.amount.toFixed(2).replace(".", ","));
+  const [dueDate, setDueDate] = useState(bill.dueDate);
+  const [paidDate, setPaidDate] = useState(bill.paidDate || "");
+  const [payMode, setPayMode] = useState(bill.mode || "");
+  const [installments, setInstallments] = useState<number | undefined>(
+    normalizeInstallments(bill.mode, bill.installments),
+  );
+  const [notes, setNotes] = useState(bill.notes || "");
+
+  return (
+    <div className="modal">
+      <article>
+        <h2>Editar registro de saúde</h2>
+        <label>
+          Descrição / Plano
+          <input
+            list="health-edit-title-suggestions"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+          />
+          <datalist id="health-edit-title-suggestions">
+            {titleSuggestions.map((option) => (
+              <option key={option} value={option} />
+            ))}
+          </datalist>
+        </label>
+        <label>
+          Empresa / Operadora
+          <input
+            list="health-edit-provider-suggestions"
+            value={provider}
+            onChange={(e) => setProvider(e.target.value)}
+          />
+          <datalist id="health-edit-provider-suggestions">
+            {providerSuggestions.map((option) => (
+              <option key={option} value={option} />
+            ))}
+          </datalist>
+        </label>
+        <div className="form-row-2">
+          <label>
+            Valor (R$)
+            <input
+              inputMode="decimal"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value.replace(/[^0-9,.]/g, ""))}
+            />
+          </label>
+          <label>
+            Vencimento
+            <input
+              type="date"
+              value={dueDate}
+              onChange={(e) => setDueDate(e.target.value)}
+            />
+          </label>
+        </div>
+        <div className="condo-paid-row">
+          <label>
+            Data do pagamento (opcional)
+            <input
+              type="date"
+              value={paidDate}
+              onChange={(e) => setPaidDate(e.target.value)}
+            />
+          </label>
+          <div className="condo-paid-actions">
+            {paidDate ? (
+              <button
+                type="button"
+                className="condo-paid-quick-btn"
+                onClick={() => setPaidDate("")}
+              >
+                Deixar em aberto
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="condo-paid-quick-btn"
+                onClick={() => setPaidDate(getTodayIso())}
+              >
+                Pago hoje
+              </button>
+            )}
+          </div>
+          <small className="field-hint">
+            {paidDate
+              ? `Será salvo como pago em ${brDate(paidDate)}.`
+              : "Deixe em branco para manter como em aberto."}
+          </small>
+        </div>
+        <PaymentMethodField
+          mode={payMode}
+          installments={installments}
+          onChangeMode={setPayMode}
+          onChangeInstallments={setInstallments}
+          amount={money(amount)}
+          optional
+        />
+        <label>
+          Observações (opcional)
+          <input
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Ex.: Mensalidade, coparticipação, boleto"
+          />
+        </label>
+        <div className="actions">
+          <button
+            type="button"
+            className="danger"
+            onClick={async () => {
+              if (
+                await iosConfirm(
+                  `Excluir "${bill.title}" (${brl(bill.amount)})?`,
+                  true,
+                )
+              ) {
+                await db.delete("healthBills", bill.id);
+                await done("Registro de saúde excluído.");
+              }
+            }}
+          >
+            Excluir
+          </button>
+          <button type="button" onClick={close}>
+            Cancelar
+          </button>
+          <button
+            type="button"
+            className="primary"
+            onClick={async () => {
+              const parsedAmount = money(amount);
+              if (
+                !title.trim() ||
+                !provider.trim() ||
+                !dueDate ||
+                !Number.isFinite(parsedAmount) ||
+                parsedAmount <= 0
+              ) {
+                return notify(
+                  "Informe descrição, empresa, valor válido e vencimento.",
+                  true,
+                );
+              }
+              const resolvedPaidDate = paidDate.trim();
+              const safeMode = payMode.trim();
+              const safeInstallments = normalizeInstallments(
+                safeMode,
+                installments,
+              );
+              const nextBill: HealthBill = {
+                id: bill.id,
+                title: title.trim(),
+                provider: provider.trim(),
+                amount: Number(parsedAmount.toFixed(2)),
+                dueDate,
+                month: dueDate.slice(0, 7),
+                ...(resolvedPaidDate ? { paidDate: resolvedPaidDate } : {}),
+                ...(safeMode ? { mode: safeMode } : {}),
+                ...(safeInstallments !== undefined
+                  ? { installments: safeInstallments }
+                  : {}),
+                ...(notes.trim() ? { notes: notes.trim() } : {}),
+              };
+              await db.put("healthBills", nextBill);
+              await done("Registro de saúde atualizado.");
+            }}
+          >
+            Salvar
+          </button>
+        </div>
+      </article>
+    </div>
   );
 }

@@ -149,6 +149,7 @@ test("supports Saúde module with Benjamin Unimed JP initial health plan", async
   assert.match(storage, /2026-12-25/);
   assert.match(healthMod, /HealthExpensesModule/);
   assert.match(healthMod, /Novo registro de saúde/);
+  assert.match(healthMod, /EditHealthBillModal/);
 });
 
 test("supports grouped Assinaturas with Anderson/Juliana holder, mensalidades and presets", async () => {

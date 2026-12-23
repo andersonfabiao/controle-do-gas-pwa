@@ -188,7 +188,8 @@ test("supports Car Insurance UI and defaults all non-overview period filters to 
     ]);
 
   assert.match(carMod, /SEGURO DO VEÍCULO/);
-  assert.match(carMod, /car-hero-action-bar/);
+  assert.match(carMod, /car-donut-card/);
+  assert.match(carMod, /car-spend-grid/);
   assert.match(carMod, /Progresso da vigência/);
   assert.match(carMod, /Despesas do veículo por categoria/);
   assert.match(carMod, /Evolução do custo por km/);

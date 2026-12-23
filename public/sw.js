@@ -1,5 +1,5 @@
 const BASE = "/controle-do-gas-pwa";
-const CACHE = "meus-controles-v23";
+const CACHE = "meus-controles-v24";
 const ASSETS = [
   `${BASE}/`,
   `${BASE}/manifest.json`,

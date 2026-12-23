@@ -91,15 +91,34 @@ function addMonthsIso(iso: string, months: number): string {
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
 }
 
+function formatCompactBrl(value: number): string {
+  if (value >= 10000) {
+    return `R$ ${(value / 1000).toFixed(1).replace(".", ",")}k`;
+  }
+  return new Intl.NumberFormat("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+    maximumFractionDigits: value >= 1000 ? 0 : 2,
+  }).format(value);
+}
+
+const TAX_INSURANCE_CATS = new Set<MaintenanceCategory>([
+  "seguro",
+  "ipva",
+  "licenciamento",
+]);
+
 function CarActionIcon({
   kind,
+  size = 18,
 }: {
   kind: "fuel" | "maintenance" | "insurance" | "car";
+  size?: number;
 }) {
   const common = {
     viewBox: "0 0 24 24",
-    width: 18,
-    height: 18,
+    width: size,
+    height: size,
     fill: "none",
     stroke: "currentColor",
     strokeWidth: 1.9,
@@ -266,6 +285,78 @@ export function CarDashboard({
     [maintenances, period, todayIso],
   );
 
+  const spendingBuckets = useMemo(() => {
+    const fuelTotal = fuelMetrics.totalSpent;
+    let maintOnlyTotal = 0;
+    let maintOnlyCount = 0;
+    let insuranceTaxTotal = 0;
+    let insuranceTaxCount = 0;
+    for (const m of filteredMaintenances) {
+      if (TAX_INSURANCE_CATS.has(m.category)) {
+        insuranceTaxTotal += m.cost;
+        insuranceTaxCount += 1;
+      } else {
+        maintOnlyTotal += m.cost;
+        maintOnlyCount += 1;
+      }
+    }
+    const sum = fuelTotal + maintOnlyTotal + insuranceTaxTotal;
+    return {
+      total: sum,
+      fuel: {
+        total: fuelTotal,
+        count: fuelMetrics.count,
+        pct: sum > 0 ? (fuelTotal / sum) * 100 : 0,
+      },
+      maintenance: {
+        total: maintOnlyTotal,
+        count: maintOnlyCount,
+        pct: sum > 0 ? (maintOnlyTotal / sum) * 100 : 0,
+      },
+      insuranceTax: {
+        total: insuranceTaxTotal,
+        count: insuranceTaxCount,
+        pct: sum > 0 ? (insuranceTaxTotal / sum) * 100 : 0,
+      },
+    };
+  }, [fuelMetrics.totalSpent, fuelMetrics.count, filteredMaintenances]);
+
+  const donutArcs = useMemo(() => {
+    const radius = 50;
+    const circumference = 2 * Math.PI * radius;
+    const raw = [
+      { key: "fuel", value: spendingBuckets.fuel.total, color: "#f59e0b" },
+      {
+        key: "maintenance",
+        value: spendingBuckets.maintenance.total,
+        color: "#38bdf8",
+      },
+      {
+        key: "insuranceTax",
+        value: spendingBuckets.insuranceTax.total,
+        color: "#22c55e",
+      },
+    ].filter((s) => s.value > 0);
+    const total = raw.reduce((acc, s) => acc + s.value, 0);
+    if (total <= 0) return { circumference, arcs: [] };
+
+    const gap = raw.length > 1 ? 6 : 0;
+    let offset = 0;
+    const arcs = raw.map((slice) => {
+      const fullLen = (slice.value / total) * circumference;
+      const visibleLen = Math.max(4, fullLen - gap);
+      const item = {
+        key: slice.key,
+        color: slice.color,
+        dashArray: `${visibleLen.toFixed(2)} ${circumference.toFixed(2)}`,
+        dashOffset: -offset,
+      };
+      offset += fullLen;
+      return item;
+    });
+    return { circumference, arcs };
+  }, [spendingBuckets]);
+
   const chartPoints = useMemo(() => {
     if (chartMode === "kml") {
       return fuelMetrics.segments.map((seg, i) => ({
@@ -405,7 +496,7 @@ export function CarDashboard({
                 </p>
               </div>
               <div className="car-hero-badge">
-                <CarActionIcon kind="car" />
+                <CarActionIcon kind="car" size={16} />
                 <span>{profile.plate || "Veículo"}</span>
               </div>
             </div>
@@ -430,85 +521,198 @@ export function CarDashboard({
                 </b>
               </div>
             </div>
+          </article>
 
-            <div className="car-hero-action-bar">
-              <button
-                type="button"
-                className="car-hero-action-btn car-hero-action-primary"
-                onClick={() => onStartAdd("fuel")}
-              >
-                <CarActionIcon kind="fuel" />
-                <span>Abastecer</span>
-              </button>
-              <button
-                type="button"
-                className="car-hero-action-btn"
-                onClick={() => onStartAdd("maintenance")}
-              >
-                <CarActionIcon kind="maintenance" />
-                <span>Manutenção</span>
-              </button>
-              <button
-                type="button"
-                className="car-hero-action-btn"
-                onClick={() => onStartAdd("insurance")}
-              >
-                <CarActionIcon kind="insurance" />
-                <span>Seguro</span>
-              </button>
+          {/* Resumo com gráfico donut (inspirado no card de gastos do período) */}
+          <article className="panel car-donut-card">
+            <div className="car-donut-head">
+              <h2>Resumo · {period === "1 mês" ? "Mês" : period}</h2>
+              {periodComparison && periodComparison.percent !== null ? (
+                <span
+                  className={`car-donut-delta ${
+                    periodComparison.percent > 0
+                      ? "car-delta-up"
+                      : "car-delta-down"
+                  }`}
+                >
+                  {periodComparison.percent >= 0 ? "↑ +" : "↓ "}
+                  {fmtDecimal(Math.abs(periodComparison.percent), 0)}% vs. ant.
+                </span>
+              ) : (
+                <span className="car-donut-sub">
+                  {fuelMetrics.count + maintMetrics.count}{" "}
+                  {fuelMetrics.count + maintMetrics.count === 1
+                    ? "registro"
+                    : "registros"}
+                </span>
+              )}
+            </div>
+
+            <div className="car-donut-body">
+              <div className="car-donut-wrap">
+                <svg
+                  viewBox="0 0 132 132"
+                  className="car-donut-svg"
+                  role="img"
+                  aria-label="Distribuição de gastos do veículo"
+                >
+                  <circle
+                    cx="66"
+                    cy="66"
+                    r="50"
+                    fill="none"
+                    className="car-donut-track"
+                    strokeWidth="14"
+                  />
+                  {donutArcs.arcs.map((arc) => (
+                    <circle
+                      key={arc.key}
+                      cx="66"
+                      cy="66"
+                      r="50"
+                      fill="none"
+                      stroke={arc.color}
+                      strokeWidth="14"
+                      strokeLinecap="round"
+                      strokeDasharray={arc.dashArray}
+                      strokeDashoffset={arc.dashOffset}
+                      transform="rotate(-90 66 66)"
+                    />
+                  ))}
+                </svg>
+                <div className="car-donut-center">
+                  <strong>
+                    <CountUpValue
+                      value={spendingBuckets.total}
+                      format={formatCompactBrl}
+                    />
+                  </strong>
+                  <span>Total</span>
+                </div>
+              </div>
+
+              <div className="car-donut-legend">
+                <div className="car-donut-legend-row">
+                  <i className="car-dot car-dot-fuel" />
+                  <div>
+                    <span>Combustível</span>
+                    <div className="car-donut-legend-val">
+                      <b>{brl(spendingBuckets.fuel.total)}</b>
+                      <small>{Math.round(spendingBuckets.fuel.pct)}%</small>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="car-donut-legend-row">
+                  <i className="car-dot car-dot-maint" />
+                  <div>
+                    <span>Manutenção</span>
+                    <div className="car-donut-legend-val">
+                      <b>{brl(spendingBuckets.maintenance.total)}</b>
+                      <small>
+                        {Math.round(spendingBuckets.maintenance.pct)}%
+                      </small>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="car-donut-legend-row">
+                  <i className="car-dot car-dot-insurance" />
+                  <div>
+                    <span>Seguro & Taxas</span>
+                    <div className="car-donut-legend-val">
+                      <b>{brl(spendingBuckets.insuranceTax.total)}</b>
+                      <small>
+                        {Math.round(spendingBuckets.insuranceTax.pct)}%
+                      </small>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           </article>
 
-          <div className="cards car-finance-grid">
-            <article className="kpi car-kpi-total">
-              <span>Total no carro</span>
-              <strong>
-                <CountUpValue value={totalCarSpent} format={brl} />
-              </strong>
-              <small>
-                {fuelMetrics.count} abast. · {maintMetrics.count} desp.
-                {periodComparison && periodComparison.percent !== null && (
-                  <em
-                    className={
-                      periodComparison.percent > 0
-                        ? " car-delta-up"
-                        : " car-delta-down"
-                    }
-                  >
-                    {" "}
-                    · {periodComparison.percent >= 0 ? "↑ +" : "↓ "}
-                    {fmtDecimal(Math.abs(periodComparison.percent), 0)}%
-                  </em>
-                )}
-              </small>
-            </article>
+          {/* Seção Gastos: 3 cards verticais com ícone + total + botão colorido + Adicionar */}
+          <div className="car-section-block">
+            <h2 className="car-section-heading">Gastos</h2>
+            <div className="car-spend-grid">
+              <article className="car-spend-card car-spend-fuel">
+                <div className="car-spend-top">
+                  <span className="car-spend-icon">
+                    <CarActionIcon kind="fuel" size={24} />
+                  </span>
+                  <span className="car-spend-label">Combustível</span>
+                  <strong>{formatCompactBrl(spendingBuckets.fuel.total)}</strong>
+                  <small>
+                    {fuelMetrics.totalLiters > 0
+                      ? `${fmtDecimal(fuelMetrics.totalLiters, 1)} L`
+                      : `${spendingBuckets.fuel.count} abast.`}
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  className="car-spend-add-btn"
+                  onClick={() => onStartAdd("fuel")}
+                >
+                  + Abastecer
+                </button>
+              </article>
 
-            <article className="kpi">
-              <span>Combustível</span>
-              <strong>
-                <CountUpValue value={fuelMetrics.totalSpent} format={brl} />
-              </strong>
-              <small>
-                {fuelMetrics.totalLiters > 0
-                  ? `${fmtDecimal(fuelMetrics.totalLiters, 1)} L no período`
-                  : "sem abastecimentos"}
-              </small>
-            </article>
+              <article className="car-spend-card car-spend-maint">
+                <div className="car-spend-top">
+                  <span className="car-spend-icon">
+                    <CarActionIcon kind="maintenance" size={24} />
+                  </span>
+                  <span className="car-spend-label">Manutenção</span>
+                  <strong>
+                    {formatCompactBrl(spendingBuckets.maintenance.total)}
+                  </strong>
+                  <small>
+                    {spendingBuckets.maintenance.count}{" "}
+                    {spendingBuckets.maintenance.count === 1
+                      ? "serviço"
+                      : "serviços"}
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  className="car-spend-add-btn"
+                  onClick={() => onStartAdd("maintenance")}
+                >
+                  + Manut.
+                </button>
+              </article>
 
-            <article className="kpi">
-              <span>Manutenções e taxas</span>
-              <strong>
-                <CountUpValue value={maintMetrics.totalSpent} format={brl} />
-              </strong>
-              <small>
-                {maintMetrics.lastMaintenance
-                  ? `última: ${maintMetrics.lastMaintenance.title}`
-                  : "sem lançamentos"}
-              </small>
-            </article>
+              <article className="car-spend-card car-spend-insurance">
+                <div className="car-spend-top">
+                  <span className="car-spend-icon">
+                    <CarActionIcon kind="insurance" size={24} />
+                  </span>
+                  <span className="car-spend-label">Seguro & Taxas</span>
+                  <strong>
+                    {formatCompactBrl(spendingBuckets.insuranceTax.total)}
+                  </strong>
+                  <small>
+                    {spendingBuckets.insuranceTax.count}{" "}
+                    {spendingBuckets.insuranceTax.count === 1
+                      ? "registro"
+                      : "registros"}
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  className="car-spend-add-btn"
+                  onClick={() => onStartAdd("insurance")}
+                >
+                  + Seguro
+                </button>
+              </article>
+            </div>
           </div>
 
-          <div className="car-efficiency-grid">
+          <div className="car-section-block">
+            <h2 className="car-section-heading">Indicadores</h2>
+            <div className="car-efficiency-grid">
             <article className="kpi car-mileage-kpi">
               <span>Km rodados / dia</span>
               <strong>
@@ -593,6 +797,7 @@ export function CarDashboard({
                   : "sem abastecimentos"}
               </small>
             </article>
+          </div>
           </div>
 
           <article className="panel car-insurance-card">

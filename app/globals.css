@@ -3024,30 +3024,34 @@ a:active {
     background: color-mix(in srgb, var(--nav-bg) 90%, transparent);
   }
   nav button { min-height: 48px; }
-  .car-dashboard { min-width: 0; }
-  .car-dashboard .title-row { display: grid; gap: 10px; }
+  .car-dashboard { min-width: 0; gap: 18px; }
+  .car-dashboard .title-row { display: grid; gap: 12px; }
   .car-dashboard .period-control { min-width: 0; }
   .car-dashboard .period-control .chips { overflow-x: auto; }
-  .car-hero-card { padding: 18px; gap: 14px; }
+  .car-hero-card { padding: 18px; gap: 14px; border-radius: 16px; }
   .car-hero-header { align-items: flex-start; }
-  .car-hero-badge { font-size: 11px; padding: 6px 8px; }
+  .car-hero-badge { font-size: 11px; padding: 6px 9px; }
   .car-hero-odo { font-size: clamp(26px, 8vw, 34px); }
   .car-hero-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .car-hero-metric-right { align-items: flex-start; text-align: left; }
-  .car-hero-action-bar { gap: 7px; }
-  .car-hero-action-btn { min-width: 0; font-size: 12px; }
-  .car-finance-grid,
-  .car-efficiency-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
-  .car-finance-grid .car-kpi-total { grid-column: 1 / -1; }
-  .car-finance-grid .kpi,
-  .car-efficiency-grid .kpi { min-width: 0; padding: 14px; }
-  .car-finance-grid .kpi strong,
+  .car-hero-metric-right { align-items: flex-end; text-align: right; }
+  .car-donut-card { padding: 18px; border-radius: 16px; }
+  .car-donut-body { gap: 16px; }
+  .car-donut-wrap { width: 118px; height: 118px; }
+  .car-spend-grid { gap: 10px; }
+  .car-spend-top { padding: 14px 8px 12px; gap: 5px; }
+  .car-spend-top strong { font-size: clamp(14px, 4vw, 17px); }
+  .car-spend-label { font-size: 11.5px; }
+  .car-spend-add-btn { font-size: 12px; min-height: 38px; padding: 8px 4px; }
+  .car-efficiency-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .car-efficiency-grid .kpi { min-width: 0; padding: 15px 14px; border-radius: 14px; }
   .car-efficiency-grid .kpi strong { font-size: clamp(17px, 5vw, 22px); overflow-wrap: anywhere; }
+  .car-insurance-card { padding: 18px; gap: 14px; border-radius: 16px; }
   .car-insurance-head { align-items: flex-start; flex-direction: column; }
-  .car-insurance-grid { grid-template-columns: 1fr; }
+  .car-insurance-grid { grid-template-columns: 1fr; gap: 10px; }
   .car-insurance-grid > div { min-width: 0; }
   .car-insurance-grid b { overflow-wrap: anywhere; }
-  .car-dashboard .chart-card { min-width: 0; padding: 15px; overflow: hidden; }
+  .car-dashboard .chart-card { min-width: 0; padding: 16px; border-radius: 16px; overflow: hidden; }
+  .car-dashboard .stats-card { padding: 18px; border-radius: 16px; }
   .car-dashboard .chart-header { gap: 10px; }
   .car-dashboard .chart-header-right { align-items: stretch; }
   .car-dashboard .chart-header .chips { width: 100%; }
@@ -3062,8 +3066,8 @@ a:active {
 
 @media (max-width: 370px) {
   .content { width: calc(100% - 24px); }
-  .car-hero-action-bar { gap: 5px; }
-  .car-hero-action-btn { padding: 8px 4px; }
+  .car-spend-grid { gap: 8px; }
+  .car-donut-wrap { width: 104px; height: 104px; }
 }
 
 @media (min-width: 900px) {
@@ -6580,9 +6584,274 @@ label.setting-button {
   }
 }
 
-/* Car Dashboard Refined Hero, Insurance Progress & Interactive Categories */
+/* Car Dashboard Refined Hero, Donut Summary, Spending Cards & Interactive Categories */
 .car-dashboard {
-  padding-bottom: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding-bottom: 24px;
+}
+.car-dashboard .title-row {
+  margin-bottom: 0;
+}
+.car-dashboard .chart-card,
+.car-dashboard .stats-card,
+.car-dashboard .savings-card,
+.car-dashboard .car-hero-card,
+.car-dashboard .car-donut-card,
+.car-dashboard .car-insurance-card {
+  margin: 0;
+  border-radius: 16px;
+}
+.car-section-block {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.car-section-heading {
+  margin: 0 2px;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--label);
+}
+
+/* Donut Summary Card */
+.car-donut-card {
+  display: grid;
+  gap: 16px;
+  padding: 20px;
+}
+.car-donut-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.car-donut-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--label);
+}
+.car-donut-delta {
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.car-donut-sub {
+  font-size: 12.5px;
+  color: var(--label-2);
+}
+.car-donut-body {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+.car-donut-wrap {
+  position: relative;
+  width: 132px;
+  height: 132px;
+  flex-shrink: 0;
+}
+.car-donut-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.car-donut-track {
+  stroke: var(--chips-bg);
+}
+.car-donut-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 12px;
+  pointer-events: none;
+}
+.car-donut-center strong {
+  font-family: "IBM Plex Mono", "Courier New", monospace;
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--label);
+  line-height: 1.15;
+}
+.car-donut-center span {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--label-2);
+  margin-top: 2px;
+}
+.car-donut-legend {
+  display: grid;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+}
+.car-donut-legend-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.car-donut-legend-row > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.car-donut-legend-row span {
+  font-size: 12px;
+  color: var(--label-2);
+}
+.car-donut-legend-val {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.car-donut-legend-val b {
+  font-family: "IBM Plex Mono", "Courier New", monospace;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  color: var(--label);
+}
+.car-donut-legend-val small {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--label-2);
+  font-variant-numeric: tabular-nums;
+}
+.car-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  margin-top: 5px;
+  flex-shrink: 0;
+}
+.car-dot-fuel {
+  background: #f59e0b;
+}
+.car-dot-maint {
+  background: #38bdf8;
+}
+.car-dot-insurance {
+  background: #22c55e;
+}
+
+/* Spending 3-Card Row (inspired by Fuel / Maintenance / Expenses) */
+.car-spend-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.car-spend-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  border-radius: 16px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--glass-stroke);
+  overflow: hidden;
+  min-width: 0;
+}
+.car-spend-top {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+  padding: 18px 10px 14px;
+}
+.car-spend-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  margin-bottom: 2px;
+}
+.car-spend-fuel .car-spend-icon {
+  color: #f59e0b;
+  background: rgba(245, 158, 11, 0.14);
+}
+.car-spend-maint .car-spend-icon {
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.14);
+}
+.car-spend-insurance .car-spend-icon {
+  color: #22c55e;
+  background: rgba(34, 197, 94, 0.14);
+}
+.car-spend-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--label-2);
+  line-height: 1.2;
+}
+.car-spend-top strong {
+  font-family: "IBM Plex Mono", "Courier New", monospace;
+  font-size: clamp(15px, 2.2vw, 19px);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--label);
+  line-height: 1.15;
+  white-space: nowrap;
+}
+.car-spend-top small {
+  font-size: 11px;
+  color: var(--label-2);
+}
+.car-spend-add-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 8px;
+  border: 0;
+  border-top: 1px solid var(--divider);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: filter 140ms ease, background-color 140ms ease;
+}
+.car-spend-fuel .car-spend-add-btn {
+  background: rgba(245, 158, 11, 0.14);
+  color: #f59e0b;
+}
+.car-spend-maint .car-spend-add-btn {
+  background: rgba(56, 189, 248, 0.14);
+  color: #38bdf8;
+}
+.car-spend-insurance .car-spend-add-btn {
+  background: rgba(34, 197, 94, 0.14);
+  color: #22c55e;
+}
+.car-spend-add-btn:hover {
+  filter: brightness(1.12);
+}
+.car-spend-add-btn:active {
+  filter: brightness(0.95);
+}
+:root[data-theme="light"] .car-spend-fuel .car-spend-icon,
+:root[data-theme="light"] .car-spend-fuel .car-spend-add-btn {
+  color: #b45309;
+}
+:root[data-theme="light"] .car-spend-maint .car-spend-icon,
+:root[data-theme="light"] .car-spend-maint .car-spend-add-btn {
+  color: #0369a1;
+}
+:root[data-theme="light"] .car-spend-insurance .car-spend-icon,
+:root[data-theme="light"] .car-spend-insurance .car-spend-add-btn {
+  color: #15803d;
 }
 .car-hero-header {
   display: flex;

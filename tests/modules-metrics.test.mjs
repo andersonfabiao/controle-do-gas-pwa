@@ -21,11 +21,13 @@ import {
   computeCarFuelMetrics,
   computeCarInsuranceSummary,
   computeCarMaintenanceMetrics,
+  computeCarMileageMetrics,
   computeCurrentOdometer,
   computeFuelConsumptionSegments,
   computeFuelPricing,
   DEFAULT_CAR_PROFILE,
   evaluateCarMaintenanceReminders,
+  normalizeCarProfile,
 } from "../lib/car-metrics.ts";
 import {
   buildConsolidatedExpenses,
@@ -1248,4 +1250,74 @@ test("car: computes insurance policy summary, renewal status, monthly equivalent
   const expired = computeCarInsuranceSummary(entries, "2027-01-15");
   assert.equal(expired.status, "expired");
   assert.equal(expired.daysRemaining, -5);
+});
+
+test("car: normalizes onboard computer km/L and computes daily & period mileage across 1 mês, 6 meses, 1 ano", () => {
+  const profile = normalizeCarProfile({
+    name: "Onix",
+    boardKmPerLiter: 11.5,
+    boardUpdatedAt: "2026-12-23",
+  });
+  assert.equal(profile.boardKmPerLiter, 11.5);
+  assert.equal(profile.boardUpdatedAt, "2026-12-23");
+
+  const invalidProfile = normalizeCarProfile({ boardKmPerLiter: -5 });
+  assert.equal(invalidProfile.boardKmPerLiter, null);
+
+  const fuels = [
+    {
+      id: 1,
+      date: "2026-01-23",
+      odometer: 60000,
+      fuelType: "gasolina",
+      liters: 40,
+      pricePerLiter: 6.1,
+      totalPrice: 244,
+      fullTank: true,
+      station: "Posto A",
+      mode: "Pix",
+    },
+    {
+      id: 2,
+      date: "2026-11-23",
+      odometer: 68000,
+      fuelType: "gasolina",
+      liters: 35,
+      pricePerLiter: 6.17,
+      totalPrice: 215.95,
+      fullTank: false,
+      station: "Posto A",
+      mode: "Pix",
+    },
+    {
+      id: 3,
+      date: "2026-12-23",
+      odometer: 68900,
+      fuelType: "gasolina",
+      liters: 30,
+      pricePerLiter: 6.17,
+      totalPrice: 185.1,
+      fullTank: true,
+      station: "Posto A",
+      mode: "Pix",
+    },
+  ];
+
+  // 1 mês (2026-11-23 to 2026-12-23 = 30 days, 900 km => 30 km/day)
+  const monthMileage = computeCarMileageMetrics(fuels, [], "1 mês", "2026-12-23");
+  assert.equal(monthMileage.kmInPeriod, 900);
+  assert.equal(monthMileage.daysTracked, 30);
+  assert.equal(monthMileage.kmPerDay, 30);
+  assert.equal(monthMileage.isEstimatedPeriodKm, false);
+
+  // 1 ano (2026-01-23 to 2026-12-23 = 334 days, 8900 km)
+  const yearMileage = computeCarMileageMetrics(fuels, [], "1 ano", "2026-12-23");
+  assert.equal(yearMileage.kmInPeriod, 8900);
+  assert.equal(yearMileage.daysTracked, 334);
+  assert.ok(yearMileage.kmPerDay !== null && Math.abs(yearMileage.kmPerDay - 8900 / 334) < 0.01);
+
+  // Single reading overall returns null safely
+  const single = computeCarMileageMetrics([fuels[2]], [], "1 ano", "2026-12-23");
+  assert.equal(single.kmPerDay, null);
+  assert.equal(single.kmInPeriod, null);
 });

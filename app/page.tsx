@@ -993,11 +993,6 @@ export default function Home() {
     }
   };
 
-  const saveCarReminder = async (next: CarReminderSettings) => {
-    setCarReminder(next);
-    await db.put("settings", { key: "carReminder", value: next });
-  };
-
   const saveEnergyProfile = async (next: EnergyProfile) => {
     setEnergyProfile(next);
     await db.put("settings", { key: "energyProfile", value: next });
@@ -1872,8 +1867,8 @@ export default function Home() {
             energyReminder={energyReminder}
             carFuels={carFuels}
             carMaintenances={carMaintenances}
-            carReminder={carReminder}
-            setCarReminder={saveCarReminder}
+            carProfile={carProfile}
+            setCarProfile={saveCarProfile}
             condoCount={condoBills.length}
             subscriptionCount={fixedItems.filter((item) => item.active && item.category === "subscription").length}
             healthCount={healthBills.length}

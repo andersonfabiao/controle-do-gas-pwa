@@ -5,6 +5,7 @@ import {
   computeCarFuelMetrics,
   computeCarInsuranceSummary,
   computeCarMaintenanceMetrics,
+  computeCarMileageMetrics,
   computeCurrentOdometer,
   computeFuelPricing,
   evaluateCarMaintenanceReminders,
@@ -16,6 +17,7 @@ import {
   sanitizeAndSortCarMaintenances,
   type CarFuelEntry,
   type CarMaintenanceEntry,
+  type CarPeriodOption,
   type CarProfile,
   type CarReminderSettings,
   type FuelType,
@@ -102,7 +104,7 @@ export function CarDashboard({
   onStartAdd: (mode: CarAddMode) => void;
   onDownloadCalendar: () => void;
 }) {
-  const [period, setPeriod] = useState<PeriodOption>("1 ano");
+  const [period, setPeriod] = useState<CarPeriodOption>("1 ano");
   const [chartMode, setChartMode] = useState<"kml" | "price">("kml");
 
   const todayIso = getTodayIso();
@@ -122,6 +124,48 @@ export function CarDashboard({
     () => computeCarInsuranceSummary(maintenances, todayIso),
     [maintenances, todayIso],
   );
+  const mileageMetrics = useMemo(
+    () => computeCarMileageMetrics(fuels, maintenances, period, todayIso),
+    [fuels, maintenances, period, todayIso],
+  );
+  const overallLastFuelPrice = useMemo(() => {
+    const sorted = sanitizeAndSortCarFuels(fuels);
+    return sorted.length > 0 ? sorted[sorted.length - 1].pricePerLiter : null;
+  }, [fuels]);
+
+  const boardKmPerLiter =
+    typeof profile.boardKmPerLiter === "number" &&
+    Number.isFinite(profile.boardKmPerLiter) &&
+    profile.boardKmPerLiter > 0
+      ? profile.boardKmPerLiter
+      : null;
+  const referenceFuelPrice =
+    fuelMetrics.averagePricePerLiter ??
+    fuelMetrics.lastFuel?.pricePerLiter ??
+    overallLastFuelPrice;
+  const usingBoardConsumption =
+    fuelMetrics.averageKmPerLiter === null && boardKmPerLiter !== null;
+  const effectiveKmPerLiter =
+    fuelMetrics.averageKmPerLiter ?? boardKmPerLiter;
+  const usingBoardCostPerKm =
+    fuelMetrics.averageCostPerKm === null &&
+    boardKmPerLiter !== null &&
+    referenceFuelPrice !== null &&
+    referenceFuelPrice > 0;
+  const effectiveCostPerKm =
+    fuelMetrics.averageCostPerKm ??
+    (usingBoardCostPerKm && boardKmPerLiter && referenceFuelPrice
+      ? referenceFuelPrice / boardKmPerLiter
+      : null);
+
+  const periodMileageLabel =
+    period === "1 mês"
+      ? "em 1 mês"
+      : period === "6 meses"
+        ? "em 6 meses"
+        : period === "1 ano"
+          ? "em 1 ano"
+          : "no total";
   const reminderSummary = useMemo(
     () =>
       evaluateCarMaintenanceReminders(
@@ -176,9 +220,15 @@ export function CarDashboard({
         </div>
         <div className="period-control">
           <Chips
-            values={["6 meses", "1 ano", "Tudo"]}
+            values={["1 mês", "6 meses", "1 ano", "Tudo"]}
             value={period}
-            onChange={(v) => setPeriod(v as PeriodOption)}
+            onChange={(v) => setPeriod(v as CarPeriodOption)}
+            labels={{
+              "1 mês": "Mês",
+              "6 meses": "6 meses",
+              "1 ano": "1 ano",
+              Tudo: "Tudo",
+            }}
           />
         </div>
       </div>
@@ -239,11 +289,11 @@ export function CarDashboard({
                     : "Odômetro não informado"}
                 </strong>
                 <p className="car-hero-sub">
-                  {fuelMetrics.averageKmPerLiter !== null
-                    ? `Média ${fmtDecimal(fuelMetrics.averageKmPerLiter, 1)} km/L`
-                    : "Registre 2 tanques cheios para ver km/L"}
-                  {fuelMetrics.averageCostPerKm !== null
-                    ? ` · ${brl(fuelMetrics.averageCostPerKm)}/km`
+                  {effectiveKmPerLiter !== null
+                    ? `Média ${fmtDecimal(effectiveKmPerLiter, 1)} km/L${usingBoardConsumption ? " (bordo)" : ""}`
+                    : "Informe o km/L em Ajustes ou registre 2 tanques cheios"}
+                  {effectiveCostPerKm !== null
+                    ? ` · ${brl(effectiveCostPerKm)}/km`
                     : ""}
                 </p>
               </div>
@@ -272,6 +322,123 @@ export function CarDashboard({
               </div>
             </div>
           </article>
+
+          <div className="cards">
+            <article className="kpi">
+              <span>Total no carro</span>
+              <strong><CountUpValue value={totalCarSpent} format={brl} /></strong>
+              <small>
+                {fuelMetrics.count} abast. · {maintMetrics.count} manut.
+              </small>
+            </article>
+
+            <article className="kpi">
+              <span>Combustível</span>
+              <strong><CountUpValue value={fuelMetrics.totalSpent} format={brl} /></strong>
+              <small>
+                {fuelMetrics.totalLiters > 0
+                  ? `${fmtDecimal(fuelMetrics.totalLiters, 1)} L no período`
+                  : "sem abastecimentos"}
+              </small>
+            </article>
+
+            <article className="kpi">
+              <span>Manutenções</span>
+              <strong><CountUpValue value={maintMetrics.totalSpent} format={brl} /></strong>
+              <small>
+                {maintMetrics.lastMaintenance
+                  ? `última: ${maintMetrics.lastMaintenance.title}`
+                  : "sem manutenções"}
+              </small>
+            </article>
+          </div>
+
+          <div className="car-efficiency-grid">
+            <article className="kpi car-mileage-kpi">
+              <span>Km rodados / dia</span>
+              <strong>
+                {mileageMetrics.kmPerDay !== null ? (
+                  <CountUpValue
+                    value={mileageMetrics.kmPerDay}
+                    format={(n) => `${fmtDecimal(n, 1)} km`}
+                  />
+                ) : (
+                  "—"
+                )}
+              </strong>
+              <small>
+                {mileageMetrics.kmInPeriod !== null ? (
+                  <>
+                    <b>
+                      {mileageMetrics.isEstimatedPeriodKm ? "~" : ""}
+                      {fmtInt(mileageMetrics.kmInPeriod)} km
+                    </b>{" "}
+                    {periodMileageLabel}
+                  </>
+                ) : (
+                  "informe o odômetro em 2 datas"
+                )}
+              </small>
+            </article>
+
+            <article className="kpi">
+              <span>Consumo médio</span>
+              <strong>
+                {effectiveKmPerLiter !== null ? (
+                  <CountUpValue
+                    value={effectiveKmPerLiter}
+                    format={(n) => `${fmtDecimal(n, 1)} km/L`}
+                  />
+                ) : (
+                  "—"
+                )}
+              </strong>
+              <small>
+                {fuelMetrics.bestKmPerLiter !== null
+                  ? `melhor: ${fmtDecimal(fuelMetrics.bestKmPerLiter, 1)} km/L`
+                  : usingBoardConsumption
+                    ? "computador de bordo"
+                    : "configure em Ajustes"}
+              </small>
+            </article>
+
+            <article className="kpi">
+              <span>Custo por km</span>
+              <strong>
+                {effectiveCostPerKm !== null ? (
+                  <CountUpValue value={effectiveCostPerKm} format={brl} />
+                ) : (
+                  "—"
+                )}
+              </strong>
+              <small>
+                {fuelMetrics.totalKmTracked > 0
+                  ? `${fmtInt(fuelMetrics.totalKmTracked)} km medidos`
+                  : usingBoardCostPerKm && referenceFuelPrice !== null
+                    ? `pelo bordo (${brl(referenceFuelPrice)}/L)`
+                    : "informe km/L ou 2 tanques"}
+              </small>
+            </article>
+
+            <article className="kpi">
+              <span>Preço médio / L</span>
+              <strong>
+                {fuelMetrics.averagePricePerLiter !== null ? (
+                  <CountUpValue
+                    value={fuelMetrics.averagePricePerLiter}
+                    format={brl}
+                  />
+                ) : (
+                  "—"
+                )}
+              </strong>
+              <small>
+                {fuelMetrics.lastFuel
+                  ? `último: ${brl(fuelMetrics.lastFuel.pricePerLiter)}`
+                  : "sem abastecimentos"}
+              </small>
+            </article>
+          </div>
 
           <article className="panel car-insurance-card">
             <div className="car-insurance-head">
@@ -368,78 +535,6 @@ export function CarDashboard({
               </p>
             )}
           </article>
-
-          <div className="cards">
-            <article className="kpi">
-              <span>Total no carro</span>
-              <strong><CountUpValue value={totalCarSpent} format={brl} /></strong>
-              <small>
-                {fuelMetrics.count} abast. · {maintMetrics.count} manut.
-              </small>
-            </article>
-
-            <article className="kpi">
-              <span>Combustível</span>
-              <strong><CountUpValue value={fuelMetrics.totalSpent} format={brl} /></strong>
-              <small>
-                {fuelMetrics.totalLiters > 0
-                  ? `${fmtDecimal(fuelMetrics.totalLiters, 1)} L no período`
-                  : "sem abastecimentos"}
-              </small>
-            </article>
-
-            <article className="kpi">
-              <span>Manutenções</span>
-              <strong><CountUpValue value={maintMetrics.totalSpent} format={brl} /></strong>
-              <small>
-                {maintMetrics.lastMaintenance
-                  ? `última: ${maintMetrics.lastMaintenance.title}`
-                  : "sem manutenções"}
-              </small>
-            </article>
-
-            <article className="kpi">
-              <span>Consumo médio</span>
-              <strong>
-                {fuelMetrics.averageKmPerLiter !== null
-                  ? <CountUpValue value={fuelMetrics.averageKmPerLiter} format={(n) => `${fmtDecimal(n, 1)} km/L`} />
-                  : "—"}
-              </strong>
-              <small>
-                {fuelMetrics.bestKmPerLiter !== null
-                  ? `melhor: ${fmtDecimal(fuelMetrics.bestKmPerLiter, 1)} km/L`
-                  : "use tanque cheio"}
-              </small>
-            </article>
-
-            <article className="kpi">
-              <span>Custo por km</span>
-              <strong>
-                {fuelMetrics.averageCostPerKm !== null
-                  ? <CountUpValue value={fuelMetrics.averageCostPerKm} format={brl} />
-                  : "—"}
-              </strong>
-              <small>
-                {fuelMetrics.totalKmTracked > 0
-                  ? `${fmtInt(fuelMetrics.totalKmTracked)} km medidos`
-                  : "medido entre tanques cheios"}
-              </small>
-            </article>
-
-            <article className="kpi">
-              <span>Preço médio / L</span>
-              <strong>
-                {fuelMetrics.averagePricePerLiter !== null
-                  ? <CountUpValue value={fuelMetrics.averagePricePerLiter} format={brl} />
-                  : "—"}
-              </strong>
-              <small>
-                {fuelMetrics.lastFuel
-                  ? `último: ${brl(fuelMetrics.lastFuel.pricePerLiter)}`
-                  : "sem abastecimentos"}
-              </small>
-            </article>
-          </div>
 
           {fuelMetrics.ethanolVsGasoline && (
             <article className="savings-card">
@@ -2614,6 +2709,7 @@ export function CarPlacesView({
       ? Number(tankCapacity.replace(",", "."))
       : null;
     await onSaveProfile({
+      ...profile,
       name: name.trim() || "Meu Carro",
       plate: plate.trim().toUpperCase(),
       year: year.trim(),

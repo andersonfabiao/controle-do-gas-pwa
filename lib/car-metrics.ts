@@ -18,7 +18,7 @@ export type MaintenanceCategory =
   | "estetica"
   | "outros";
 
-export type CarPeriodOption = "6 meses" | "1 ano" | "Tudo";
+export type CarPeriodOption = "1 mês" | "6 meses" | "1 ano" | "Tudo";
 
 export type CarFuelEntry = {
   id?: number;
@@ -87,6 +87,18 @@ export type CarProfile = {
   year: string;
   tankCapacity: number | null;
   defaultFuel: FuelType;
+  boardKmPerLiter?: number | null;
+  boardUpdatedAt?: string | null;
+};
+
+export type CarMileageMetrics = {
+  kmPerDay: number | null;
+  kmInPeriod: number | null;
+  daysTracked: number;
+  readingsCount: number;
+  isEstimatedPeriodKm: boolean;
+  startOdometer: number | null;
+  endOdometer: number | null;
 };
 
 export type CarReminderSettings = {
@@ -238,6 +250,8 @@ export const DEFAULT_CAR_PROFILE: CarProfile = {
   year: "",
   tankCapacity: null,
   defaultFuel: "gasolina",
+  boardKmPerLiter: null,
+  boardUpdatedAt: null,
 };
 
 export const DEFAULT_CAR_REMINDER: CarReminderSettings = {
@@ -342,6 +356,16 @@ export function normalizeCarProfile(raw: unknown): CarProfile {
         ? obj.tankCapacity
         : null,
     defaultFuel: validFuel,
+    boardKmPerLiter:
+      typeof obj.boardKmPerLiter === "number" &&
+      Number.isFinite(obj.boardKmPerLiter) &&
+      obj.boardKmPerLiter > 0
+        ? Number(obj.boardKmPerLiter.toFixed(2))
+        : null,
+    boardUpdatedAt:
+      typeof obj.boardUpdatedAt === "string" && isValidIsoDate(obj.boardUpdatedAt)
+        ? obj.boardUpdatedAt
+        : null,
   };
 }
 
@@ -550,11 +574,168 @@ export function filterCarItemsByPeriod<T extends { date: string }>(
   referenceDate: string = getTodayIso(),
 ): T[] {
   if (period === "Tudo") return items;
-  const months = period === "6 meses" ? 6 : 12;
+  const months = period === "1 mês" ? 1 : period === "6 meses" ? 6 : 12;
   const cutoff = parseCivilDate(referenceDate);
   cutoff.setMonth(cutoff.getMonth() - months);
   const cutoffIso = formatIsoDate(cutoff);
   return items.filter((item) => item.date >= cutoffIso);
+}
+
+export function computeCarMileageMetrics(
+  fuels: CarFuelEntry[],
+  maintenances: CarMaintenanceEntry[],
+  period: CarPeriodOption,
+  referenceDate: string = getTodayIso(),
+): CarMileageMetrics {
+  const rawReadings: Array<{ date: string; odometer: number }> = [];
+
+  for (const f of sanitizeAndSortCarFuels(fuels)) {
+    if (f.odometer > 0) {
+      rawReadings.push({ date: f.date, odometer: f.odometer });
+    }
+  }
+  for (const m of sanitizeAndSortCarMaintenances(maintenances)) {
+    if (typeof m.odometer === "number" && m.odometer > 0) {
+      rawReadings.push({ date: m.date, odometer: m.odometer });
+    }
+  }
+
+  rawReadings.sort((a, b) => {
+    const dDiff = a.date.localeCompare(b.date);
+    if (dDiff !== 0) return dDiff;
+    return a.odometer - b.odometer;
+  });
+
+  if (rawReadings.length === 0) {
+    return {
+      kmPerDay: null,
+      kmInPeriod: null,
+      daysTracked: 0,
+      readingsCount: 0,
+      isEstimatedPeriodKm: false,
+      startOdometer: null,
+      endOdometer: null,
+    };
+  }
+
+  const periodReadings = filterCarItemsByPeriod(
+    rawReadings,
+    period,
+    referenceDate,
+  );
+
+  // Case 1: At least 2 odometer readings inside the selected period
+  if (periodReadings.length >= 2) {
+    const first = periodReadings[0];
+    const last = periodReadings[periodReadings.length - 1];
+    const kmDriven = Math.max(0, last.odometer - first.odometer);
+    const spanDays = daysBetween(first.date, last.date);
+    if (spanDays > 0 && kmDriven > 0) {
+      return {
+        kmPerDay: kmDriven / spanDays,
+        kmInPeriod: kmDriven,
+        daysTracked: spanDays,
+        readingsCount: periodReadings.length,
+        isEstimatedPeriodKm: false,
+        startOdometer: first.odometer,
+        endOdometer: last.odometer,
+      };
+    }
+    // Same-day readings inside period: check if an earlier reading exists for daily pace
+    const beforePeriod = rawReadings.filter((r) => r.date < first.date);
+    if (beforePeriod.length > 0) {
+      const prev = beforePeriod[beforePeriod.length - 1];
+      const overallKm = Math.max(0, last.odometer - prev.odometer);
+      const overallDays = daysBetween(prev.date, last.date);
+      return {
+        kmPerDay: overallDays > 0 && overallKm > 0 ? overallKm / overallDays : null,
+        kmInPeriod: kmDriven,
+        daysTracked: spanDays,
+        readingsCount: periodReadings.length,
+        isEstimatedPeriodKm: false,
+        startOdometer: first.odometer,
+        endOdometer: last.odometer,
+      };
+    }
+    return {
+      kmPerDay: null,
+      kmInPeriod: kmDriven,
+      daysTracked: spanDays,
+      readingsCount: periodReadings.length,
+      isEstimatedPeriodKm: false,
+      startOdometer: first.odometer,
+      endOdometer: last.odometer,
+    };
+  }
+
+  // Case 2: Only 1 reading inside the period, but we have earlier readings -> compute daily pace & estimate period km
+  if (periodReadings.length === 1 && rawReadings.length >= 2) {
+    const last = periodReadings[0];
+    const beforePeriod = rawReadings.filter((r) => r.date < last.date);
+    if (beforePeriod.length > 0) {
+      const prev = beforePeriod[beforePeriod.length - 1];
+      const totalDeltaKm = Math.max(0, last.odometer - prev.odometer);
+      const totalDeltaDays = daysBetween(prev.date, last.date);
+      if (totalDeltaDays > 0 && totalDeltaKm > 0) {
+        const kmPerDay = totalDeltaKm / totalDeltaDays;
+        if (period === "Tudo") {
+          return {
+            kmPerDay,
+            kmInPeriod: totalDeltaKm,
+            daysTracked: totalDeltaDays,
+            readingsCount: rawReadings.length,
+            isEstimatedPeriodKm: false,
+            startOdometer: prev.odometer,
+            endOdometer: last.odometer,
+          };
+        }
+        const months = period === "1 mês" ? 1 : period === "6 meses" ? 6 : 12;
+        const cutoff = parseCivilDate(referenceDate);
+        cutoff.setMonth(cutoff.getMonth() - months);
+        const cutoffIso = formatIsoDate(cutoff);
+        const daysInsidePeriod = Math.max(
+          1,
+          Math.min(totalDeltaDays, daysBetween(cutoffIso, last.date)),
+        );
+        return {
+          kmPerDay,
+          kmInPeriod: Math.round(kmPerDay * daysInsidePeriod),
+          daysTracked: totalDeltaDays,
+          readingsCount: rawReadings.length,
+          isEstimatedPeriodKm: true,
+          startOdometer: prev.odometer,
+          endOdometer: last.odometer,
+        };
+      }
+    }
+  }
+
+  // Case 3: No readings inside period, but >= 2 readings overall -> show overall km/day, 0 km in period
+  if (periodReadings.length === 0 && rawReadings.length >= 2) {
+    const first = rawReadings[0];
+    const last = rawReadings[rawReadings.length - 1];
+    const kmDriven = Math.max(0, last.odometer - first.odometer);
+    const spanDays = daysBetween(first.date, last.date);
+    return {
+      kmPerDay: spanDays > 0 && kmDriven > 0 ? kmDriven / spanDays : null,
+      kmInPeriod: 0,
+      daysTracked: spanDays,
+      readingsCount: 0,
+      isEstimatedPeriodKm: false,
+      startOdometer: first.odometer,
+      endOdometer: last.odometer,
+    };
+  }
+
+  return {
+    kmPerDay: null,
+    kmInPeriod: null,
+    daysTracked: 0,
+    readingsCount: rawReadings.length,
+    isEstimatedPeriodKm: false,
+    startOdometer: rawReadings[0].odometer,
+    endOdometer: rawReadings[rawReadings.length - 1].odometer,
+  };
 }
 
 /**

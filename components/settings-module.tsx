@@ -12,20 +12,17 @@ import {
   evaluateEnergyReminder, type EnergyBill, type EnergyProfile, type EnergyReminderSettings,
 } from "@/lib/energy-metrics";
 import {
-  computeCurrentOdometer, DEFAULT_CAR_PROFILE, DEFAULT_CAR_REMINDER,
-  evaluateCarMaintenanceReminders, type CarFuelEntry, type CarMaintenanceEntry,
-  type CarReminderSettings,
+  DEFAULT_CAR_PROFILE, DEFAULT_CAR_REMINDER, sanitizeAndSortCarFuels,
+  type CarFuelEntry, type CarMaintenanceEntry, type CarProfile,
 } from "@/lib/car-metrics";
 import { db, type AppCategory, type Theme } from "@/lib/storage";
-import { brDate, iosConfirm } from "@/lib/format";
+import { brDate, brl, fmtDecimal, iosConfirm } from "@/lib/format";
 
 type Entry = GasEntry;
 const today = () => getTodayIso();
 const REMINDER_LEAD_OPTIONS = ["3", "5", "7", "10", "15"];
 const WATER_REMINDER_LEAD_OPTIONS = ["1", "2", "3", "5", "7"];
 const ENERGY_REMINDER_LEAD_OPTIONS = ["1", "3", "5", "7", "10"];
-const CAR_REMINDER_DAY_OPTIONS = ["7", "15", "30", "60"];
-const CAR_REMINDER_KM_OPTIONS = ["300", "500", "1000", "2000"];
 
 export function Settings({
   category,
@@ -36,8 +33,8 @@ export function Settings({
   energyReminder,
   carFuels,
   carMaintenances,
-  carReminder,
-  setCarReminder,
+  carProfile,
+  setCarProfile,
   condoCount,
   subscriptionCount,
   healthCount,
@@ -66,8 +63,8 @@ export function Settings({
   energyReminder: EnergyReminderSettings;
   carFuels: CarFuelEntry[];
   carMaintenances: CarMaintenanceEntry[];
-  carReminder: CarReminderSettings;
-  setCarReminder: (r: CarReminderSettings) => Promise<void>;
+  carProfile: CarProfile;
+  setCarProfile: (p: CarProfile) => Promise<void>;
   condoCount: number;
   subscriptionCount: number;
   healthCount: number;
@@ -95,6 +92,11 @@ export function Settings({
   const isRecurringModule = category === "condo" || category === "subscriptions" || category === "health";
   const supplyCategory: SupplyCategory = isWater ? "water" : "gas";
   const [reportPeriod, setReportPeriod] = useState<PeriodOption>("1 ano");
+  const [boardKmInput, setBoardKmInput] = useState<string>(
+    carProfile.boardKmPerLiter
+      ? fmtDecimal(carProfile.boardKmPerLiter, 1)
+      : "",
+  );
   const [notifPerm, setNotifPerm] = useState<string>(() =>
     typeof window !== "undefined" && "Notification" in window
       ? Notification.permission
@@ -115,35 +117,57 @@ export function Settings({
       evaluateEnergyReminder(energyBills, energyProfile, energyReminder, today()),
     [energyBills, energyProfile, energyReminder],
   );
-  const carOdo = useMemo(
-    () => computeCurrentOdometer(carFuels, carMaintenances),
-    [carFuels, carMaintenances],
-  );
-  const carEval = useMemo(
-    () =>
-      evaluateCarMaintenanceReminders(
-        carMaintenances,
-        carOdo,
-        carReminder,
-        today(),
-      ),
-    [carMaintenances, carOdo, carReminder],
-  );
+  const lastFuelPrice = useMemo(() => {
+    const sorted = sanitizeAndSortCarFuels(carFuels);
+    return sorted.length > 0 ? sorted[sorted.length - 1].pricePerLiter : null;
+  }, [carFuels]);
+
+  const parsedBoardKm = Number(boardKmInput.replace(",", "."));
+  const previewBoardCostPerKm =
+    Number.isFinite(parsedBoardKm) &&
+    parsedBoardKm > 0 &&
+    lastFuelPrice !== null &&
+    lastFuelPrice > 0
+      ? lastFuelPrice / parsedBoardKm
+      : null;
+
+  const saveBoardComputer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = boardKmInput.trim();
+    if (!cleaned) {
+      await setCarProfile({
+        ...carProfile,
+        boardKmPerLiter: null,
+        boardUpdatedAt: null,
+      });
+      notify("Consumo do computador de bordo removido.");
+      return;
+    }
+    const val = Number(cleaned.replace(",", "."));
+    if (!Number.isFinite(val) || val <= 0 || val > 100) {
+      notify("Informe um consumo válido em km/L (ex.: 11,5).", true);
+      return;
+    }
+    const rounded = Number(val.toFixed(2));
+    await setCarProfile({
+      ...carProfile,
+      boardKmPerLiter: rounded,
+      boardUpdatedAt: today(),
+    });
+    setBoardKmInput(fmtDecimal(rounded, 1));
+    notify(`Computador de bordo atualizado (${fmtDecimal(rounded, 1)} km/L).`);
+  };
 
   const nextEstimatedDate = isEnergy
     ? energyNextDue
-    : isCar
-      ? carEval.nextAlertDate
-      : isWater
-        ? (waterMetrics.nextSwapEstimatedDate ?? forecast.nextEstimatedDate)
-        : forecast.nextEstimatedDate;
+    : isWater
+      ? (waterMetrics.nextSwapEstimatedDate ?? forecast.nextEstimatedDate)
+      : forecast.nextEstimatedDate;
   const activeReminderDate = isEnergy
     ? energyEval.reminderDate
-    : isCar
-      ? carEval.nextAlertDate
-      : isWater
-        ? (waterReminderEval.reminderDate ?? gasReminderEval.reminderDate)
-        : gasReminderEval.reminderDate;
+    : isWater
+      ? (waterReminderEval.reminderDate ?? gasReminderEval.reminderDate)
+      : gasReminderEval.reminderDate;
 
   const gasCount = useMemo(
     () => filterEntriesByCategory(allEntries, "gas").length,
@@ -233,91 +257,79 @@ export function Settings({
 
       {isRecurringModule ? null : isCar ? (
         <>
-          <h2 className="section-title">LEMBRETES DE MANUTENÇÃO (AUTOMÓVEL)</h2>
-          <article className="panel reminder-settings">
-            <div className="setting">
+          <h2 className="section-title">COMPUTADOR DE BORDO (AUTOMÓVEL)</h2>
+          <form
+            className="panel reminder-settings car-board-settings"
+            onSubmit={saveBoardComputer}
+          >
+            <div className="setting car-board-row">
               <div>
-                <strong>Alertas de revisão e vencimentos</strong>
-                <span>Avisa por data ou quilometragem antes da próxima manutenção</span>
+                <strong>Consumo médio no painel (km/L)</strong>
+                <span>
+                  Usado no painel do veículo para exibir consumo médio e custo
+                  estimado por km
+                </span>
               </div>
-              <Chips
-                values={["on", "off"]}
-                value={carReminder.enabled ? "on" : "off"}
-                onChange={(v) =>
-                  setCarReminder({ ...carReminder, enabled: v === "on" })
-                }
-                labels={{ on: "Ativado", off: "Desativado" }}
-              />
+              <div className="car-board-input-group">
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  aria-label="Consumo médio do computador de bordo em km/L"
+                  placeholder="Ex.: 11,5"
+                  value={boardKmInput}
+                  onChange={(e) =>
+                    setBoardKmInput(e.target.value.replace(/[^0-9,.]/g, ""))
+                  }
+                />
+                <span className="car-board-unit">km/L</span>
+              </div>
             </div>
 
-            {carReminder.enabled && (
-              <>
-                <div className="setting">
-                  <div>
-                    <strong>Antecedência por data</strong>
-                    <span>Dias antes da próxima data cadastrada</span>
-                  </div>
-                  <Chips
-                    values={CAR_REMINDER_DAY_OPTIONS}
-                    value={String(carReminder.leadDays)}
-                    onChange={(v) =>
-                      setCarReminder({ ...carReminder, leadDays: Number(v) })
-                    }
-                    labels={{ "7": "7d", "15": "15d", "30": "30d", "60": "60d" }}
-                  />
-                </div>
-
-                <div className="setting">
-                  <div>
-                    <strong>Antecedência por quilometragem</strong>
-                    <span>Quilômetros antes da meta de revisão</span>
-                  </div>
-                  <Chips
-                    variant="grid"
-                    values={CAR_REMINDER_KM_OPTIONS}
-                    value={String(carReminder.leadKm)}
-                    onChange={(v) =>
-                      setCarReminder({ ...carReminder, leadKm: Number(v) })
-                    }
-                    labels={{
-                      "300": "300 km",
-                      "500": "500 km",
-                      "1000": "1.000 km",
-                      "2000": "2.000 km",
-                    }}
-                  />
-                </div>
-
-                <div className="reminder-platform-box">
-                  <div className="reminder-platform-actions">
-                    <button
-                      type="button"
-                      className="secondary-btn"
-                      disabled={!nextEstimatedDate}
-                      onClick={onDownloadCalendar}
-                    >
-                      Adicionar ao calendário (.ics)
-                    </button>
-                    {notifPerm !== "unsupported" && notifPerm !== "granted" && (
-                      <button
-                        type="button"
-                        className="secondary-btn"
-                        onClick={requestNotifications}
-                      >
-                        Autorizar notificação do navegador
-                      </button>
-                    )}
-                  </div>
+            <div className="car-board-footer">
+              <div className="car-board-meta">
+                {previewBoardCostPerKm !== null ? (
                   <small>
-                    {nextEstimatedDate
-                      ? `Próxima data agendada de manutenção: ${brDate(nextEstimatedDate)}. `
-                      : "Informe a próxima data ou km ao cadastrar uma manutenção para ativar alertas automáticos. "}
-                    Adicione ao calendário (.ics) para receber alertas mesmo com o app fechado.
+                    Custo estimado por km:{" "}
+                    <b>{brl(previewBoardCostPerKm)}/km</b> (com último
+                    abastecimento de {brl(lastFuelPrice!)}/L)
                   </small>
-                </div>
-              </>
-            )}
-          </article>
+                ) : (
+                  <small>
+                    Informe o consumo exibido no painel do carro (ex.: 11,5
+                    km/L). Quando houver 2 tanques cheios, o app também mostra o
+                    consumo medido na bomba.
+                  </small>
+                )}
+                {carProfile.boardUpdatedAt && (
+                  <small>
+                    Última atualização em {brDate(carProfile.boardUpdatedAt)}.
+                  </small>
+                )}
+              </div>
+              <div className="car-board-actions">
+                {carProfile.boardKmPerLiter ? (
+                  <button
+                    type="button"
+                    className="secondary-btn"
+                    onClick={async () => {
+                      setBoardKmInput("");
+                      await setCarProfile({
+                        ...carProfile,
+                        boardKmPerLiter: null,
+                        boardUpdatedAt: null,
+                      });
+                      notify("Consumo do computador de bordo removido.");
+                    }}
+                  >
+                    Limpar
+                  </button>
+                ) : null}
+                <button type="submit" className="primary car-board-save-btn">
+                  Salvar
+                </button>
+              </div>
+            </div>
+          </form>
         </>
       ) : (
         <>

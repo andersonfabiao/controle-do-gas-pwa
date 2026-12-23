@@ -190,6 +190,10 @@ test("supports Car Insurance UI and defaults all non-overview period filters to 
   assert.match(carMod, /SEGURO DO VEÍCULO/);
   assert.match(carMod, /\+ Seguro/);
   assert.match(carMod, /CarInsuranceForm/);
+  assert.match(carMod, /Km rodados \/ dia/);
+  assert.match(carMod, /computador de bordo/);
+  assert.match(settingsMod, /COMPUTADOR DE BORDO \(AUTOMÓVEL\)/);
+  assert.doesNotMatch(settingsMod, /LEMBRETES DE MANUTENÇÃO \(AUTOMÓVEL\)/);
 
   for (const src of [page, carMod, energyMod, condoMod, fixedMod, healthMod, overviewMod, settingsMod]) {
     assert.doesNotMatch(src, /useState<PeriodOption>\("6 meses"\)/);

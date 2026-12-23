@@ -655,6 +655,7 @@ export function TrendLineChart({
   gradientId,
   emptyText,
   headerExtra,
+  averageValue,
 }: {
   title: string;
   subtitle: string;
@@ -663,6 +664,7 @@ export function TrendLineChart({
   gradientId: string;
   emptyText?: string;
   headerExtra?: React.ReactNode;
+  averageValue?: number | null;
 }) {
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
 
@@ -686,7 +688,10 @@ export function TrendLineChart({
   const values = points.map((p) => p.value);
   const minVal = Math.min(...values);
   const maxVal = Math.max(...values);
-  const avgVal = values.reduce((s, v) => s + v, 0) / values.length;
+  const avgVal =
+    averageValue !== undefined && averageValue !== null
+      ? averageValue
+      : values.reduce((s, v) => s + v, 0) / values.length;
 
   const safeSelected =
     selectedIndex !== null && selectedIndex < points.length

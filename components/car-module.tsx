@@ -404,7 +404,7 @@ export function CarDashboard({
                     : "Registre abastecimentos ou manutenções para atualizar"}
                 </p>
               </div>
-              <div className="car-hero-badge" aria-hidden="true">
+              <div className="car-hero-badge">
                 <CarActionIcon kind="car" />
                 <span>{profile.plate || "Veículo"}</span>
               </div>
@@ -811,6 +811,11 @@ export function CarDashboard({
                   : `${period} · Toque nos pontos para detalhes`
               }
               points={chartPoints}
+              averageValue={
+                chartPoints.length > 0
+                  ? chartPoints.reduce((sum, point) => sum + point.value, 0) / chartPoints.length
+                  : null
+              }
               formatValue={(v) =>
                 chartMode === "kml"
                   ? `${fmtDecimal(v, 1)} km/L`

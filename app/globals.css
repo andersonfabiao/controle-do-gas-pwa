@@ -6460,3 +6460,280 @@ label.setting-button {
     text-align: left;
   }
 }
+
+/* Car Dashboard Refined Hero, Insurance Progress & Interactive Categories */
+.car-dashboard {
+  padding-bottom: 20px;
+}
+.car-hero-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.car-hero-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  background: var(--chips-bg);
+  border: 1px solid var(--glass-stroke);
+  color: var(--label-2);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.car-hero-metrics {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--divider);
+}
+.car-hero-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.car-hero-metric-right {
+  align-items: flex-end;
+  text-align: right;
+}
+.car-hero-metric span {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--label-2);
+}
+.car-hero-metric b {
+  font-family: "IBM Plex Mono", "Courier New", monospace;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  color: var(--label);
+}
+.car-hero-action-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--divider);
+}
+.car-hero-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 46px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-stroke);
+  background: var(--chips-bg);
+  color: var(--label);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease, transform 120ms ease;
+}
+.car-hero-action-btn:hover {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--glass-stroke));
+  background: color-mix(in srgb, var(--accent) 12%, var(--chips-bg));
+}
+.car-hero-action-btn:active {
+  transform: scale(0.98);
+}
+.car-hero-action-primary {
+  background: color-mix(in srgb, var(--accent) 18%, var(--chips-bg));
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--glass-stroke));
+  color: var(--accent);
+}
+.car-hero-action-primary:hover {
+  background: color-mix(in srgb, var(--accent) 26%, var(--chips-bg));
+}
+
+.car-delta-up {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--danger);
+}
+.car-delta-down {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--good);
+}
+
+.car-insurance-progress {
+  display: grid;
+  gap: 6px;
+}
+.car-insurance-progress-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.car-insurance-progress-head span {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--label-2);
+}
+.car-insurance-progress-head small {
+  font-size: 11.5px;
+  color: var(--label-2);
+  font-variant-numeric: tabular-nums;
+}
+.car-insurance-bar-active {
+  background: var(--good) !important;
+}
+.car-insurance-bar-soon {
+  background: var(--amber) !important;
+}
+.car-insurance-bar-expired {
+  background: var(--danger) !important;
+}
+
+.car-insurance-history {
+  display: grid;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--divider);
+}
+.car-insurance-history-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--label-2);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.car-insurance-history-toggle:hover {
+  color: var(--label);
+}
+.car-insurance-history-list {
+  display: grid;
+  gap: 6px;
+}
+.car-insurance-history-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--chips-bg);
+  border: 1px solid var(--divider);
+}
+.car-insurance-history-item > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.car-insurance-history-item strong {
+  font-size: 13px;
+  color: var(--label);
+}
+.car-insurance-history-item small {
+  font-size: 11.5px;
+  color: var(--label-2);
+}
+.car-insurance-history-item b {
+  font-family: "IBM Plex Mono", "Courier New", monospace;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--label);
+  white-space: nowrap;
+}
+
+.car-cat-group {
+  gap: 0;
+}
+.car-cat-btn {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 4px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+.car-cat-btn:hover {
+  background: var(--chips-bg);
+}
+.car-cat-label {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.car-cat-chev {
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--label-2);
+}
+.car-cat-entries {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--chips-bg);
+  border: 1px solid var(--divider);
+}
+.car-cat-entry-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg-elevated);
+}
+.car-cat-entry-row > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.car-cat-entry-row strong {
+  font-size: 13px;
+  color: var(--label);
+}
+.car-cat-entry-row small {
+  font-size: 11.5px;
+  color: var(--label-2);
+}
+.car-cat-entry-row b {
+  font-family: "IBM Plex Mono", "Courier New", monospace;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--label);
+  white-space: nowrap;
+}
+
+@media (max-width: 700px) {
+  .car-finance-grid .car-kpi-total {
+    grid-column: 1 / -1;
+  }
+  .car-hero-action-btn {
+    flex-direction: column;
+    gap: 5px;
+    padding: 10px 6px;
+    min-height: 58px;
+    font-size: 12px;
+  }
+}

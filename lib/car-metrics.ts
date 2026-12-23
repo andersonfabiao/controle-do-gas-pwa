@@ -78,7 +78,17 @@ export type CarInsuranceSummary = {
   count: number;
   status: "none" | "active" | "soon" | "expired" | "no_renewal";
   daysRemaining: number | null;
+  totalDays: number | null;
+  progressPercent: number | null;
   monthlyEquivalent: number | null;
+  history: CarMaintenanceEntry[];
+};
+
+export type CarPeriodComparison = {
+  previousTotal: number;
+  delta: number;
+  percent: number | null;
+  previousByCategory: Partial<Record<MaintenanceCategory, number>>;
 };
 
 export type CarProfile = {
@@ -1078,6 +1088,71 @@ export function computeCarMaintenanceMetrics(
   };
 }
 
+export function computeLastCarUpdateDate(
+  fuels: CarFuelEntry[],
+  maintenances: CarMaintenanceEntry[],
+  boardUpdatedAt?: string | null,
+): string | null {
+  let latest: string | null = null;
+  const consider = (d?: string | null) => {
+    if (d && isValidIsoDate(d) && (!latest || d > latest)) {
+      latest = d;
+    }
+  };
+  for (const f of fuels) consider(f.date);
+  for (const m of maintenances) consider(m.date);
+  consider(boardUpdatedAt);
+  return latest;
+}
+
+export function computeCarPeriodComparison(
+  fuels: CarFuelEntry[],
+  maintenances: CarMaintenanceEntry[],
+  period: CarPeriodOption,
+  currentTotal: number,
+  referenceDate: string = getTodayIso(),
+): CarPeriodComparison | null {
+  if (period === "Tudo") return null;
+  const months = period === "1 mês" ? 1 : period === "6 meses" ? 6 : 12;
+  const currentCutoff = parseCivilDate(referenceDate);
+  currentCutoff.setMonth(currentCutoff.getMonth() - months);
+  const currentCutoffIso = formatIsoDate(currentCutoff);
+
+  const prevCutoff = parseCivilDate(currentCutoffIso);
+  prevCutoff.setMonth(prevCutoff.getMonth() - months);
+  const prevCutoffIso = formatIsoDate(prevCutoff);
+
+  const prevFuels = sanitizeAndSortCarFuels(fuels).filter(
+    (f) => f.date >= prevCutoffIso && f.date < currentCutoffIso,
+  );
+  const prevMaints = sanitizeAndSortCarMaintenances(maintenances).filter(
+    (m) => m.date >= prevCutoffIso && m.date < currentCutoffIso,
+  );
+
+  const prevFuelTotal = prevFuels.reduce((s, f) => s + f.totalPrice, 0);
+  const prevMaintTotal = prevMaints.reduce((s, m) => s + m.cost, 0);
+  const previousTotal = prevFuelTotal + prevMaintTotal;
+
+  const previousByCategory: Partial<Record<MaintenanceCategory, number>> = {};
+  for (const m of prevMaints) {
+    previousByCategory[m.category] =
+      (previousByCategory[m.category] ?? 0) + m.cost;
+  }
+
+  if (previousTotal <= 0 && Object.keys(previousByCategory).length === 0) {
+    return null;
+  }
+
+  const delta = currentTotal - previousTotal;
+  const percent = previousTotal > 0 ? (delta / previousTotal) * 100 : null;
+  return {
+    previousTotal,
+    delta,
+    percent,
+    previousByCategory,
+  };
+}
+
 export function computeCarInsuranceSummary(
   items: CarMaintenanceEntry[],
   referenceDate: string = getTodayIso(),
@@ -1091,10 +1166,14 @@ export function computeCarInsuranceSummary(
       count: 0,
       status: "none",
       daysRemaining: null,
+      totalDays: null,
+      progressPercent: null,
       monthlyEquivalent: null,
+      history: [],
     };
   }
   const latest = insurances[insurances.length - 1];
+  const history = insurances.slice(0, -1).reverse();
   const monthlyEquivalent =
     latest.cost > 0 ? Math.round((latest.cost / 12) * 100) / 100 : 0;
 
@@ -1104,11 +1183,20 @@ export function computeCarInsuranceSummary(
       count: insurances.length,
       status: "no_renewal",
       daysRemaining: null,
+      totalDays: null,
+      progressPercent: null,
       monthlyEquivalent,
+      history,
     };
   }
 
   const daysRemaining = daysBetween(referenceDate, latest.nextDueDate);
+  const totalDays = Math.max(1, daysBetween(latest.date, latest.nextDueDate));
+  const elapsedDays = daysBetween(latest.date, referenceDate);
+  const progressPercent = Math.max(
+    0,
+    Math.min(100, Math.round((elapsedDays / totalDays) * 100)),
+  );
   const status =
     daysRemaining < 0
       ? "expired"
@@ -1121,7 +1209,10 @@ export function computeCarInsuranceSummary(
     count: insurances.length,
     status,
     daysRemaining,
+    totalDays,
+    progressPercent,
     monthlyEquivalent,
+    history,
   };
 }
 

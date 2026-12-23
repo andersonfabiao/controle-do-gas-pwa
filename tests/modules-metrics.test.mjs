@@ -22,9 +22,11 @@ import {
   computeCarInsuranceSummary,
   computeCarMaintenanceMetrics,
   computeCarMileageMetrics,
+  computeCarPeriodComparison,
   computeCurrentOdometer,
   computeFuelConsumptionSegments,
   computeFuelPricing,
+  computeLastCarUpdateDate,
   DEFAULT_CAR_PROFILE,
   evaluateCarMaintenanceReminders,
   normalizeCarProfile,
@@ -1232,7 +1234,7 @@ test("car: computes insurance policy summary, renewal status, monthly equivalent
     },
   ];
 
-  // 19 days before renewal -> soon
+  // 19 days before renewal -> soon, with progressPercent and 1 previous policy in history
   const soon = computeCarInsuranceSummary(entries, "2026-12-22");
   assert.equal(soon.count, 2);
   assert.equal(soon.status, "soon");
@@ -1241,15 +1243,36 @@ test("car: computes insurance policy summary, renewal status, monthly equivalent
   assert.equal(soon.latest?.provider, "Porto Seguro");
   assert.equal(soon.latest?.policyNumber, "0531.2026.9876");
   assert.equal(soon.latest?.deductible, 1800);
+  assert.equal(soon.history.length, 1);
+  assert.equal(soon.history[0].provider, "Azul Seguros");
+  assert.ok(soon.progressPercent !== null && soon.progressPercent >= 90 && soon.progressPercent <= 99);
 
   // Farther out -> active
   const active = computeCarInsuranceSummary(entries, "2026-06-01");
   assert.equal(active.status, "active");
 
-  // Past renewal -> expired
+  // Past renewal -> expired (progress clamped at 100%)
   const expired = computeCarInsuranceSummary(entries, "2027-01-15");
   assert.equal(expired.status, "expired");
   assert.equal(expired.daysRemaining, -5);
+  assert.equal(expired.progressPercent, 100);
+
+  // Last update date & period comparison
+  assert.equal(
+    computeLastCarUpdateDate([], entries, "2026-12-23"),
+    "2026-12-23",
+  );
+  const comp = computeCarPeriodComparison(
+    [],
+    entries,
+    "1 ano",
+    2400,
+    "2026-12-23",
+  );
+  assert.ok(comp);
+  assert.equal(comp.previousTotal, 2160);
+  assert.equal(comp.delta, 240);
+  assert.equal(comp.previousByCategory.seguro, 2160);
 });
 
 test("car: normalizes onboard computer km/L and computes daily & period mileage across 1 mês, 6 meses, 1 ano", () => {

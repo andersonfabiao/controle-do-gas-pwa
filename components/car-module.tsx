@@ -6,8 +6,10 @@ import {
   computeCarInsuranceSummary,
   computeCarMaintenanceMetrics,
   computeCarMileageMetrics,
+  computeCarPeriodComparison,
   computeCurrentOdometer,
   computeFuelPricing,
+  computeLastCarUpdateDate,
   evaluateCarMaintenanceReminders,
   filterCarItemsByPeriod,
   FUEL_TYPE_LABELS,
@@ -89,6 +91,57 @@ function addMonthsIso(iso: string, months: number): string {
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
 }
 
+function CarActionIcon({
+  kind,
+}: {
+  kind: "fuel" | "maintenance" | "insurance" | "car";
+}) {
+  const common = {
+    viewBox: "0 0 24 24",
+    width: 18,
+    height: 18,
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.9,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    "aria-hidden": true,
+  };
+  if (kind === "fuel") {
+    return (
+      <svg {...common}>
+        <path d="M3 22V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v17" />
+        <path d="M14 10h2a2 2 0 0 1 2 2v5a2 2 0 0 0 4 0v-7l-3-3" />
+        <path d="M6 7h5v4H6z" />
+        <path d="M2 22h13" />
+      </svg>
+    );
+  }
+  if (kind === "maintenance") {
+    return (
+      <svg {...common}>
+        <path d="M14.7 6.3a4 4 0 0 0-5.4 5.4l-5.6 5.6a2 2 0 1 0 2.8 2.8l5.6-5.6a4 4 0 0 0 5.4-5.4l-2.3 2.3-2.8-2.8 2.3-2.3Z" />
+      </svg>
+    );
+  }
+  if (kind === "insurance") {
+    return (
+      <svg {...common}>
+        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
+        <path d="m9 12 2 2 4-4" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...common}>
+      <path d="M5 12 6.8 7.5A2 2 0 0 1 8.65 6.2h6.7a2 2 0 0 1 1.85 1.3L19 12" />
+      <rect x="3" y="12" width="18" height="5.5" rx="2" />
+      <circle cx="7.5" cy="17.5" r="1.5" />
+      <circle cx="16.5" cy="17.5" r="1.5" />
+    </svg>
+  );
+}
+
 export function CarDashboard({
   fuels,
   maintenances,
@@ -105,12 +158,19 @@ export function CarDashboard({
   onDownloadCalendar: () => void;
 }) {
   const [period, setPeriod] = useState<CarPeriodOption>("1 ano");
-  const [chartMode, setChartMode] = useState<"kml" | "price">("kml");
+  const [chartMode, setChartMode] = useState<"kml" | "price" | "costkm">("kml");
+  const [expandedCategory, setExpandedCategory] =
+    useState<MaintenanceCategory | null>(null);
+  const [showInsuranceHistory, setShowInsuranceHistory] = useState(false);
 
   const todayIso = getTodayIso();
   const currentOdometer = useMemo(
     () => computeCurrentOdometer(fuels, maintenances),
     [fuels, maintenances],
+  );
+  const lastUpdateDate = useMemo(
+    () => computeLastCarUpdateDate(fuels, maintenances, profile.boardUpdatedAt),
+    [fuels, maintenances, profile.boardUpdatedAt],
   );
   const fuelMetrics = useMemo(
     () => computeCarFuelMetrics(fuels, period, todayIso),
@@ -178,12 +238,32 @@ export function CarDashboard({
   );
 
   const totalCarSpent = fuelMetrics.totalSpent + maintMetrics.totalSpent;
+  const periodComparison = useMemo(
+    () =>
+      computeCarPeriodComparison(
+        fuels,
+        maintenances,
+        period,
+        totalCarSpent,
+        todayIso,
+      ),
+    [fuels, maintenances, period, totalCarSpent, todayIso],
+  );
   const hasAnyData = fuels.length > 0 || maintenances.length > 0;
 
   const filteredFuels = useMemo(
     () =>
       filterCarItemsByPeriod(sanitizeAndSortCarFuels(fuels), period, todayIso),
     [fuels, period, todayIso],
+  );
+  const filteredMaintenances = useMemo(
+    () =>
+      filterCarItemsByPeriod(
+        sanitizeAndSortCarMaintenances(maintenances),
+        period,
+        todayIso,
+      ),
+    [maintenances, period, todayIso],
   );
 
   const chartPoints = useMemo(() => {
@@ -195,6 +275,14 @@ export function CarDashboard({
         sublabel: `${seg.kmDriven} km · ${FUEL_TYPE_LABELS[seg.fuelType]}`,
       }));
     }
+    if (chartMode === "costkm") {
+      return fuelMetrics.segments.map((seg, i) => ({
+        key: `${seg.entryId ?? seg.date}-ckm-${i}`,
+        label: shortBrDate(seg.date),
+        value: seg.costPerKm,
+        sublabel: `${seg.kmDriven} km · ${brl(seg.totalCost)}`,
+      }));
+    }
     return filteredFuels.map((f, i) => ({
       key: `${f.id ?? f.date}-${i}`,
       label: shortBrDate(f.date),
@@ -202,6 +290,23 @@ export function CarDashboard({
       sublabel: `${FUEL_TYPE_LABELS[f.fuelType]}${f.station ? ` · ${f.station}` : ""}`,
     }));
   }, [chartMode, fuelMetrics.segments, filteredFuels]);
+
+  const lastVsAvgHint = useMemo(() => {
+    if (chartPoints.length < 2) return null;
+    const avg =
+      chartPoints.reduce((s, p) => s + p.value, 0) / chartPoints.length;
+    const last = chartPoints[chartPoints.length - 1].value;
+    if (!(avg > 0)) return null;
+    const pct = ((last - avg) / avg) * 100;
+    const dir = pct >= 0 ? "acima" : "abaixo";
+    const formattedLast =
+      chartMode === "kml"
+        ? `${fmtDecimal(last, 1)} km/L`
+        : chartMode === "costkm"
+          ? `${brl(last)}/km`
+          : `${brl(last)}/L`;
+    return `Último: ${formattedLast} (${pct >= 0 ? "+" : ""}${fmtDecimal(pct, 1)}% ${dir} da média)`;
+  }, [chartPoints, chartMode]);
 
   return (
     <section className="dashboard car-dashboard">
@@ -280,61 +385,109 @@ export function CarDashboard({
       ) : (
         <>
           <article className="panel car-hero-card">
-            <div className="car-hero-top">
+            <div className="car-hero-header">
               <div>
                 <span className="eyebrow">PAINEL DO VEÍCULO</span>
                 <strong className="car-hero-odo">
-                  {currentOdometer !== null
-                    ? <CountUpValue value={currentOdometer} format={(n) => `${fmtInt(n)} km`} />
-                    : "Odômetro não informado"}
+                  {currentOdometer !== null ? (
+                    <CountUpValue
+                      value={currentOdometer}
+                      format={(n) => `${fmtInt(n)} km`}
+                    />
+                  ) : (
+                    "Odômetro não informado"
+                  )}
                 </strong>
                 <p className="car-hero-sub">
-                  {effectiveKmPerLiter !== null
-                    ? `Média ${fmtDecimal(effectiveKmPerLiter, 1)} km/L${usingBoardConsumption ? " (bordo)" : ""}`
-                    : "Informe o km/L em Ajustes ou registre 2 tanques cheios"}
-                  {effectiveCostPerKm !== null
-                    ? ` · ${brl(effectiveCostPerKm)}/km`
-                    : ""}
+                  {lastUpdateDate
+                    ? `Atualizado em ${brDate(lastUpdateDate)}`
+                    : "Registre abastecimentos ou manutenções para atualizar"}
                 </p>
               </div>
-              <div className="car-hero-actions">
-                <button
-                  type="button"
-                  className="primary car-quick-btn"
-                  onClick={() => onStartAdd("fuel")}
-                >
-                  + Abastecer
-                </button>
-                <button
-                  type="button"
-                  className="secondary-btn car-quick-btn"
-                  onClick={() => onStartAdd("maintenance")}
-                >
-                  + Manutenção
-                </button>
-                <button
-                  type="button"
-                  className="secondary-btn car-quick-btn"
-                  onClick={() => onStartAdd("insurance")}
-                >
-                  + Seguro
-                </button>
+              <div className="car-hero-badge" aria-hidden="true">
+                <CarActionIcon kind="car" />
+                <span>{profile.plate || "Veículo"}</span>
               </div>
+            </div>
+
+            <div className="car-hero-metrics">
+              <div className="car-hero-metric">
+                <span>
+                  Consumo médio{usingBoardConsumption ? " (bordo)" : ""}
+                </span>
+                <b>
+                  {effectiveKmPerLiter !== null
+                    ? `${fmtDecimal(effectiveKmPerLiter, 1)} km/L`
+                    : "—"}
+                </b>
+              </div>
+              <div className="car-hero-metric car-hero-metric-right">
+                <span>Custo por km</span>
+                <b>
+                  {effectiveCostPerKm !== null
+                    ? brl(effectiveCostPerKm)
+                    : "—"}
+                </b>
+              </div>
+            </div>
+
+            <div className="car-hero-action-bar">
+              <button
+                type="button"
+                className="car-hero-action-btn car-hero-action-primary"
+                onClick={() => onStartAdd("fuel")}
+              >
+                <CarActionIcon kind="fuel" />
+                <span>Abastecer</span>
+              </button>
+              <button
+                type="button"
+                className="car-hero-action-btn"
+                onClick={() => onStartAdd("maintenance")}
+              >
+                <CarActionIcon kind="maintenance" />
+                <span>Manutenção</span>
+              </button>
+              <button
+                type="button"
+                className="car-hero-action-btn"
+                onClick={() => onStartAdd("insurance")}
+              >
+                <CarActionIcon kind="insurance" />
+                <span>Seguro</span>
+              </button>
             </div>
           </article>
 
-          <div className="cards">
-            <article className="kpi">
+          <div className="cards car-finance-grid">
+            <article className="kpi car-kpi-total">
               <span>Total no carro</span>
-              <strong><CountUpValue value={totalCarSpent} format={brl} /></strong>
+              <strong>
+                <CountUpValue value={totalCarSpent} format={brl} />
+              </strong>
               <small>
-                {fuelMetrics.count} abast. · {maintMetrics.count} manut.
+                {fuelMetrics.count} abast. · {maintMetrics.count} desp.
+                {periodComparison && periodComparison.percent !== null && (
+                  <em
+                    className={
+                      periodComparison.percent > 0
+                        ? " car-delta-up"
+                        : " car-delta-down"
+                    }
+                  >
+                    {" "}
+                    · {periodComparison.percent >= 0 ? "↑ +" : "↓ "}
+                    {fmtDecimal(Math.abs(periodComparison.percent), 0)}%
+                  </em>
+                )}
               </small>
             </article>
 
             <article className="kpi">
               <span>Combustível</span>
-              <strong><CountUpValue value={fuelMetrics.totalSpent} format={brl} /></strong>
+              <strong>
+                <CountUpValue value={fuelMetrics.totalSpent} format={brl} />
+              </strong>
               <small>
                 {fuelMetrics.totalLiters > 0
                   ? `${fmtDecimal(fuelMetrics.totalLiters, 1)} L no período`
@@ -343,12 +496,14 @@ export function CarDashboard({
             </article>
 
             <article className="kpi">
-              <span>Manutenções</span>
-              <strong><CountUpValue value={maintMetrics.totalSpent} format={brl} /></strong>
+              <span>Manutenções e taxas</span>
+              <strong>
+                <CountUpValue value={maintMetrics.totalSpent} format={brl} />
+              </strong>
               <small>
                 {maintMetrics.lastMaintenance
                   ? `última: ${maintMetrics.lastMaintenance.title}`
-                  : "sem manutenções"}
+                  : "sem lançamentos"}
               </small>
             </article>
           </div>
@@ -486,49 +641,109 @@ export function CarDashboard({
             </div>
 
             {insuranceSummary.latest ? (
-              <div className="car-insurance-grid">
-                <div>
-                  <span>Valor anual</span>
-                  <b>{brl(insuranceSummary.latest.cost)}</b>
-                  <small>
-                    {insuranceSummary.latest.mode
-                      ? formatPaymentDetail(
-                          insuranceSummary.latest.mode,
-                          insuranceSummary.latest.installments,
-                          insuranceSummary.latest.cost,
-                        )
-                      : insuranceSummary.monthlyEquivalent
-                        ? `equiv. ${brl(insuranceSummary.monthlyEquivalent)}/mês`
-                        : "—"}
-                  </small>
-                </div>
-                <div>
-                  <span>Vigência</span>
-                  <b>
-                    {brDate(insuranceSummary.latest.date)}
-                    {insuranceSummary.latest.nextDueDate
-                      ? ` → ${brDate(insuranceSummary.latest.nextDueDate)}`
-                      : ""}
-                  </b>
-                  <small>
-                    {insuranceSummary.latest.title}
-                  </small>
-                </div>
-                {(insuranceSummary.latest.policyNumber ||
-                  insuranceSummary.latest.deductible) && (
-                  <div>
-                    <span>Apólice / Franquia</span>
-                    <b>
-                      {insuranceSummary.latest.policyNumber || "—"}
-                    </b>
-                    <small>
-                      {insuranceSummary.latest.deductible
-                        ? `Franquia ${brl(insuranceSummary.latest.deductible)}`
-                        : "Sem franquia informada"}
-                    </small>
+              <>
+                {insuranceSummary.progressPercent !== null && (
+                  <div className="car-insurance-progress">
+                    <div className="car-insurance-progress-head">
+                      <span>Progresso da vigência</span>
+                      <small>
+                        {insuranceSummary.status === "expired"
+                          ? `Encerrada há ${Math.abs(insuranceSummary.daysRemaining ?? 0)} dias`
+                          : `${insuranceSummary.progressPercent}% decorrido · faltam ${insuranceSummary.daysRemaining} dias`}
+                      </small>
+                    </div>
+                    <div className="progress-track">
+                      <div
+                        className={`progress-fill car-insurance-bar-${insuranceSummary.status}`}
+                        style={{
+                          width: `${Math.max(3, insuranceSummary.progressPercent)}%`,
+                        }}
+                      />
+                    </div>
                   </div>
                 )}
-              </div>
+
+                <div className="car-insurance-grid">
+                  <div>
+                    <span>Valor anual</span>
+                    <b>{brl(insuranceSummary.latest.cost)}</b>
+                    <small>
+                      {insuranceSummary.latest.mode
+                        ? formatPaymentDetail(
+                            insuranceSummary.latest.mode,
+                            insuranceSummary.latest.installments,
+                            insuranceSummary.latest.cost,
+                          )
+                        : insuranceSummary.monthlyEquivalent
+                          ? `equiv. ${brl(insuranceSummary.monthlyEquivalent)}/mês`
+                          : "—"}
+                    </small>
+                  </div>
+                  <div>
+                    <span>Vigência</span>
+                    <b>
+                      {brDate(insuranceSummary.latest.date)}
+                      {insuranceSummary.latest.nextDueDate
+                        ? ` → ${brDate(insuranceSummary.latest.nextDueDate)}`
+                        : ""}
+                    </b>
+                    <small>{insuranceSummary.latest.title}</small>
+                  </div>
+                  {(insuranceSummary.latest.policyNumber ||
+                    insuranceSummary.latest.deductible) && (
+                    <div>
+                      <span>Apólice / Franquia</span>
+                      <b>{insuranceSummary.latest.policyNumber || "—"}</b>
+                      <small>
+                        {insuranceSummary.latest.deductible
+                          ? `Franquia ${brl(insuranceSummary.latest.deductible)}`
+                          : "Sem franquia informada"}
+                      </small>
+                    </div>
+                  )}
+                </div>
+
+                {insuranceSummary.history.length > 0 && (
+                  <div className="car-insurance-history">
+                    <button
+                      type="button"
+                      className="car-insurance-history-toggle"
+                      aria-expanded={showInsuranceHistory}
+                      onClick={() => setShowInsuranceHistory((v) => !v)}
+                    >
+                      <span>
+                        Histórico de apólices anteriores (
+                        {insuranceSummary.history.length})
+                      </span>
+                      <span>{showInsuranceHistory ? "▴" : "▾"}</span>
+                    </button>
+                    {showInsuranceHistory && (
+                      <div className="car-insurance-history-list">
+                        {insuranceSummary.history.map((pol, idx) => (
+                          <div
+                            className="car-insurance-history-item"
+                            key={pol.id ?? `${pol.date}-${idx}`}
+                          >
+                            <div>
+                              <strong>{pol.provider || pol.title}</strong>
+                              <small>
+                                {brDate(pol.date)}
+                                {pol.nextDueDate
+                                  ? ` → ${brDate(pol.nextDueDate)}`
+                                  : ""}
+                                {pol.policyNumber
+                                  ? ` · Apólice ${pol.policyNumber}`
+                                  : ""}
+                              </small>
+                            </div>
+                            <b>{brl(pol.cost)}</b>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
             ) : (
               <p className="car-insurance-empty-copy">
                 Cadastre seguradora, vigência, valor e parcelamento para acompanhar a renovação e o custo mensal na Visão Geral.
@@ -586,27 +801,35 @@ export function CarDashboard({
               title={
                 chartMode === "kml"
                   ? "Rendimento por tanque (km/L)"
-                  : "Histórico do preço por litro (R$/L)"
+                  : chartMode === "costkm"
+                    ? "Evolução do custo por km (R$/km)"
+                    : "Histórico do preço por litro (R$/L)"
               }
-              subtitle={`${period} · Toque nos pontos para detalhes`}
+              subtitle={
+                lastVsAvgHint
+                  ? `${period} · ${lastVsAvgHint}`
+                  : `${period} · Toque nos pontos para detalhes`
+              }
               points={chartPoints}
               formatValue={(v) =>
                 chartMode === "kml"
                   ? `${fmtDecimal(v, 1)} km/L`
-                  : `${brl(v)}/L`
+                  : chartMode === "costkm"
+                    ? `${brl(v)}/km`
+                    : `${brl(v)}/L`
               }
               gradientId="carChartGrad"
               emptyText={
-                chartMode === "kml"
-                  ? "Registre ao menos 2 abastecimentos de tanque cheio com odômetro para ver a curva de km/L."
-                  : "Sem abastecimentos neste período."
+                chartMode === "price"
+                  ? "Sem abastecimentos neste período."
+                  : "Registre ao menos 2 abastecimentos de tanque cheio com odômetro para acompanhar esta curva."
               }
               headerExtra={
                 <Chips
-                  values={["kml", "price"]}
+                  values={["kml", "price", "costkm"]}
                   value={chartMode}
-                  onChange={(v) => setChartMode(v as "kml" | "price")}
-                  labels={{ kml: "km/L", price: "R$/L" }}
+                  onChange={(v) => setChartMode(v as "kml" | "price" | "costkm")}
+                  labels={{ kml: "km/L", price: "R$/L", costkm: "R$/km" }}
                 />
               }
             />
@@ -615,29 +838,99 @@ export function CarDashboard({
           {maintMetrics.byCategory.length > 0 && (
             <article className="stats-card">
               <div className="stats-head">
-                <h2>Manutenções por categoria ({period})</h2>
+                <div>
+                  <h2>Despesas do veículo por categoria ({period})</h2>
+                  <p className="energy-breakdown-sub">
+                    Toque em uma categoria para ver os lançamentos
+                  </p>
+                </div>
               </div>
               <div className="breakdown-list">
-                {maintMetrics.byCategory.map((item) => (
-                  <div className="breakdown-row" key={item.category}>
-                    <div className="breakdown-row-head">
-                      <span>
-                        {MAINTENANCE_CATEGORY_LABELS[item.category]} (
-                        {item.count})
-                      </span>
-                      <b>
-                        {brl(item.totalCost)}{" "}
-                        <small>{Math.round(item.percent)}%</small>
-                      </b>
+                {maintMetrics.byCategory.map((item) => {
+                  const isOpen = expandedCategory === item.category;
+                  const prevCatCost =
+                    periodComparison?.previousByCategory[item.category];
+                  const catDeltaPct =
+                    prevCatCost && prevCatCost > 0
+                      ? ((item.totalCost - prevCatCost) / prevCatCost) * 100
+                      : null;
+                  const catEntries = isOpen
+                    ? [...filteredMaintenances]
+                        .filter((m) => m.category === item.category)
+                        .reverse()
+                    : [];
+
+                  return (
+                    <div
+                      className={`breakdown-row car-cat-group${isOpen ? " is-open" : ""}`}
+                      key={item.category}
+                    >
+                      <button
+                        type="button"
+                        className="car-cat-btn"
+                        aria-expanded={isOpen}
+                        onClick={() =>
+                          setExpandedCategory(isOpen ? null : item.category)
+                        }
+                      >
+                        <div className="breakdown-row-head">
+                          <span className="car-cat-label">
+                            {MAINTENANCE_CATEGORY_LABELS[item.category]} (
+                            {item.count})
+                            {catDeltaPct !== null && (
+                              <em
+                                className={
+                                  catDeltaPct > 0
+                                    ? " car-delta-up"
+                                    : " car-delta-down"
+                                }
+                              >
+                                {catDeltaPct >= 0 ? " ↑+" : " ↓"}
+                                {fmtDecimal(Math.abs(catDeltaPct), 0)}%
+                              </em>
+                            )}
+                          </span>
+                          <b>
+                            {brl(item.totalCost)}{" "}
+                            <small>{Math.round(item.percent)}%</small>
+                            <span className="car-cat-chev" aria-hidden="true">
+                              {isOpen ? "▴" : "▾"}
+                            </span>
+                          </b>
+                        </div>
+                        <div className="progress-track">
+                          <div
+                            className="progress-fill"
+                            style={{ width: `${Math.max(4, item.percent)}%` }}
+                          />
+                        </div>
+                      </button>
+
+                      {isOpen && catEntries.length > 0 && (
+                        <div className="car-cat-entries">
+                          {catEntries.map((entry, idx) => (
+                            <div
+                              className="car-cat-entry-row"
+                              key={entry.id ?? `${entry.date}-${idx}`}
+                            >
+                              <div>
+                                <strong>{entry.title}</strong>
+                                <small>
+                                  {brDate(entry.date)}
+                                  {entry.provider ? ` · ${entry.provider}` : ""}
+                                  {entry.mode
+                                    ? ` · ${formatPaymentLabel(entry.mode, entry.installments)}`
+                                    : ""}
+                                </small>
+                              </div>
+                              <b>{brl(entry.cost)}</b>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                    <div className="progress-track">
-                      <div
-                        className="progress-fill"
-                        style={{ width: `${Math.max(4, item.percent)}%` }}
-                      />
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </article>
           )}

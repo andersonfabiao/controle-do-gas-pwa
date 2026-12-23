@@ -102,6 +102,33 @@ function formatCompactBrl(value: number): string {
   }).format(value);
 }
 
+function polarToCartesian(
+  cx: number,
+  cy: number,
+  r: number,
+  angleDeg: number,
+) {
+  const rad = ((angleDeg - 90) * Math.PI) / 180;
+  return {
+    x: cx + r * Math.cos(rad),
+    y: cy + r * Math.sin(rad),
+  };
+}
+
+function describeCarArc(
+  cx: number,
+  cy: number,
+  r: number,
+  startAngle: number,
+  endAngle: number,
+): string {
+  const span = Math.min(359.6, endAngle - startAngle);
+  const start = polarToCartesian(cx, cy, r, startAngle);
+  const end = polarToCartesian(cx, cy, r, startAngle + span);
+  const largeArc = span > 180 ? 1 : 0;
+  return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${r} ${r} 0 ${largeArc} 1 ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
+}
+
 const TAX_INSURANCE_CATS = new Set<MaintenanceCategory>([
   "seguro",
   "ipva",
@@ -180,6 +207,9 @@ export function CarDashboard({
   const [chartMode, setChartMode] = useState<"kml" | "price" | "costkm">("kml");
   const [expandedCategory, setExpandedCategory] =
     useState<MaintenanceCategory | null>(null);
+  const [activeSpendSlice, setActiveSpendSlice] = useState<
+    "fuel" | "maintenance" | "insuranceTax" | null
+  >(null);
   const [showInsuranceHistory, setShowInsuranceHistory] = useState(false);
 
   const todayIso = getTodayIso();
@@ -287,75 +317,110 @@ export function CarDashboard({
 
   const spendingBuckets = useMemo(() => {
     const fuelTotal = fuelMetrics.totalSpent;
+    const fuelLastDate = fuelMetrics.lastFuel?.date ?? null;
     let maintOnlyTotal = 0;
     let maintOnlyCount = 0;
+    let maintLastDate: string | null = null;
     let insuranceTaxTotal = 0;
     let insuranceTaxCount = 0;
+    let insuranceLastDate: string | null = null;
     for (const m of filteredMaintenances) {
       if (TAX_INSURANCE_CATS.has(m.category)) {
         insuranceTaxTotal += m.cost;
         insuranceTaxCount += 1;
+        if (!insuranceLastDate || m.date > insuranceLastDate) {
+          insuranceLastDate = m.date;
+        }
       } else {
         maintOnlyTotal += m.cost;
         maintOnlyCount += 1;
+        if (!maintLastDate || m.date > maintLastDate) {
+          maintLastDate = m.date;
+        }
       }
     }
     const sum = fuelTotal + maintOnlyTotal + insuranceTaxTotal;
     return {
       total: sum,
       fuel: {
+        key: "fuel" as const,
+        label: "Combustível",
+        icon: "fuel" as const,
+        color: "#f59e0b",
         total: fuelTotal,
         count: fuelMetrics.count,
+        lastDate: fuelLastDate,
         pct: sum > 0 ? (fuelTotal / sum) * 100 : 0,
       },
       maintenance: {
+        key: "maintenance" as const,
+        label: "Manutenção",
+        icon: "maintenance" as const,
+        color: "#38bdf8",
         total: maintOnlyTotal,
         count: maintOnlyCount,
+        lastDate: maintLastDate,
         pct: sum > 0 ? (maintOnlyTotal / sum) * 100 : 0,
       },
       insuranceTax: {
+        key: "insuranceTax" as const,
+        label: "Seguro & Taxas",
+        icon: "insurance" as const,
+        color: "#22c55e",
         total: insuranceTaxTotal,
         count: insuranceTaxCount,
+        lastDate: insuranceLastDate,
         pct: sum > 0 ? (insuranceTaxTotal / sum) * 100 : 0,
       },
     };
-  }, [fuelMetrics.totalSpent, fuelMetrics.count, filteredMaintenances]);
+  }, [
+    fuelMetrics.totalSpent,
+    fuelMetrics.count,
+    fuelMetrics.lastFuel,
+    filteredMaintenances,
+  ]);
+
+  const spendingSliceList = useMemo(() => {
+    const list = [
+      spendingBuckets.maintenance,
+      spendingBuckets.fuel,
+      spendingBuckets.insuranceTax,
+    ];
+    return [...list].sort((a, b) => b.total - a.total);
+  }, [spendingBuckets]);
+
+  const activeDonutSlices = useMemo(
+    () => spendingSliceList.filter((s) => s.total > 0),
+    [spendingSliceList],
+  );
+
+  const focusedDonutSlice =
+    activeSpendSlice !== null
+      ? (activeDonutSlices.find((s) => s.key === activeSpendSlice) ?? null)
+      : null;
 
   const donutArcs = useMemo(() => {
-    const radius = 50;
-    const circumference = 2 * Math.PI * radius;
-    const raw = [
-      { key: "fuel", value: spendingBuckets.fuel.total, color: "#f59e0b" },
-      {
-        key: "maintenance",
-        value: spendingBuckets.maintenance.total,
-        color: "#38bdf8",
-      },
-      {
-        key: "insuranceTax",
-        value: spendingBuckets.insuranceTax.total,
-        color: "#22c55e",
-      },
-    ].filter((s) => s.value > 0);
-    const total = raw.reduce((acc, s) => acc + s.value, 0);
-    if (total <= 0) return { circumference, arcs: [] };
-
-    const gap = raw.length > 1 ? 6 : 0;
-    let offset = 0;
-    const arcs = raw.map((slice) => {
-      const fullLen = (slice.value / total) * circumference;
-      const visibleLen = Math.max(4, fullLen - gap);
-      const item = {
-        key: slice.key,
-        color: slice.color,
-        dashArray: `${visibleLen.toFixed(2)} ${circumference.toFixed(2)}`,
-        dashOffset: -offset,
-      };
-      offset += fullLen;
-      return item;
-    });
-    return { circumference, arcs };
-  }, [spendingBuckets]);
+    const cx = 92;
+    const cy = 92;
+    const radius = 68;
+    const gapDeg = activeDonutSlices.length > 1 ? 2.4 : 0;
+    const result: Array<{
+      slice: (typeof activeDonutSlices)[number];
+      path: string;
+    }> = [];
+    let angle = 0;
+    for (const slice of activeDonutSlices) {
+      const sweep = (slice.pct / 100) * 360;
+      const startAngle = angle + gapDeg / 2;
+      const endAngle = angle + Math.max(sweep - gapDeg / 2, gapDeg / 2 + 1);
+      angle += sweep;
+      result.push({
+        slice,
+        path: describeCarArc(cx, cy, radius, startAngle, endAngle),
+      });
+    }
+    return result;
+  }, [activeDonutSlices]);
 
   const chartPoints = useMemo(() => {
     if (chartMode === "kml") {
@@ -523,11 +588,19 @@ export function CarDashboard({
             </div>
           </article>
 
-          {/* Resumo com gráfico donut (inspirado no card de gastos do período) */}
-          <article className="panel car-donut-card">
-            <div className="car-donut-head">
-              <h2>Resumo · {period === "1 mês" ? "Mês" : period}</h2>
-              {periodComparison && periodComparison.percent !== null ? (
+          {/* Resumo com gráfico de rosca no padrão da Visão Geral */}
+          <article className="stats-card carbon-panel car-donut-card">
+            <div className="stats-head">
+              <div>
+                <h2>
+                  Participação nos gastos ·{" "}
+                  {period === "1 mês" ? "Mês" : period}
+                </h2>
+                <span className="chart-period">
+                  Toque em uma fatia ou categoria para destacar
+                </span>
+              </div>
+              {periodComparison && periodComparison.percent !== null && (
                 <span
                   className={`car-donut-delta ${
                     periodComparison.percent > 0
@@ -538,96 +611,129 @@ export function CarDashboard({
                   {periodComparison.percent >= 0 ? "↑ +" : "↓ "}
                   {fmtDecimal(Math.abs(periodComparison.percent), 0)}% vs. ant.
                 </span>
-              ) : (
-                <span className="car-donut-sub">
-                  {fuelMetrics.count + maintMetrics.count}{" "}
-                  {fuelMetrics.count + maintMetrics.count === 1
-                    ? "registro"
-                    : "registros"}
-                </span>
               )}
             </div>
 
-            <div className="car-donut-body">
-              <div className="car-donut-wrap">
+            <div className="carbon-share-layout">
+              <div className="carbon-donut-wrap">
                 <svg
-                  viewBox="0 0 132 132"
-                  className="car-donut-svg"
+                  viewBox="0 0 184 184"
+                  className="carbon-donut-svg"
                   role="img"
                   aria-label="Distribuição de gastos do veículo"
                 >
                   <circle
-                    cx="66"
-                    cy="66"
-                    r="50"
+                    cx={92}
+                    cy={92}
+                    r={68}
                     fill="none"
-                    className="car-donut-track"
-                    strokeWidth="14"
+                    className="carbon-donut-track"
+                    strokeWidth={14}
                   />
-                  {donutArcs.arcs.map((arc) => (
-                    <circle
-                      key={arc.key}
-                      cx="66"
-                      cy="66"
-                      r="50"
-                      fill="none"
-                      stroke={arc.color}
-                      strokeWidth="14"
-                      strokeLinecap="round"
-                      strokeDasharray={arc.dashArray}
-                      strokeDashoffset={arc.dashOffset}
-                      transform="rotate(-90 66 66)"
-                    />
-                  ))}
+                  {donutArcs.map(({ slice, path }, idx) => {
+                    const isHighlighted = activeSpendSlice === slice.key;
+                    const isDimmed =
+                      activeSpendSlice !== null && !isHighlighted;
+                    return (
+                      <path
+                        key={slice.key}
+                        d={path}
+                        fill="none"
+                        stroke={slice.color}
+                        strokeWidth={isHighlighted ? 18 : 14}
+                        strokeLinecap="butt"
+                        pathLength={100}
+                        style={{ animationDelay: `${0.2 + idx * 0.12}s` }}
+                        opacity={isDimmed ? 0.35 : 1}
+                        className="carbon-donut-slice"
+                        onMouseEnter={() => setActiveSpendSlice(slice.key)}
+                        onMouseLeave={() => setActiveSpendSlice(null)}
+                        onClick={() =>
+                          setActiveSpendSlice((prev) =>
+                            prev === slice.key ? null : slice.key,
+                          )
+                        }
+                      />
+                    );
+                  })}
                 </svg>
-                <div className="car-donut-center">
+                <div className="carbon-donut-center">
+                  <span>
+                    {focusedDonutSlice ? focusedDonutSlice.label : "TOTAL"}
+                  </span>
                   <strong>
                     <CountUpValue
-                      value={spendingBuckets.total}
-                      format={formatCompactBrl}
+                      value={
+                        focusedDonutSlice
+                          ? focusedDonutSlice.total
+                          : spendingBuckets.total
+                      }
+                      format={brl}
                     />
                   </strong>
-                  <span>Total</span>
+                  <small>
+                    {focusedDonutSlice
+                      ? `${fmtDecimal(focusedDonutSlice.pct, 1)}% do total`
+                      : `${activeDonutSlices.length} ${activeDonutSlices.length === 1 ? "categoria ativa" : "categorias ativas"}`}
+                  </small>
                 </div>
               </div>
 
-              <div className="car-donut-legend">
-                <div className="car-donut-legend-row">
-                  <i className="car-dot car-dot-fuel" />
-                  <div>
-                    <span>Combustível</span>
-                    <div className="car-donut-legend-val">
-                      <b>{brl(spendingBuckets.fuel.total)}</b>
-                      <small>{Math.round(spendingBuckets.fuel.pct)}%</small>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="car-donut-legend-row">
-                  <i className="car-dot car-dot-maint" />
-                  <div>
-                    <span>Manutenção</span>
-                    <div className="car-donut-legend-val">
-                      <b>{brl(spendingBuckets.maintenance.total)}</b>
-                      <small>
-                        {Math.round(spendingBuckets.maintenance.pct)}%
+              <div className="carbon-control-list">
+                {spendingSliceList.map((slice) => {
+                  const isZero = slice.total <= 0;
+                  const isHighlighted = activeSpendSlice === slice.key;
+                  return (
+                    <button
+                      key={slice.key}
+                      type="button"
+                      className={`carbon-control-row${isZero ? " muted" : ""}${isHighlighted ? " active" : ""}`}
+                      onMouseEnter={() =>
+                        !isZero && setActiveSpendSlice(slice.key)
+                      }
+                      onMouseLeave={() => setActiveSpendSlice(null)}
+                      onClick={() =>
+                        !isZero &&
+                        setActiveSpendSlice((prev) =>
+                          prev === slice.key ? null : slice.key,
+                        )
+                      }
+                    >
+                      <div className="carbon-control-top">
+                        <span className="carbon-control-name">
+                          <i
+                            className="carbon-swatch"
+                            style={{ backgroundColor: slice.color }}
+                          />
+                          <span className="carbon-control-icon">
+                            <CarActionIcon kind={slice.icon} size={15} />
+                          </span>
+                          <strong>{slice.label}</strong>
+                        </span>
+                        <span className="carbon-control-values">
+                          <b>{brl(slice.total)}</b>
+                          <small>{fmtDecimal(slice.pct, 1)}%</small>
+                        </span>
+                      </div>
+                      <div className="carbon-meter-track">
+                        <div
+                          className="carbon-meter-fill"
+                          style={{
+                            width: `${slice.total > 0 ? Math.max(2, slice.pct) : 0}%`,
+                            backgroundColor: slice.color,
+                          }}
+                        />
+                      </div>
+                      <small className="carbon-control-meta">
+                        {slice.count}{" "}
+                        {slice.count === 1 ? "registro" : "registros"}
+                        {slice.lastDate
+                          ? ` · último em ${brDate(slice.lastDate)}`
+                          : ""}
                       </small>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="car-donut-legend-row">
-                  <i className="car-dot car-dot-insurance" />
-                  <div>
-                    <span>Seguro & Taxas</span>
-                    <div className="car-donut-legend-val">
-                      <b>{brl(spendingBuckets.insuranceTax.total)}</b>
-                      <small>
-                        {Math.round(spendingBuckets.insuranceTax.pct)}%
-                      </small>
-                    </div>
-                  </div>
-                </div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </article>

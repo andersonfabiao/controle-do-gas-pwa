@@ -15,6 +15,7 @@ import {
   shortMonthLabel,
 } from "@/lib/format";
 import { getTodayIso, type PeriodOption } from "@/lib/gas-metrics";
+import { expandMonthlyInstallments, shiftPaymentMonthKey } from "@/lib/payment";
 import { db, type CondoBill, type CondoPartyHallUsage } from "@/lib/storage";
 import {
   Chips,
@@ -711,28 +712,62 @@ export function CondoExpensesModule({
   const currentMonth = getTodayIso().slice(0, 7);
   const current =
     orderedDesc.find((bill) => bill.month === currentMonth) ?? orderedDesc[0];
-  const periodTotal = dashboardBillsDesc.reduce(
-    (sum, bill) => sum + getBillTotal(bill),
-    0,
+  const allCondoSlices = expandMonthlyInstallments(orderedDesc, (bill) => ({
+    month: bill.month,
+    amount: getBillTotal(bill),
+    mode: bill.mode,
+    installments: bill.installments,
+  }));
+  const condoStartMonth =
+    dashboardPeriod === "Tudo"
+      ? ""
+      : shiftPaymentMonthKey(
+          currentMonth,
+          -(dashboardPeriod === "6 meses" ? 5 : 11),
+        );
+  const periodCondoSlices = allCondoSlices.filter((s) =>
+    dashboardPeriod === "Tudo"
+      ? true
+      : s.month >= condoStartMonth && s.month <= currentMonth,
   );
+  const condoMonthMap = new Map<string, number>();
+  for (const slice of periodCondoSlices) {
+    condoMonthMap.set(
+      slice.month,
+      (condoMonthMap.get(slice.month) ?? 0) + slice.amount,
+    );
+  }
+  const periodTotal = periodCondoSlices.reduce((sum, s) => sum + s.amount, 0);
   const avgTotal =
-    dashboardBillsDesc.length > 0 ? periodTotal / dashboardBillsDesc.length : 0;
+    condoMonthMap.size > 0 ? periodTotal / condoMonthMap.size : 0;
   const openCount = dashboardBillsDesc.filter((bill) => !bill.paidDate).length;
 
-  const chartPoints = dashboardBillsAsc.map((bill) => {
-    const hall = getPartyHallTotal(bill);
-    const parts = [
-      `Taxa ${brl(bill.condominiumFee)}`,
-      bill.extraFee > 0 ? `Extra ${brl(bill.extraFee)}` : null,
-      hall > 0 ? `Salão ${brl(hall)}` : null,
-    ].filter(Boolean);
-    return {
-      key: String(bill.id ?? bill.month),
-      label: shortMonthLabel(bill.month),
-      value: getBillTotal(bill),
-      sublabel: parts.join(" · "),
-    };
-  });
+  const hasInstallmentCondo = orderedDesc.some(
+    (b) => typeof b.installments === "number" && b.installments > 1,
+  );
+  const chartPoints = hasInstallmentCondo
+    ? Array.from(condoMonthMap.entries())
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([ym, total]) => ({
+          key: ym,
+          label: shortMonthLabel(ym),
+          value: total,
+          sublabel: brMonth(ym),
+        }))
+    : dashboardBillsAsc.map((bill) => {
+        const hall = getPartyHallTotal(bill);
+        const parts = [
+          `Taxa ${brl(bill.condominiumFee)}`,
+          bill.extraFee > 0 ? `Extra ${brl(bill.extraFee)}` : null,
+          hall > 0 ? `Salão ${brl(hall)}` : null,
+        ].filter(Boolean);
+        return {
+          key: String(bill.id ?? bill.month),
+          label: shortMonthLabel(bill.month),
+          value: getBillTotal(bill),
+          sublabel: parts.join(" · "),
+        };
+      });
 
   const periodBreakdown = buildCondoBreakdown(dashboardBillsDesc);
   const lastBreakdown = current ? buildCondoBreakdown([current]) : null;

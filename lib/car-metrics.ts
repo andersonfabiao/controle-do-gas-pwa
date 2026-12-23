@@ -73,6 +73,22 @@ export type CarMaintenanceEntry = {
   notes?: string;
 };
 
+export type CarMaintenanceInstallmentSlice = CarMaintenanceEntry & {
+  originalCost: number;
+  installmentIndex: number;
+  installmentCount: number;
+  month: string;
+  sourceKey: string;
+};
+
+export type CarFuelInstallmentSlice = CarFuelEntry & {
+  originalTotalPrice: number;
+  installmentIndex: number;
+  installmentCount: number;
+  month: string;
+  sourceKey: string;
+};
+
 export type CarInsuranceSummary = {
   latest: CarMaintenanceEntry | null;
   count: number;
@@ -305,6 +321,165 @@ function daysBetween(startIso: string, endIso: string): number {
   const start = parseCivilDate(startIso);
   const end = parseCivilDate(endIso);
   return Math.round((end.getTime() - start.getTime()) / 86400000);
+}
+
+function shiftMonthKey(ym: string, deltaMonths: number): string {
+  const [y, m] = ym.split("-").map(Number);
+  const dt = new Date(y, m - 1 + deltaMonths, 1);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function shiftIsoDateByMonths(iso: string, deltaMonths: number): string {
+  if (!isValidIsoDate(iso)) return iso;
+  const [y, m, d] = iso.split("-").map(Number);
+  const target = new Date(y, m - 1 + deltaMonths, 1);
+  const ty = target.getFullYear();
+  const tm = target.getMonth() + 1;
+  const lastDay = new Date(ty, tm, 0).getDate();
+  return `${ty}-${String(tm).padStart(2, "0")}-${String(Math.min(d, lastDay)).padStart(2, "0")}`;
+}
+
+function splitCarAmountIntoInstallments(total: number, count: number): number[] {
+  const safeCount = Math.max(1, Math.round(count));
+  const totalCents = Math.round(total * 100);
+  const baseCents = Math.floor(totalCents / safeCount);
+  const remainder = totalCents - baseCents * safeCount;
+  const out: number[] = [];
+  for (let i = 0; i < safeCount; i++) {
+    out.push((baseCents + (i < remainder ? 1 : 0)) / 100);
+  }
+  return out;
+}
+
+function resolveCarInstallmentCount(
+  mode?: string,
+  installments?: number,
+): number {
+  const cleanMode =
+    typeof mode === "string"
+      ? mode
+          .trim()
+          .toLowerCase()
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+      : "";
+  if (!cleanMode.includes("credito")) return 1;
+  if (
+    typeof installments === "number" &&
+    Number.isFinite(installments) &&
+    installments > 1
+  ) {
+    return Math.min(48, Math.round(installments));
+  }
+  return 1;
+}
+
+function isMonthInCarPeriod(
+  monthKey: string,
+  period: CarPeriodOption,
+  referenceDate: string,
+): boolean {
+  if (period === "Tudo") return true;
+  const currentMonth = referenceDate.slice(0, 7);
+  const months = period === "1 mês" ? 1 : period === "6 meses" ? 6 : 12;
+  const startMonth = shiftMonthKey(currentMonth, -(months - 1));
+  return monthKey >= startMonth && monthKey <= currentMonth;
+}
+
+export function expandCarMaintenanceInstallments(
+  items: CarMaintenanceEntry[],
+): CarMaintenanceInstallmentSlice[] {
+  const sorted = sanitizeAndSortCarMaintenances(items);
+  const slices: CarMaintenanceInstallmentSlice[] = [];
+  for (let idx = 0; idx < sorted.length; idx++) {
+    const m = sorted[idx];
+    const sourceKey = `maint-${m.id ?? idx}-${m.date}-${m.cost}`;
+    const inst = resolveCarInstallmentCount(m.mode, m.installments);
+    if (inst <= 1) {
+      slices.push({
+        ...m,
+        originalCost: m.cost,
+        installmentIndex: 1,
+        installmentCount: 1,
+        month: m.date.slice(0, 7),
+        sourceKey,
+      });
+      continue;
+    }
+    const parts = splitCarAmountIntoInstallments(m.cost, inst);
+    for (let i = 0; i < inst; i++) {
+      const sliceDate = shiftIsoDateByMonths(m.date, i);
+      slices.push({
+        ...m,
+        date: sliceDate,
+        cost: parts[i],
+        originalCost: m.cost,
+        installmentIndex: i + 1,
+        installmentCount: inst,
+        month: sliceDate.slice(0, 7),
+        sourceKey,
+      });
+    }
+  }
+  return slices.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+export function getCarMaintenanceSlicesForPeriod(
+  items: CarMaintenanceEntry[],
+  period: CarPeriodOption,
+  referenceDate: string = getTodayIso(),
+): CarMaintenanceInstallmentSlice[] {
+  return expandCarMaintenanceInstallments(items).filter((s) =>
+    isMonthInCarPeriod(s.month, period, referenceDate),
+  );
+}
+
+export function expandCarFuelInstallments(
+  fuels: CarFuelEntry[],
+): CarFuelInstallmentSlice[] {
+  const sorted = sanitizeAndSortCarFuels(fuels);
+  const slices: CarFuelInstallmentSlice[] = [];
+  for (let idx = 0; idx < sorted.length; idx++) {
+    const f = sorted[idx];
+    const sourceKey = `fuel-${f.id ?? idx}-${f.date}-${f.totalPrice}`;
+    const inst = resolveCarInstallmentCount(f.mode, f.installments);
+    if (inst <= 1) {
+      slices.push({
+        ...f,
+        originalTotalPrice: f.totalPrice,
+        installmentIndex: 1,
+        installmentCount: 1,
+        month: f.date.slice(0, 7),
+        sourceKey,
+      });
+      continue;
+    }
+    const parts = splitCarAmountIntoInstallments(f.totalPrice, inst);
+    for (let i = 0; i < inst; i++) {
+      const sliceDate = shiftIsoDateByMonths(f.date, i);
+      slices.push({
+        ...f,
+        date: sliceDate,
+        totalPrice: parts[i],
+        originalTotalPrice: f.totalPrice,
+        installmentIndex: i + 1,
+        installmentCount: inst,
+        month: sliceDate.slice(0, 7),
+        sourceKey,
+      });
+    }
+  }
+  return slices.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+export function getCarFuelSlicesForPeriod(
+  fuels: CarFuelEntry[],
+  period: CarPeriodOption,
+  referenceDate: string = getTodayIso(),
+): CarFuelInstallmentSlice[] {
+  return expandCarFuelInstallments(fuels).filter((s) =>
+    isMonthInCarPeriod(s.month, period, referenceDate),
+  );
 }
 
 function getTodayIso(now: Date = new Date()): string {
@@ -827,6 +1002,7 @@ export function computeCarFuelMetrics(
 ): CarFuelMetrics {
   const allSorted = sanitizeAndSortCarFuels(fuels);
   const filtered = filterCarItemsByPeriod(allSorted, period, referenceDate);
+  const fuelSlices = getCarFuelSlicesForPeriod(allSorted, period, referenceDate);
   const allSegments = computeFuelConsumptionSegments(allSorted);
   const filteredDatesCutoff =
     filtered.length > 0 ? filtered[0].date : referenceDate;
@@ -835,7 +1011,7 @@ export function computeCarFuelMetrics(
       ? allSegments
       : allSegments.filter((s) => s.date >= filteredDatesCutoff);
 
-  if (filtered.length === 0) {
+  if (filtered.length === 0 && fuelSlices.length === 0) {
     return {
       count: 0,
       totalSpent: 0,
@@ -855,10 +1031,15 @@ export function computeCarFuelMetrics(
     };
   }
 
-  const totalSpent = filtered.reduce((s, f) => s + f.totalPrice, 0);
+  const rawPeriodFuelCost = filtered.reduce((s, f) => s + f.totalPrice, 0);
+  const totalSpent = fuelSlices.reduce((s, f) => s + f.totalPrice, 0);
   const totalLiters = filtered.reduce((s, f) => s + f.liters, 0);
-  const averagePricePerLiter = totalLiters > 0 ? totalSpent / totalLiters : null;
-  const lastFuel = filtered[filtered.length - 1];
+  const averagePricePerLiter =
+    totalLiters > 0 ? rawPeriodFuelCost / totalLiters : null;
+  const lastFuel =
+    filtered.length > 0
+      ? filtered[filtered.length - 1]
+      : allSorted[allSorted.length - 1] ?? null;
 
   const totalKmTracked = segments.reduce((s, seg) => s + seg.kmDriven, 0);
   const totalSegLiters = segments.reduce((s, seg) => s + seg.liters, 0);
@@ -1022,10 +1203,9 @@ export function computeCarMaintenanceMetrics(
   period: CarPeriodOption,
   referenceDate: string = getTodayIso(),
 ): CarMaintenanceMetrics {
-  const allSorted = sanitizeAndSortCarMaintenances(items);
-  const filtered = filterCarItemsByPeriod(allSorted, period, referenceDate);
+  const slices = getCarMaintenanceSlicesForPeriod(items, period, referenceDate);
 
-  if (filtered.length === 0) {
+  if (slices.length === 0) {
     return {
       count: 0,
       totalSpent: 0,
@@ -1036,16 +1216,24 @@ export function computeCarMaintenanceMetrics(
     };
   }
 
-  const totalSpent = filtered.reduce((s, m) => s + m.cost, 0);
-  const catMap = new Map<MaintenanceCategory, { count: number; total: number }>();
+  const totalSpent = slices.reduce((s, m) => s + m.cost, 0);
+  const uniqueSources = new Set<string>();
+  const catMap = new Map<
+    MaintenanceCategory,
+    { sources: Set<string>; total: number }
+  >();
   const provMap = new Map<
     string,
-    { name: string; count: number; totalCost: number; lastDate: string }
+    { name: string; sources: Set<string>; totalCost: number; lastDate: string }
   >();
 
-  for (const m of filtered) {
-    const prevCat = catMap.get(m.category) ?? { count: 0, total: 0 };
-    prevCat.count += 1;
+  for (const m of slices) {
+    uniqueSources.add(m.sourceKey);
+    const prevCat = catMap.get(m.category) ?? {
+      sources: new Set<string>(),
+      total: 0,
+    };
+    prevCat.sources.add(m.sourceKey);
     prevCat.total += m.cost;
     catMap.set(m.category, prevCat);
 
@@ -1053,13 +1241,13 @@ export function computeCarMaintenanceMetrics(
     if (pKey) {
       const prevP = provMap.get(pKey) ?? {
         name: m.provider,
-        count: 0,
+        sources: new Set<string>(),
         totalCost: 0,
         lastDate: m.date,
       };
-      prevP.count += 1;
+      prevP.sources.add(m.sourceKey);
       prevP.totalCost += m.cost;
-      prevP.lastDate = m.date;
+      if (m.date > prevP.lastDate) prevP.lastDate = m.date;
       prevP.name = m.provider;
       provMap.set(pKey, prevP);
     }
@@ -1068,21 +1256,28 @@ export function computeCarMaintenanceMetrics(
   const byCategory: MaintenanceCategoryTotal[] = Array.from(catMap.entries())
     .map(([category, data]) => ({
       category,
-      count: data.count,
+      count: data.sources.size,
       totalCost: data.total,
       percent: totalSpent > 0 ? (data.total / totalSpent) * 100 : 0,
     }))
     .sort((a, b) => b.totalCost - a.totalCost);
 
-  const providers: MaintenanceProviderStats[] = Array.from(provMap.values()).sort(
-    (a, b) => b.totalCost - a.totalCost,
-  );
+  const providers: MaintenanceProviderStats[] = Array.from(provMap.values())
+    .map((p) => ({
+      name: p.name,
+      count: p.sources.size,
+      totalCost: p.totalCost,
+      lastDate: p.lastDate,
+    }))
+    .sort((a, b) => b.totalCost - a.totalCost);
+
+  const distinctCount = uniqueSources.size;
 
   return {
-    count: filtered.length,
+    count: distinctCount,
     totalSpent,
-    averageCost: totalSpent / filtered.length,
-    lastMaintenance: filtered[filtered.length - 1],
+    averageCost: distinctCount > 0 ? totalSpent / distinctCount : null,
+    lastMaintenance: slices[slices.length - 1],
     byCategory,
     providers,
   };
@@ -1114,19 +1309,15 @@ export function computeCarPeriodComparison(
 ): CarPeriodComparison | null {
   if (period === "Tudo") return null;
   const months = period === "1 mês" ? 1 : period === "6 meses" ? 6 : 12;
-  const currentCutoff = parseCivilDate(referenceDate);
-  currentCutoff.setMonth(currentCutoff.getMonth() - months);
-  const currentCutoffIso = formatIsoDate(currentCutoff);
+  const currentMonth = referenceDate.slice(0, 7);
+  const prevEndMonth = shiftMonthKey(currentMonth, -months);
+  const prevStartMonth = shiftMonthKey(prevEndMonth, -(months - 1));
 
-  const prevCutoff = parseCivilDate(currentCutoffIso);
-  prevCutoff.setMonth(prevCutoff.getMonth() - months);
-  const prevCutoffIso = formatIsoDate(prevCutoff);
-
-  const prevFuels = sanitizeAndSortCarFuels(fuels).filter(
-    (f) => f.date >= prevCutoffIso && f.date < currentCutoffIso,
+  const prevFuels = expandCarFuelInstallments(fuels).filter(
+    (f) => f.month >= prevStartMonth && f.month <= prevEndMonth,
   );
-  const prevMaints = sanitizeAndSortCarMaintenances(maintenances).filter(
-    (m) => m.date >= prevCutoffIso && m.date < currentCutoffIso,
+  const prevMaints = expandCarMaintenanceInstallments(maintenances).filter(
+    (m) => m.month >= prevStartMonth && m.month <= prevEndMonth,
   );
 
   const prevFuelTotal = prevFuels.reduce((s, f) => s + f.totalPrice, 0);

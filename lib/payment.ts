@@ -143,3 +143,73 @@ export function formatPaymentDetail(
   }
   return clean;
 }
+
+export type MonthlyInstallmentSlice<T> = {
+  source: T;
+  month: string;
+  amount: number;
+  originalAmount: number;
+  installmentIndex: number;
+  installmentCount: number;
+};
+
+export function shiftPaymentMonthKey(ym: string, deltaMonths: number): string {
+  const [y, m] = ym.split("-").map(Number);
+  const dt = new Date(y, m - 1 + deltaMonths, 1);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}`;
+}
+
+export function splitPaymentAmountIntoInstallments(
+  total: number,
+  count: number,
+): number[] {
+  const safeCount = Math.max(1, Math.round(count));
+  const totalCents = Math.round(total * 100);
+  const baseCents = Math.floor(totalCents / safeCount);
+  const remainder = totalCents - baseCents * safeCount;
+  const out: number[] = [];
+  for (let i = 0; i < safeCount; i++) {
+    out.push((baseCents + (i < remainder ? 1 : 0)) / 100);
+  }
+  return out;
+}
+
+export function expandMonthlyInstallments<T>(
+  items: T[],
+  extract: (item: T) => {
+    month: string;
+    amount: number;
+    mode?: string | null;
+    installments?: number | null;
+  },
+): MonthlyInstallmentSlice<T>[] {
+  const result: MonthlyInstallmentSlice<T>[] = [];
+  for (const item of items) {
+    const { month, amount, mode, installments } = extract(item);
+    if (!/^\d{4}-\d{2}$/.test(month) || !(amount > 0)) continue;
+    const inst = normalizeInstallments(mode, installments) ?? 1;
+    if (inst <= 1) {
+      result.push({
+        source: item,
+        month,
+        amount,
+        originalAmount: amount,
+        installmentIndex: 1,
+        installmentCount: 1,
+      });
+      continue;
+    }
+    const parts = splitPaymentAmountIntoInstallments(amount, inst);
+    for (let i = 0; i < inst; i++) {
+      result.push({
+        source: item,
+        month: shiftPaymentMonthKey(month, i),
+        amount: parts[i],
+        originalAmount: amount,
+        installmentIndex: i + 1,
+        installmentCount: inst,
+      });
+    }
+  }
+  return result;
+}

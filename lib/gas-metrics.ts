@@ -506,6 +506,9 @@ export function computeGasForecast(
  */
 export function computeFinancialMetrics(
   filteredEntries: GasEntry[],
+  allEntries?: GasEntry[],
+  period?: PeriodOption,
+  referenceDate: string = getTodayIso(),
 ): FinancialMetrics {
   const sorted = sanitizeAndSortEntries(filteredEntries);
   const count = sorted.length;
@@ -530,12 +533,61 @@ export function computeFinancialMetrics(
 
   const first = sorted[0];
   const lastPurchase = sorted[count - 1];
-  const totalSpent = sorted.reduce((sum, entry) => sum + entry.price, 0);
+  const rawPeriodTotal = sorted.reduce((sum, entry) => sum + entry.price, 0);
   const totalUnits = sorted.reduce(
     (sum, entry) => sum + getEntryQuantity(entry),
     0,
   );
-  const averagePrice = totalSpent / totalUnits;
+  const averagePrice = rawPeriodTotal / totalUnits;
+
+  let totalSpent = rawPeriodTotal;
+  if (allEntries && period) {
+    const allSorted = sanitizeAndSortEntries(allEntries);
+    const hasInstallments = allSorted.some(
+      (e) =>
+        typeof e.installments === "number" &&
+        e.installments > 1 &&
+        typeof e.mode === "string" &&
+        e.mode
+          .toLowerCase()
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .includes("credito"),
+    );
+    if (hasInstallments) {
+      const currentYm = referenceDate.slice(0, 7);
+      const months = period === "6 meses" ? 6 : 12;
+      const [cy, cm] = currentYm.split("-").map(Number);
+      const startDt = new Date(cy, cm - 1 - (months - 1), 1);
+      const startYm = `${startDt.getFullYear()}-${String(startDt.getMonth() + 1).padStart(2, "0")}`;
+      let instSum = 0;
+      for (const e of allSorted) {
+        const isCredit =
+          typeof e.mode === "string" &&
+          e.mode
+            .toLowerCase()
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .includes("credito");
+        const inst =
+          isCredit && typeof e.installments === "number" && e.installments > 1
+            ? Math.min(48, Math.round(e.installments))
+            : 1;
+        const cents = Math.round(e.price * 100);
+        const base = Math.floor(cents / inst);
+        const rem = cents - base * inst;
+        const [ey, em] = e.date.slice(0, 7).split("-").map(Number);
+        for (let i = 0; i < inst; i++) {
+          const dt = new Date(ey, em - 1 + i, 1);
+          const ym = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}`;
+          if (period === "Tudo" || (ym >= startYm && ym <= currentYm)) {
+            instSum += (base + (i < rem ? 1 : 0)) / 100;
+          }
+        }
+      }
+      totalSpent = instSum;
+    }
+  }
   const interval = computeAverageInterval(sorted);
 
   const firstUnitPrice = getUnitPrice(first);

@@ -14,6 +14,7 @@ import {
   shortMonthLabel,
 } from "@/lib/format";
 import { getTodayIso, type PeriodOption } from "@/lib/gas-metrics";
+import { expandMonthlyInstallments, shiftPaymentMonthKey } from "@/lib/payment";
 import { db, type HealthBill } from "@/lib/storage";
 import {
   Chips,
@@ -477,24 +478,51 @@ export function HealthExpensesModule({
 
   const todayIso = getTodayIso();
   const currentMonth = todayIso.slice(0, 7);
-  const currentMonthBills = ordered.filter((bill) => bill.month === currentMonth);
-  const primaryMonth = currentMonthBills.length > 0 ? currentMonth : ordered[0]?.month;
+  const allHealthSlices = expandMonthlyInstallments(ordered, (b) => ({
+    month: b.month,
+    amount: b.amount,
+    mode: b.mode,
+    installments: b.installments,
+  }));
+  const periodStartMonth =
+    dashboardPeriod === "Tudo"
+      ? ""
+      : shiftPaymentMonthKey(
+          currentMonth,
+          -(dashboardPeriod === "6 meses" ? 5 : 11),
+        );
+  const dashboardHealthSlices = allHealthSlices.filter((s) =>
+    dashboardPeriod === "Tudo"
+      ? true
+      : s.month >= periodStartMonth && s.month <= currentMonth,
+  );
+  const currentMonthSlices = allHealthSlices.filter(
+    (s) => s.month === currentMonth,
+  );
+  const primaryMonth =
+    currentMonthSlices.length > 0 ? currentMonth : ordered[0]?.month;
+  const primarySlices = primaryMonth
+    ? allHealthSlices.filter((s) => s.month === primaryMonth)
+    : [];
   const primaryBills = primaryMonth
     ? ordered.filter((bill) => bill.month === primaryMonth)
     : [];
-  const primaryTotal = primaryBills.reduce((sum, bill) => sum + bill.amount, 0);
-  const uniqueMonths = new Set(dashboardBills.map((bill) => bill.month));
-  const totalPeriod = dashboardBills.reduce((sum, bill) => sum + bill.amount, 0);
+  const primaryTotal = primarySlices.reduce((sum, s) => sum + s.amount, 0);
+  const uniqueMonths = new Set(dashboardHealthSlices.map((s) => s.month));
+  const totalPeriod = dashboardHealthSlices.reduce(
+    (sum, s) => sum + s.amount,
+    0,
+  );
   const avgMonthly = uniqueMonths.size > 0 ? totalPeriod / uniqueMonths.size : 0;
   const openBills = dashboardBills.filter((bill) => !bill.paidDate);
   const openTotal = openBills.reduce((sum, bill) => sum + bill.amount, 0);
 
   const monthlyMap = new Map<string, { total: number; count: number }>();
-  for (const bill of dashboardBills) {
-    const cur = monthlyMap.get(bill.month) ?? { total: 0, count: 0 };
-    cur.total += bill.amount;
+  for (const slice of dashboardHealthSlices) {
+    const cur = monthlyMap.get(slice.month) ?? { total: 0, count: 0 };
+    cur.total += slice.amount;
     cur.count += 1;
-    monthlyMap.set(bill.month, cur);
+    monthlyMap.set(slice.month, cur);
   }
   const chartPoints = Array.from(monthlyMap.entries())
     .sort(([a], [b]) => a.localeCompare(b))

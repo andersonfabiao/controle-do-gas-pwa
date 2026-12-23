@@ -2793,8 +2793,8 @@ function Dashboard({
   );
 
   const metrics = useMemo(
-    () => computeFinancialMetrics(filtered),
-    [filtered],
+    () => computeFinancialMetrics(filtered, entries, period, referenceDate),
+    [filtered, entries, period, referenceDate],
   );
 
   const stats = useMemo(

@@ -862,7 +862,51 @@ export function computeEnergyMetrics(
 
   const lastBill = filtered[filtered.length - 1];
   const previousBill = filtered.length >= 2 ? filtered[filtered.length - 2] : null;
-  const totalSpent = filtered.reduce((s, b) => s + b.amount, 0);
+  const hasCreditInstallments = allSorted.some(
+    (b) =>
+      typeof b.installments === "number" &&
+      b.installments > 1 &&
+      typeof b.mode === "string" &&
+      b.mode
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .includes("credito"),
+  );
+  let totalSpent = filtered.reduce((s, b) => s + b.amount, 0);
+  if (hasCreditInstallments) {
+    const currentYm = referenceDate.slice(0, 7);
+    const months = period === "6 meses" ? 6 : 12;
+    const [cy, cm] = currentYm.split("-").map(Number);
+    const startDt = new Date(cy, cm - 1 - (months - 1), 1);
+    const startYm = `${startDt.getFullYear()}-${String(startDt.getMonth() + 1).padStart(2, "0")}`;
+    let installmentTotal = 0;
+    for (const b of allSorted) {
+      const isCredit =
+        typeof b.mode === "string" &&
+        b.mode
+          .toLowerCase()
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .includes("credito");
+      const inst =
+        isCredit && typeof b.installments === "number" && b.installments > 1
+          ? Math.min(48, Math.round(b.installments))
+          : 1;
+      const cents = Math.round(b.amount * 100);
+      const base = Math.floor(cents / inst);
+      const rem = cents - base * inst;
+      const [by, bm] = b.month.split("-").map(Number);
+      for (let i = 0; i < inst; i++) {
+        const dt = new Date(by, bm - 1 + i, 1);
+        const ym = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}`;
+        if (period === "Tudo" || (ym >= startYm && ym <= currentYm)) {
+          installmentTotal += (base + (i < rem ? 1 : 0)) / 100;
+        }
+      }
+    }
+    totalSpent = installmentTotal;
+  }
   const totalKwh = filtered.reduce((s, b) => s + b.kwh, 0);
   const averageAmount = totalSpent / filtered.length;
   const billsWithKwh = filtered.filter((b) => b.kwh > 0);

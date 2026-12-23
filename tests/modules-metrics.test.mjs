@@ -29,6 +29,7 @@ import {
   computeLastCarUpdateDate,
   DEFAULT_CAR_PROFILE,
   evaluateCarMaintenanceReminders,
+  getCarMaintenanceSlicesForPeriod,
   normalizeCarProfile,
 } from "../lib/car-metrics.ts";
 import {
@@ -44,6 +45,7 @@ import {
   splitAmountIntoInstallments,
 } from "../lib/overview-metrics.ts";
 import {
+  expandMonthlyInstallments,
   formatPaymentDetail,
   formatPaymentLabel,
   isCreditCardMode,
@@ -1343,4 +1345,76 @@ test("car: normalizes onboard computer km/L and computes daily & period mileage 
   const single = computeCarMileageMetrics([fuels[2]], [], "1 ano", "2026-12-23");
   assert.equal(single.kmPerDay, null);
   assert.equal(single.kmInPeriod, null);
+});
+
+test("car & modules: splits 12x insurance and 5x maintenance credit card installments across months", () => {
+  const maintenances = [
+    {
+      id: 1,
+      date: "2026-09-09",
+      category: "seguro",
+      title: "Seguro anual",
+      cost: 2557,
+      provider: "Porto Seguro",
+      mode: "Cartão de crédito",
+      installments: 12,
+      nextDueDate: "2027-09-09",
+    },
+    {
+      id: 2,
+      date: "2026-12-18",
+      category: "outros",
+      title: "Troca do Condensador",
+      cost: 1700,
+      provider: "Oficina",
+      mode: "Cartão de crédito",
+      installments: 5,
+    },
+  ];
+
+  // Em "1 mês" (Dez/26): 1 parcela do seguro (4/12 = 213.09) + 1 parcela da manutenção (1/5 = 340.00) = 553.09
+  const monthMetrics = computeCarMaintenanceMetrics(
+    maintenances,
+    "1 mês",
+    "2026-12-23",
+  );
+  assert.equal(monthMetrics.count, 2);
+  assert.equal(Number(monthMetrics.totalSpent.toFixed(2)), 553.09);
+
+  const monthSlices = getCarMaintenanceSlicesForPeriod(
+    maintenances,
+    "1 mês",
+    "2026-12-23",
+  );
+  assert.equal(monthSlices.length, 2);
+  const segSlice = monthSlices.find((s) => s.category === "seguro");
+  assert.equal(segSlice?.installmentIndex, 4);
+  assert.equal(segSlice?.installmentCount, 12);
+  assert.equal(segSlice?.cost, 213.09);
+
+  // Em "1 ano" (Jan..Dez 2026): 4 parcelas do seguro (Set..Dez = 4 × 213.09 = 852.36) + 1 parcela manut (340) = 1192.36
+  const yearMetrics = computeCarMaintenanceMetrics(
+    maintenances,
+    "1 ano",
+    "2026-12-23",
+  );
+  assert.equal(Number(yearMetrics.totalSpent.toFixed(2)), 1192.36);
+
+  // Em "Tudo": soma todas as parcelas = 2557 + 1700 = 4257
+  const allMetrics = computeCarMaintenanceMetrics(
+    maintenances,
+    "Tudo",
+    "2026-12-23",
+  );
+  assert.equal(Number(allMetrics.totalSpent.toFixed(2)), 4257);
+
+  // Shared helper expandMonthlyInstallments (used by Saúde / Condomínio)
+  const healthExpanded = expandMonthlyInstallments(
+    [{ month: "2026-10", amount: 600, mode: "Cartão de crédito", installments: 6 }],
+    (x) => x,
+  );
+  assert.equal(healthExpanded.length, 6);
+  assert.equal(healthExpanded[0].month, "2026-10");
+  assert.equal(healthExpanded[0].amount, 100);
+  assert.equal(healthExpanded[5].month, "2027-03");
 });

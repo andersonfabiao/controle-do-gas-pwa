@@ -14,6 +14,7 @@ import {
   filterCarItemsByPeriod,
   FUEL_TYPE_LABELS,
   FUEL_UNIT_LABELS,
+  getCarMaintenanceSlicesForPeriod,
   MAINTENANCE_CATEGORY_LABELS,
   sanitizeAndSortCarFuels,
   sanitizeAndSortCarMaintenances,
@@ -305,13 +306,8 @@ export function CarDashboard({
       filterCarItemsByPeriod(sanitizeAndSortCarFuels(fuels), period, todayIso),
     [fuels, period, todayIso],
   );
-  const filteredMaintenances = useMemo(
-    () =>
-      filterCarItemsByPeriod(
-        sanitizeAndSortCarMaintenances(maintenances),
-        period,
-        todayIso,
-      ),
+  const filteredMaintenanceSlices = useMemo(
+    () => getCarMaintenanceSlicesForPeriod(maintenances, period, todayIso),
     [maintenances, period, todayIso],
   );
 
@@ -319,21 +315,21 @@ export function CarDashboard({
     const fuelTotal = fuelMetrics.totalSpent;
     const fuelLastDate = fuelMetrics.lastFuel?.date ?? null;
     let maintOnlyTotal = 0;
-    let maintOnlyCount = 0;
+    const maintSources = new Set<string>();
     let maintLastDate: string | null = null;
     let insuranceTaxTotal = 0;
-    let insuranceTaxCount = 0;
+    const insuranceSources = new Set<string>();
     let insuranceLastDate: string | null = null;
-    for (const m of filteredMaintenances) {
+    for (const m of filteredMaintenanceSlices) {
       if (TAX_INSURANCE_CATS.has(m.category)) {
         insuranceTaxTotal += m.cost;
-        insuranceTaxCount += 1;
+        insuranceSources.add(m.sourceKey);
         if (!insuranceLastDate || m.date > insuranceLastDate) {
           insuranceLastDate = m.date;
         }
       } else {
         maintOnlyTotal += m.cost;
-        maintOnlyCount += 1;
+        maintSources.add(m.sourceKey);
         if (!maintLastDate || m.date > maintLastDate) {
           maintLastDate = m.date;
         }
@@ -358,7 +354,7 @@ export function CarDashboard({
         icon: "maintenance" as const,
         color: "#38bdf8",
         total: maintOnlyTotal,
-        count: maintOnlyCount,
+        count: maintSources.size,
         lastDate: maintLastDate,
         pct: sum > 0 ? (maintOnlyTotal / sum) * 100 : 0,
       },
@@ -368,7 +364,7 @@ export function CarDashboard({
         icon: "insurance" as const,
         color: "#22c55e",
         total: insuranceTaxTotal,
-        count: insuranceTaxCount,
+        count: insuranceSources.size,
         lastDate: insuranceLastDate,
         pct: sum > 0 ? (insuranceTaxTotal / sum) * 100 : 0,
       },
@@ -377,7 +373,7 @@ export function CarDashboard({
     fuelMetrics.totalSpent,
     fuelMetrics.count,
     fuelMetrics.lastFuel,
-    filteredMaintenances,
+    filteredMaintenanceSlices,
   ]);
 
   const spendingSliceList = useMemo(() => {
@@ -1182,9 +1178,52 @@ export function CarDashboard({
                       ? ((item.totalCost - prevCatCost) / prevCatCost) * 100
                       : null;
                   const catEntries = isOpen
-                    ? [...filteredMaintenances]
-                        .filter((m) => m.category === item.category)
-                        .reverse()
+                    ? Array.from(
+                        filteredMaintenanceSlices
+                          .filter((m) => m.category === item.category)
+                          .reduce(
+                            (map, slice) => {
+                              const prev = map.get(slice.sourceKey);
+                              if (!prev) {
+                                map.set(slice.sourceKey, {
+                                  key: slice.sourceKey,
+                                  title: slice.title,
+                                  provider: slice.provider,
+                                  mode: slice.mode,
+                                  installments: slice.installments,
+                                  latestDate: slice.date,
+                                  periodCost: slice.cost,
+                                  originalCost: slice.originalCost,
+                                  installmentCount: slice.installmentCount,
+                                  sliceIndices: [slice.installmentIndex],
+                                });
+                              } else {
+                                prev.periodCost += slice.cost;
+                                if (slice.date > prev.latestDate) {
+                                  prev.latestDate = slice.date;
+                                }
+                                prev.sliceIndices.push(slice.installmentIndex);
+                              }
+                              return map;
+                            },
+                            new Map<
+                              string,
+                              {
+                                key: string;
+                                title: string;
+                                provider: string;
+                                mode: string;
+                                installments?: number;
+                                latestDate: string;
+                                periodCost: number;
+                                originalCost: number;
+                                installmentCount: number;
+                                sliceIndices: number[];
+                              }
+                            >(),
+                          )
+                          .values(),
+                      ).sort((a, b) => b.latestDate.localeCompare(a.latestDate))
                     : [];
 
                   return (
@@ -1235,24 +1274,34 @@ export function CarDashboard({
 
                       {isOpen && catEntries.length > 0 && (
                         <div className="car-cat-entries">
-                          {catEntries.map((entry, idx) => (
-                            <div
-                              className="car-cat-entry-row"
-                              key={entry.id ?? `${entry.date}-${idx}`}
-                            >
-                              <div>
-                                <strong>{entry.title}</strong>
-                                <small>
-                                  {brDate(entry.date)}
-                                  {entry.provider ? ` · ${entry.provider}` : ""}
-                                  {entry.mode
-                                    ? ` · ${formatPaymentLabel(entry.mode, entry.installments)}`
-                                    : ""}
-                                </small>
+                          {catEntries.map((entry) => {
+                            const isInst = entry.installmentCount > 1;
+                            const instSummary = isInst
+                              ? entry.sliceIndices.length === 1
+                                ? `Parcela ${entry.sliceIndices[0]}/${entry.installmentCount} de ${brl(entry.originalCost)}`
+                                : `${entry.sliceIndices.length}/${entry.installmentCount} parcelas no período (total ${brl(entry.originalCost)})`
+                              : "";
+                            return (
+                              <div
+                                className="car-cat-entry-row"
+                                key={entry.key}
+                              >
+                                <div>
+                                  <strong>{entry.title}</strong>
+                                  <small>
+                                    {brDate(entry.latestDate)}
+                                    {entry.provider ? ` · ${entry.provider}` : ""}
+                                    {instSummary
+                                      ? ` · ${instSummary}`
+                                      : entry.mode
+                                        ? ` · ${formatPaymentLabel(entry.mode, entry.installments)}`
+                                        : ""}
+                                  </small>
+                                </div>
+                                <b>{brl(entry.periodCost)}</b>
                               </div>
-                              <b>{brl(entry.cost)}</b>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
                     </div>

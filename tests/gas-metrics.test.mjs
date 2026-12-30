@@ -20,6 +20,8 @@ import {
   evaluateWaterReminder,
   filterEntriesByCategory,
   filterEntriesByPeriod,
+  filterWaterEntriesByPeriod,
+  filterWaterSwapsByPeriod,
   findRecommendedWaterVendor,
   getEntryCategory,
   getEntryQuantity,
@@ -546,4 +548,29 @@ test("evaluates water jug INMETRO expiry and recommends best compatible water ve
   assert.equal(indaiaRec.matchesExclusive, true);
   assert.match(indaiaRec.contactUrl, /^https:\/\/wa\.me\/5583988887777\?text=/);
   assert.match(decodeURIComponent(indaiaRec.contactUrl), /Indaiá/);
+});
+
+test("filters water entries and swaps across 1 mês, 6 meses, 1 ano, and Tudo", () => {
+  const ref = "2026-12-30";
+  const entries = [
+    { id: 1, date: "2025-10-05", price: 12, mode: "Pix", vendor: "A", category: "water", quantity: 1 },
+    { id: 2, date: "2026-03-10", price: 13, mode: "Pix", vendor: "A", category: "water", quantity: 1 },
+    { id: 3, date: "2026-08-15", price: 14, mode: "Pix", vendor: "A", category: "water", quantity: 1 },
+    { id: 4, date: "2026-12-20", price: 15, mode: "Pix", vendor: "A", category: "water", quantity: 2 },
+  ];
+  const swaps = [
+    { id: "s1", date: "2025-11-01", inJugId: "jug-1", inJugLabel: "Garrafão 1" },
+    { id: "s2", date: "2026-07-05", inJugId: "jug-2", inJugLabel: "Garrafão 2" },
+    { id: "s3", date: "2026-12-15", inJugId: "jug-indaia", inJugLabel: "Garrafão Indaiá" },
+  ];
+
+  assert.equal(filterWaterEntriesByPeriod(entries, "1 mês", ref).length, 1);
+  assert.equal(filterWaterEntriesByPeriod(entries, "6 meses", ref).length, 2);
+  assert.equal(filterWaterEntriesByPeriod(entries, "1 ano", ref).length, 3);
+  assert.equal(filterWaterEntriesByPeriod(entries, "Tudo", ref).length, 4);
+
+  assert.equal(filterWaterSwapsByPeriod(swaps, "1 mês", ref).length, 1);
+  assert.equal(filterWaterSwapsByPeriod(swaps, "6 meses", ref).length, 2);
+  assert.equal(filterWaterSwapsByPeriod(swaps, "1 ano", ref).length, 2);
+  assert.equal(filterWaterSwapsByPeriod(swaps, "Tudo", ref).length, 3);
 });

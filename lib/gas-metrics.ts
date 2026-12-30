@@ -105,6 +105,7 @@ export type WaterConsumptionMetrics = {
 };
 
 export type PeriodOption = "6 meses" | "1 ano" | "Tudo";
+export type WaterPeriodOption = "1 mês" | "6 meses" | "1 ano" | "Tudo";
 export type ForecastConfidence = "insufficient" | "initial" | "reliable";
 export type LevelTone = "green" | "amber" | "red" | "neutral";
 
@@ -340,6 +341,53 @@ export function filterEntriesByPeriod(
   const cutoffIso = formatIsoDate(cutoff);
 
   return sorted.filter((entry) => entry.date >= cutoffIso);
+}
+
+function shiftMonthKeyLocal(monthKey: string, deltaMonths: number): string {
+  const [y, m] = monthKey.split("-").map(Number);
+  const total = y * 12 + (m - 1) + deltaMonths;
+  const ny = Math.floor(total / 12);
+  const nm = (((total % 12) + 12) % 12) + 1;
+  return `${String(ny).padStart(4, "0")}-${String(nm).padStart(2, "0")}`;
+}
+
+export function isDateInWaterPeriod(
+  dateIso: string,
+  period: WaterPeriodOption,
+  referenceDate: string = getTodayIso(),
+): boolean {
+  if (!isValidIsoDate(dateIso)) return false;
+  if (period === "Tudo") return true;
+  if (!isValidIsoDate(referenceDate)) return false;
+  const currentMonth = referenceDate.slice(0, 7);
+  const months = period === "1 mês" ? 1 : period === "6 meses" ? 6 : 12;
+  const startMonth = shiftMonthKeyLocal(currentMonth, -(months - 1));
+  const entryMonth = dateIso.slice(0, 7);
+  return entryMonth >= startMonth && entryMonth <= currentMonth;
+}
+
+export function filterWaterEntriesByPeriod(
+  entries: GasEntry[],
+  period: WaterPeriodOption,
+  referenceDate: string = getTodayIso(),
+): GasEntry[] {
+  const sorted = sanitizeAndSortEntries(filterEntriesByCategory(entries, "water"));
+  if (period === "Tudo") return sorted;
+  return sorted.filter((entry) =>
+    isDateInWaterPeriod(entry.date, period, referenceDate),
+  );
+}
+
+export function filterWaterSwapsByPeriod(
+  swaps: WaterSwapEvent[],
+  period: WaterPeriodOption,
+  referenceDate: string = getTodayIso(),
+): WaterSwapEvent[] {
+  const sorted = normalizeWaterSwaps(swaps);
+  if (period === "Tudo") return sorted;
+  return sorted.filter((swap) =>
+    isDateInWaterPeriod(swap.date, period, referenceDate),
+  );
 }
 
 type DateBucket = {

@@ -100,6 +100,7 @@ test("supports top Gas / Water 20L switcher, water theme, 3-jug inventory, Indai
   assert.match(page, /Trocar garrafão/);
   assert.match(page, /Autonomia do estoque/);
   assert.match(page, /Usar este/);
+  assert.match(page, /useState<WaterPeriodOption>\("1 ano"\)/);
   assert.match(page, /Indaiá/);
   assert.match(page, /category-bar/);
   assert.match(page, /qty-stepper/);

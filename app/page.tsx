@@ -26,6 +26,8 @@ import {
   evaluateWaterReminder,
   filterEntriesByCategory,
   filterEntriesByPeriod,
+  filterWaterEntriesByPeriod,
+  filterWaterSwapsByPeriod,
   findRecommendedWaterVendor,
   getEntryCategory,
   getEntryQuantity,
@@ -37,7 +39,6 @@ import {
   normalizeWaterJugs,
   normalizeWaterSwaps,
   parseCivilDate,
-  sanitizeAndSortEntries,
   summarizeWaterInventory,
   vendorSupportsCategory,
   type GasEntry,
@@ -51,6 +52,7 @@ import {
   type WaterInventorySummary,
   type WaterJug,
   type WaterJugStatus,
+  type WaterPeriodOption,
   type WaterSwapEvent,
 } from "@/lib/gas-metrics";
 import {
@@ -1998,6 +2000,7 @@ function WaterDashboard({
   onDownloadCalendar: () => void;
   notify: (s: string, e?: boolean) => void;
 }) {
+  const [period, setPeriod] = useState<WaterPeriodOption>("1 ano");
   const [swapOpen, setSwapOpen] = useState(false);
   const [swapTargetId, setSwapTargetId] = useState<string | null>(null);
   const [editingJug, setEditingJug] = useState<WaterJug | "new" | null>(null);
@@ -2014,11 +2017,37 @@ function WaterDashboard({
     setSwapTargetId(null);
   };
 
-  const sanitizedEntries = useMemo(
-    () => sanitizeAndSortEntries(entries),
-    [entries],
+  const periodLabel =
+    period === "1 mês"
+      ? "Mês atual"
+      : period === "6 meses"
+        ? "Últimos 6 meses"
+        : period === "1 ano"
+          ? "Último ano"
+          : "Todo o histórico";
+
+  const filteredEntries = useMemo(
+    () => filterWaterEntriesByPeriod(entries, period, referenceDate),
+    [entries, period, referenceDate],
   );
-  const recentSwaps = useMemo(() => [...swaps].reverse().slice(0, 5), [swaps]);
+  const filteredSwaps = useMemo(
+    () => filterWaterSwapsByPeriod(swaps, period, referenceDate),
+    [swaps, period, referenceDate],
+  );
+  const periodMetrics = useMemo(
+    () =>
+      computeWaterConsumptionMetrics(
+        jugs,
+        filteredSwaps,
+        filteredEntries,
+        referenceDate,
+      ),
+    [jugs, filteredSwaps, filteredEntries, referenceDate],
+  );
+  const recentSwaps = useMemo(
+    () => [...filteredSwaps].reverse().slice(0, 5),
+    [filteredSwaps],
+  );
 
   const emptyExclusiveBrands = useMemo(
     () =>
@@ -2109,24 +2138,49 @@ function WaterDashboard({
         : "registre trocas para estimar";
 
   const avgDurationValue =
-    metrics.averageJugDays !== null
-      ? `${metrics.averageJugDays} ${metrics.averageJugDays === 1 ? "dia" : "dias"}`
+    periodMetrics.averageJugDays !== null
+      ? `${periodMetrics.averageJugDays} ${periodMetrics.averageJugDays === 1 ? "dia" : "dias"}`
       : "—";
 
   const avgDurationSub =
-    metrics.estimatedLitersPerDay !== null
-      ? `~${metrics.estimatedLitersPerDay.toFixed(1).replace(".", ",")} L/dia · ${metrics.averageJugSource === "swaps" ? "pelas trocas" : "pelas compras"}`
-      : "registre trocas para calcular";
+    periodMetrics.estimatedLitersPerDay !== null
+      ? `~${periodMetrics.estimatedLitersPerDay.toFixed(1).replace(".", ",")} L/dia · ${periodMetrics.averageJugSource === "swaps" ? "pelas trocas" : "pelas compras"}`
+      : swaps.length > 0 || entries.length > 0
+        ? "sem base neste período"
+        : "registre trocas para calcular";
 
   const unitPriceSub =
-    metrics.lastUnitPrice !== null
-      ? `último: ${brl(metrics.lastUnitPrice)} · ${metrics.totalJugsBought} un.`
-      : "sem compras registradas";
+    periodMetrics.lastUnitPrice !== null
+      ? `último: ${brl(periodMetrics.lastUnitPrice)} · ${periodMetrics.totalJugsBought} un.`
+      : entries.length > 0
+        ? "sem compras no período"
+        : "sem compras registradas";
 
-  const monthlySpendSub =
-    metrics.totalSpent > 0
-      ? `total pago: ${brl(metrics.totalSpent)}`
-      : "registre compras e trocas";
+  const spendLabel =
+    period === "1 mês" ? "Gasto no mês" : "Gasto mensal estimado";
+
+  const spendValue =
+    period === "1 mês"
+      ? brl(periodMetrics.totalSpent)
+      : periodMetrics.estimatedMonthlySpend !== null
+        ? brl(periodMetrics.estimatedMonthlySpend)
+        : "—";
+
+  const spendCountValue =
+    period === "1 mês"
+      ? periodMetrics.totalSpent
+      : (periodMetrics.estimatedMonthlySpend ?? undefined);
+
+  const spendSub =
+    period === "1 mês"
+      ? periodMetrics.totalJugsBought > 0
+        ? `${periodMetrics.totalJugsBought} ${periodMetrics.totalJugsBought === 1 ? "garrafão" : "garrafões"} no mês`
+        : "sem compras no mês"
+      : periodMetrics.totalSpent > 0
+        ? `total pago (${periodLabel.toLowerCase()}): ${brl(periodMetrics.totalSpent)}`
+        : entries.length > 0
+          ? "sem compras no período"
+          : "registre compras e trocas";
 
   return (
     <section className="dashboard water-dashboard">
@@ -2134,6 +2188,19 @@ function WaterDashboard({
         <div>
           <h1>Água 20L</h1>
           <p>Seus garrafões, trocas e reservas em um só lugar</p>
+        </div>
+        <div className="period-control">
+          <Chips
+            values={["1 mês", "6 meses", "1 ano", "Tudo"]}
+            value={period}
+            onChange={(v) => setPeriod(v as WaterPeriodOption)}
+            labels={{
+              "1 mês": "Mês",
+              "6 meses": "6 meses",
+              "1 ano": "1 ano",
+              Tudo: "Tudo",
+            }}
+          />
         </div>
       </div>
 
@@ -2638,31 +2705,27 @@ function WaterDashboard({
         <Metric
           label="Duração média (20L)"
           value={avgDurationValue}
-          countValue={metrics.averageJugDays ?? undefined}
+          countValue={periodMetrics.averageJugDays ?? undefined}
           countFormat={(n) => `${n} ${n === 1 ? "dia" : "dias"}`}
           sub={avgDurationSub}
         />
         <Metric
           label="Preço médio (20L)"
           value={
-            metrics.unitPriceAverage !== null
-              ? brl(metrics.unitPriceAverage)
+            periodMetrics.unitPriceAverage !== null
+              ? brl(periodMetrics.unitPriceAverage)
               : "—"
           }
-          countValue={metrics.unitPriceAverage ?? undefined}
+          countValue={periodMetrics.unitPriceAverage ?? undefined}
           countFormat={brl}
           sub={unitPriceSub}
         />
         <Metric
-          label="Gasto mensal estimado"
-          value={
-            metrics.estimatedMonthlySpend !== null
-              ? brl(metrics.estimatedMonthlySpend)
-              : "—"
-          }
-          countValue={metrics.estimatedMonthlySpend ?? undefined}
+          label={spendLabel}
+          value={spendValue}
+          countValue={spendCountValue}
           countFormat={brl}
-          sub={monthlySpendSub}
+          sub={spendSub}
         />
       </div>
 
@@ -2673,10 +2736,11 @@ function WaterDashboard({
             <span className="chart-period">
               {swaps.length === 0
                 ? "Marque cada troca para descobrir quanto dura cada 20L"
-                : `${swaps.length} ${swaps.length === 1 ? "troca registrada" : "trocas registradas"}`}
+                : `${filteredSwaps.length} ${filteredSwaps.length === 1 ? "troca" : "trocas"} · ${periodLabel}`}
             </span>
           </div>
-          {swaps.length > 5 && (
+          {(filteredSwaps.length > 5 ||
+            (swaps.length > 0 && filteredSwaps.length === 0)) && (
             <button
               type="button"
               className="secondary-btn"
@@ -2689,9 +2753,15 @@ function WaterDashboard({
 
         {recentSwaps.length === 0 ? (
           <p className="chart-empty-note">
-            Nenhuma troca registrada ainda. Quando trocar o garrafão hoje, toque
-            em <b>Trocar garrafão</b> acima para marcar a data e atualizar seus
-            reservas automaticamente.
+            {swaps.length === 0 ? (
+              <>
+                Nenhuma troca registrada ainda. Quando trocar o garrafão hoje,
+                toque em <b>Trocar garrafão</b> acima para marcar a data e
+                atualizar seus reservas automaticamente.
+              </>
+            ) : (
+              "Nenhuma troca registrada neste período. Selecione outro filtro acima para ver trocas anteriores."
+            )}
           </p>
         ) : (
           <div className="swap-list">
@@ -2729,12 +2799,12 @@ function WaterDashboard({
         )}
       </article>
 
-      {sanitizedEntries.length >= 2 && (
+      {filteredEntries.length >= 2 && (
         <PriceChart
-          key={`chart-water-${sanitizedEntries.length}`}
+          key={`chart-water-${period}-${filteredEntries.length}`}
           category="water"
-          entries={sanitizedEntries}
-          periodLabel="Histórico de compras (20L)"
+          entries={filteredEntries}
+          periodLabel={`Histórico de compras (20L) · ${periodLabel}`}
         />
       )}
 

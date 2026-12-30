@@ -1418,3 +1418,71 @@ test("car & modules: splits 12x insurance and 5x maintenance credit card install
   assert.equal(healthExpanded[0].amount, 100);
   assert.equal(healthExpanded[5].month, "2027-03");
 });
+
+test("car: fuel and mileage indicators strictly follow temporal filter (1 mês, 6 meses, 1 ano, Tudo)", () => {
+  const fuels = [
+    {
+      id: 1,
+      date: "2026-02-10",
+      odometer: 50000,
+      fuelType: "gasolina",
+      liters: 40,
+      pricePerLiter: 5.5,
+      totalPrice: 220,
+      fullTank: true,
+      station: "Posto A",
+      mode: "Pix",
+    },
+    {
+      id: 2,
+      date: "2026-11-28",
+      odometer: 50480,
+      fuelType: "gasolina",
+      liters: 40,
+      pricePerLiter: 6.0,
+      totalPrice: 240,
+      fullTank: true,
+      station: "Posto B",
+      mode: "Pix",
+    },
+  ];
+
+  // Em "1 mês" (Dez/2026) na data 2026-12-23, abastecimento de 28/11 NÃO deve vazar para litros/preço/último
+  const monthFuel = computeCarFuelMetrics(fuels, "1 mês", "2026-12-23");
+  assert.equal(monthFuel.count, 0);
+  assert.equal(monthFuel.totalSpent, 0);
+  assert.equal(monthFuel.totalLiters, 0);
+  assert.equal(monthFuel.averagePricePerLiter, null);
+  assert.equal(monthFuel.lastFuel, null);
+  assert.equal(monthFuel.averageKmPerLiter, null);
+  assert.equal(monthFuel.averageCostPerKm, null);
+
+  // Em "6 meses" (Jul..Dez/2026), inclui apenas o abastecimento de Novembro e seu trecho de consumo
+  const sixMonthFuel = computeCarFuelMetrics(fuels, "6 meses", "2026-12-23");
+  assert.equal(sixMonthFuel.count, 1);
+  assert.equal(sixMonthFuel.totalSpent, 240);
+  assert.equal(sixMonthFuel.totalLiters, 40);
+  assert.equal(sixMonthFuel.averagePricePerLiter, 6);
+  assert.equal(sixMonthFuel.lastFuel?.date, "2026-11-28");
+  assert.equal(sixMonthFuel.averageKmPerLiter, 12);
+
+  // Em "1 ano" (Jan..Dez/2026), inclui ambos os abastecimentos
+  const yearFuel = computeCarFuelMetrics(fuels, "1 ano", "2026-12-23");
+  assert.equal(yearFuel.count, 2);
+  assert.equal(yearFuel.totalSpent, 460);
+  assert.equal(yearFuel.totalLiters, 80);
+  assert.equal(yearFuel.averagePricePerLiter, 5.75);
+
+  // Km rodados / dia não deve vazar média histórica quando não há leituras no período
+  const emptyMonthMileage = computeCarMileageMetrics(
+    [
+      { ...fuels[0], date: "2026-01-10", odometer: 40000 },
+      { ...fuels[1], date: "2026-05-10", odometer: 45000 },
+    ],
+    [],
+    "1 mês",
+    "2026-12-23",
+  );
+  assert.equal(emptyMonthMileage.kmPerDay, null);
+  assert.equal(emptyMonthMileage.kmInPeriod, 0);
+});

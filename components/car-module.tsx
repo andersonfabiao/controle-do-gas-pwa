@@ -14,7 +14,9 @@ import {
   filterCarItemsByPeriod,
   FUEL_TYPE_LABELS,
   FUEL_UNIT_LABELS,
+  getCarFuelSlicesForPeriod,
   getCarMaintenanceSlicesForPeriod,
+  isDateInCarPeriod,
   MAINTENANCE_CATEGORY_LABELS,
   sanitizeAndSortCarFuels,
   sanitizeAndSortCarMaintenances,
@@ -50,6 +52,7 @@ import {
 } from "@/components/ui-primitives";
 
 export type CarAddMode = "fuel" | "maintenance" | "insurance";
+export type CarHistoryFilter = "all" | "fuel" | "maintenance" | "insurance";
 
 const INSURER_SUGGESTIONS = [
   "Porto Seguro",
@@ -195,6 +198,7 @@ export function CarDashboard({
   profile,
   reminder,
   onStartAdd,
+  onOpenHistory,
   onDownloadCalendar,
 }: {
   fuels: CarFuelEntry[];
@@ -202,6 +206,7 @@ export function CarDashboard({
   profile: CarProfile;
   reminder: CarReminderSettings;
   onStartAdd: (mode: CarAddMode) => void;
+  onOpenHistory: (filter: CarHistoryFilter) => void;
   onDownloadCalendar: () => void;
 }) {
   const [period, setPeriod] = useState<CarPeriodOption>("1 mês");
@@ -243,29 +248,42 @@ export function CarDashboard({
     return sorted.length > 0 ? sorted[sorted.length - 1].pricePerLiter : null;
   }, [fuels]);
 
+  const periodLabel = period === "1 mês" ? "Mês" : period;
   const boardKmPerLiter =
     typeof profile.boardKmPerLiter === "number" &&
     Number.isFinite(profile.boardKmPerLiter) &&
     profile.boardKmPerLiter > 0
       ? profile.boardKmPerLiter
       : null;
-  const referenceFuelPrice =
+  const periodReferenceFuelPrice =
     fuelMetrics.averagePricePerLiter ??
     fuelMetrics.lastFuel?.pricePerLiter ??
-    overallLastFuelPrice;
+    null;
+  const heroReferenceFuelPrice =
+    periodReferenceFuelPrice ?? overallLastFuelPrice;
   const usingBoardConsumption =
     fuelMetrics.averageKmPerLiter === null && boardKmPerLiter !== null;
   const effectiveKmPerLiter =
     fuelMetrics.averageKmPerLiter ?? boardKmPerLiter;
-  const usingBoardCostPerKm =
+  const usingHeroBoardCostPerKm =
     fuelMetrics.averageCostPerKm === null &&
     boardKmPerLiter !== null &&
-    referenceFuelPrice !== null &&
-    referenceFuelPrice > 0;
-  const effectiveCostPerKm =
+    heroReferenceFuelPrice !== null &&
+    heroReferenceFuelPrice > 0;
+  const heroCostPerKm =
     fuelMetrics.averageCostPerKm ??
-    (usingBoardCostPerKm && boardKmPerLiter && referenceFuelPrice
-      ? referenceFuelPrice / boardKmPerLiter
+    (usingHeroBoardCostPerKm && boardKmPerLiter && heroReferenceFuelPrice
+      ? heroReferenceFuelPrice / boardKmPerLiter
+      : null);
+  const usingPeriodBoardCostPerKm =
+    fuelMetrics.averageCostPerKm === null &&
+    boardKmPerLiter !== null &&
+    periodReferenceFuelPrice !== null &&
+    periodReferenceFuelPrice > 0;
+  const periodCostPerKm =
+    fuelMetrics.averageCostPerKm ??
+    (usingPeriodBoardCostPerKm && boardKmPerLiter && periodReferenceFuelPrice
+      ? periodReferenceFuelPrice / boardKmPerLiter
       : null);
 
   const periodMileageLabel =
@@ -303,7 +321,13 @@ export function CarDashboard({
 
   const filteredFuels = useMemo(
     () =>
-      filterCarItemsByPeriod(sanitizeAndSortCarFuels(fuels), period, todayIso),
+      sanitizeAndSortCarFuels(fuels).filter((f) =>
+        isDateInCarPeriod(f.date, period, todayIso),
+      ),
+    [fuels, period, todayIso],
+  );
+  const filteredFuelSlices = useMemo(
+    () => getCarFuelSlicesForPeriod(fuels, period, todayIso),
     [fuels, period, todayIso],
   );
   const filteredMaintenanceSlices = useMemo(
@@ -313,7 +337,11 @@ export function CarDashboard({
 
   const spendingBuckets = useMemo(() => {
     const fuelTotal = fuelMetrics.totalSpent;
-    const fuelLastDate = fuelMetrics.lastFuel?.date ?? null;
+    const fuelLastDate =
+      fuelMetrics.lastFuel?.date ??
+      (filteredFuelSlices.length > 0
+        ? filteredFuelSlices[filteredFuelSlices.length - 1].date
+        : null);
     let maintOnlyTotal = 0;
     const maintSources = new Set<string>();
     let maintLastDate: string | null = null;
@@ -373,8 +401,17 @@ export function CarDashboard({
     fuelMetrics.totalSpent,
     fuelMetrics.count,
     fuelMetrics.lastFuel,
+    filteredFuelSlices,
     filteredMaintenanceSlices,
   ]);
+
+  const sliceHistoryFilter = (
+    key: "fuel" | "maintenance" | "insuranceTax",
+  ): CarHistoryFilter => {
+    if (key === "fuel") return "fuel";
+    if (key === "maintenance") return "maintenance";
+    return "insurance";
+  };
 
   const spendingSliceList = useMemo(() => {
     const list = [
@@ -576,8 +613,8 @@ export function CarDashboard({
               <div className="car-hero-metric car-hero-metric-right">
                 <span>Custo por km</span>
                 <b>
-                  {effectiveCostPerKm !== null
-                    ? brl(effectiveCostPerKm)
+                  {heroCostPerKm !== null
+                    ? brl(heroCostPerKm)
                     : "—"}
                 </b>
               </div>
@@ -589,11 +626,10 @@ export function CarDashboard({
             <div className="stats-head">
               <div>
                 <h2>
-                  Participação nos gastos ·{" "}
-                  {period === "1 mês" ? "Mês" : period}
+                  Participação nos gastos · {periodLabel}
                 </h2>
                 <span className="chart-period">
-                  Toque em uma fatia ou categoria para destacar
+                  Toque em um setor para abrir o histórico
                 </span>
               </div>
               {periodComparison && periodComparison.percent !== null && (
@@ -642,13 +678,20 @@ export function CarDashboard({
                         style={{ animationDelay: `${0.2 + idx * 0.12}s` }}
                         opacity={isDimmed ? 0.35 : 1}
                         className="carbon-donut-slice"
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Abrir histórico de ${slice.label}`}
                         onMouseEnter={() => setActiveSpendSlice(slice.key)}
                         onMouseLeave={() => setActiveSpendSlice(null)}
                         onClick={() =>
-                          setActiveSpendSlice((prev) =>
-                            prev === slice.key ? null : slice.key,
-                          )
+                          onOpenHistory(sliceHistoryFilter(slice.key))
                         }
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            onOpenHistory(sliceHistoryFilter(slice.key));
+                          }
+                        }}
                       />
                     );
                   })}
@@ -689,10 +732,7 @@ export function CarDashboard({
                       }
                       onMouseLeave={() => setActiveSpendSlice(null)}
                       onClick={() =>
-                        !isZero &&
-                        setActiveSpendSlice((prev) =>
-                          prev === slice.key ? null : slice.key,
-                        )
+                        onOpenHistory(sliceHistoryFilter(slice.key))
                       }
                     >
                       <div className="carbon-control-top">
@@ -709,6 +749,11 @@ export function CarDashboard({
                         <span className="carbon-control-values">
                           <b>{brl(slice.total)}</b>
                           <small>{fmtDecimal(slice.pct, 1)}%</small>
+                          <ControlIcon
+                            name="chevron_right"
+                            size={14}
+                            className="carbon-row-chevron"
+                          />
                         </span>
                       </div>
                       <div className="carbon-meter-track">
@@ -736,7 +781,7 @@ export function CarDashboard({
 
           {/* Seção Gastos: 3 cards verticais com ícone + total + botão colorido + Adicionar */}
           <div className="car-section-block">
-            <h2 className="car-section-heading">Gastos</h2>
+            <h2 className="car-section-heading">Gastos · {periodLabel}</h2>
             <div className="car-spend-grid">
               <article className="car-spend-card car-spend-fuel">
                 <div className="car-spend-top">
@@ -824,7 +869,7 @@ export function CarDashboard({
           </div>
 
           <div className="car-section-block">
-            <h2 className="car-section-heading">Indicadores</h2>
+            <h2 className="car-section-heading">Indicadores · {periodLabel}</h2>
             <div className="car-efficiency-grid">
             <article className="kpi car-mileage-kpi">
               <span>Km rodados / dia</span>
@@ -877,8 +922,8 @@ export function CarDashboard({
             <article className="kpi">
               <span>Custo por km</span>
               <strong>
-                {effectiveCostPerKm !== null ? (
-                  <CountUpValue value={effectiveCostPerKm} format={brl} />
+                {periodCostPerKm !== null ? (
+                  <CountUpValue value={periodCostPerKm} format={brl} />
                 ) : (
                   "—"
                 )}
@@ -886,9 +931,11 @@ export function CarDashboard({
               <small>
                 {fuelMetrics.totalKmTracked > 0
                   ? `${fmtInt(fuelMetrics.totalKmTracked)} km medidos`
-                  : usingBoardCostPerKm && referenceFuelPrice !== null
-                    ? `pelo bordo (${brl(referenceFuelPrice)}/L)`
-                    : "informe km/L ou 2 tanques"}
+                  : usingPeriodBoardCostPerKm && periodReferenceFuelPrice !== null
+                    ? `pelo bordo (${brl(periodReferenceFuelPrice)}/L)`
+                    : boardKmPerLiter !== null
+                      ? "sem abastecimentos no período"
+                      : "informe km/L ou 2 tanques"}
               </small>
             </article>
 
@@ -907,7 +954,7 @@ export function CarDashboard({
               <small>
                 {fuelMetrics.lastFuel
                   ? `último: ${brl(fuelMetrics.lastFuel.pricePerLiter)}`
-                  : "sem abastecimentos"}
+                  : "sem abastecimentos no período"}
               </small>
             </article>
           </div>
@@ -2412,6 +2459,7 @@ function CarMaintenanceForm({
 }
 
 export function CarHistory({
+  initialTypeFilter = "all",
   fuels,
   maintenances,
   refresh,
@@ -2419,6 +2467,7 @@ export function CarHistory({
   onExportCsv,
   onExportPdf,
 }: {
+  initialTypeFilter?: CarHistoryFilter;
   fuels: CarFuelEntry[];
   maintenances: CarMaintenanceEntry[];
   refresh: () => Promise<void>;
@@ -2427,9 +2476,8 @@ export function CarHistory({
   onExportPdf: (period: PeriodOption) => void;
 }) {
   const [period, setPeriod] = useState<PeriodOption>("1 ano");
-  const [typeFilter, setTypeFilter] = useState<
-    "all" | "fuel" | "maintenance" | "insurance"
-  >("all");
+  const [typeFilter, setTypeFilter] =
+    useState<CarHistoryFilter>(initialTypeFilter);
   const [editFuel, setEditFuel] = useState<CarFuelEntry | null>(null);
   const [editMaint, setEditMaint] = useState<CarMaintenanceEntry | null>(null);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
@@ -2451,9 +2499,9 @@ export function CarHistory({
       typeFilter === "fuel"
         ? fList
         : typeFilter === "insurance"
-          ? mList.filter((m) => m.item.category === "seguro")
+          ? mList.filter((m) => TAX_INSURANCE_CATS.has(m.item.category))
           : typeFilter === "maintenance"
-            ? mList.filter((m) => m.item.category !== "seguro")
+            ? mList.filter((m) => !TAX_INSURANCE_CATS.has(m.item.category))
             : [...fList, ...mList];
 
     return merged.sort((a, b) => b.date.localeCompare(a.date));
@@ -2501,7 +2549,7 @@ export function CarHistory({
             all: "Todos",
             fuel: "Abastecimentos",
             maintenance: "Manutenções",
-            insurance: "Seguro",
+            insurance: "Seguro & Taxas",
           }}
         />
       </div>

@@ -386,6 +386,15 @@ function isMonthInCarPeriod(
   return monthKey >= startMonth && monthKey <= currentMonth;
 }
 
+export function isDateInCarPeriod(
+  dateIso: string,
+  period: CarPeriodOption,
+  referenceDate: string = getTodayIso(),
+): boolean {
+  if (!isValidIsoDate(dateIso)) return false;
+  return isMonthInCarPeriod(dateIso.slice(0, 7), period, referenceDate);
+}
+
 export function expandCarMaintenanceInstallments(
   items: CarMaintenanceEntry[],
 ): CarMaintenanceInstallmentSlice[] {
@@ -895,20 +904,16 @@ export function computeCarMileageMetrics(
     }
   }
 
-  // Case 3: No readings inside period, but >= 2 readings overall -> show overall km/day, 0 km in period
+  // Case 3: No readings inside period -> do not leak all-time km/day into empty period
   if (periodReadings.length === 0 && rawReadings.length >= 2) {
-    const first = rawReadings[0];
-    const last = rawReadings[rawReadings.length - 1];
-    const kmDriven = Math.max(0, last.odometer - first.odometer);
-    const spanDays = daysBetween(first.date, last.date);
     return {
-      kmPerDay: spanDays > 0 && kmDriven > 0 ? kmDriven / spanDays : null,
+      kmPerDay: null,
       kmInPeriod: 0,
-      daysTracked: spanDays,
+      daysTracked: 0,
       readingsCount: 0,
       isEstimatedPeriodKm: false,
-      startOdometer: first.odometer,
-      endOdometer: last.odometer,
+      startOdometer: null,
+      endOdometer: null,
     };
   }
 
@@ -1001,15 +1006,17 @@ export function computeCarFuelMetrics(
   referenceDate: string = getTodayIso(),
 ): CarFuelMetrics {
   const allSorted = sanitizeAndSortCarFuels(fuels);
-  const filtered = filterCarItemsByPeriod(allSorted, period, referenceDate);
+  const filtered = allSorted.filter((f) =>
+    isMonthInCarPeriod(f.date.slice(0, 7), period, referenceDate),
+  );
   const fuelSlices = getCarFuelSlicesForPeriod(allSorted, period, referenceDate);
   const allSegments = computeFuelConsumptionSegments(allSorted);
-  const filteredDatesCutoff =
-    filtered.length > 0 ? filtered[0].date : referenceDate;
   const segments =
     period === "Tudo"
       ? allSegments
-      : allSegments.filter((s) => s.date >= filteredDatesCutoff);
+      : allSegments.filter((s) =>
+          isMonthInCarPeriod(s.date.slice(0, 7), period, referenceDate),
+        );
 
   if (filtered.length === 0 && fuelSlices.length === 0) {
     return {
@@ -1037,9 +1044,8 @@ export function computeCarFuelMetrics(
   const averagePricePerLiter =
     totalLiters > 0 ? rawPeriodFuelCost / totalLiters : null;
   const lastFuel =
-    filtered.length > 0
-      ? filtered[filtered.length - 1]
-      : allSorted[allSorted.length - 1] ?? null;
+    filtered.length > 0 ? filtered[filtered.length - 1] : null;
+  const distinctFuelCount = new Set(fuelSlices.map((s) => s.sourceKey)).size;
 
   const totalKmTracked = segments.reduce((s, seg) => s + seg.kmDriven, 0);
   const totalSegLiters = segments.reduce((s, seg) => s + seg.liters, 0);
@@ -1057,7 +1063,7 @@ export function computeCarFuelMetrics(
     totalKmTracked > 0 ? totalSegCost / totalKmTracked : null;
 
   let estimatedMonthlySpend: number | null = null;
-  if (filtered.length >= 2) {
+  if (filtered.length >= 2 && lastFuel) {
     const spanDays = daysBetween(filtered[0].date, lastFuel.date);
     if (spanDays >= 7) {
       estimatedMonthlySpend = (totalSpent / spanDays) * 30;
@@ -1180,7 +1186,7 @@ export function computeCarFuelMetrics(
     .sort((a, b) => a.minPricePerLiter - b.minPricePerLiter);
 
   return {
-    count: filtered.length,
+    count: distinctFuelCount,
     totalSpent,
     totalLiters,
     averagePricePerLiter,

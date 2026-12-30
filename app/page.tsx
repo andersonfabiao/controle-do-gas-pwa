@@ -116,6 +116,7 @@ import {
   CarHistory,
   CarPlacesView,
   type CarAddMode,
+  type CarHistoryFilter,
 } from "@/components/car-module";
 import {
   OverviewDashboard,
@@ -388,6 +389,8 @@ export default function Home() {
   );
   const [carProfile, setCarProfile] = useState<CarProfile>(DEFAULT_CAR_PROFILE);
   const [carAddMode, setCarAddMode] = useState<CarAddMode>("fuel");
+  const [carHistoryFilter, setCarHistoryFilter] =
+    useState<CarHistoryFilter>("all");
   const [waterJugs, setWaterJugs] = useState<WaterJug[]>(() =>
     createDefaultWaterJugs(),
   );
@@ -1177,6 +1180,11 @@ export default function Home() {
     setTab("add");
   };
 
+  const openCarHistory = (filter: CarHistoryFilter) => {
+    setCarHistoryFilter(filter);
+    setTab("history");
+  };
+
   const openModuleVendors = (targetCat: Exclude<AppCategory, "overview">) => {
     selectCategory(targetCat);
     setTab("vendors");
@@ -1706,6 +1714,7 @@ export default function Home() {
               profile={carProfile}
               reminder={carReminder}
               onStartAdd={openCarAdd}
+              onOpenHistory={openCarHistory}
               onDownloadCalendar={downloadCalendarReminder}
             />
           ) : category === "water" ? (
@@ -1797,6 +1806,8 @@ export default function Home() {
             />
           ) : category === "car" ? (
             <CarHistory
+              key={`car-history-${carHistoryFilter}`}
+              initialTypeFilter={carHistoryFilter}
               fuels={carFuels}
               maintenances={carMaintenances}
               refresh={refresh}
@@ -1919,7 +1930,10 @@ export default function Home() {
               aria-current={tab === t ? "page" : undefined}
               title={tabAriaLabel(t)}
               className={tab === t ? "selected" : ""}
-              onClick={() => setTab(t)}
+              onClick={() => {
+                if (t === "history") setCarHistoryFilter("all");
+                setTab(t);
+              }}
             >
               <Icon name={t} />
               <span>{navLabels[t].short}</span>

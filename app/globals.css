@@ -2563,7 +2563,9 @@ a:active {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .jug-live-dot {
+  .jug-live-dot,
+  .mini-jug i,
+  .jug-meter-fill {
     animation: none;
   }
 }
@@ -2594,7 +2596,9 @@ a:active {
   height: 100%;
   border-radius: 999px;
   background: var(--accent);
-  transition: width 0.5s ease;
+  transform-origin: left;
+  transition: width 1s cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: progress-fill 1.4s 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
 .jug-meter-fill.tone-amber {
@@ -2814,11 +2818,18 @@ a:active {
   width: 100%;
   border-radius: 5px 5px 4px 4px;
   background: linear-gradient(#7dd3fc, var(--accent));
-  transition: height 0.5s ease;
+  transform-origin: bottom;
+  transition: height 1s cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: tank-fill 1.4s 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.mini-jug.mini-jug-hero i {
+  box-shadow: 0 0 18px color-mix(in srgb, var(--accent) 50%, transparent);
 }
 
 .mini-jug-full i {
   background: linear-gradient(#5eead4, #22c58a);
+  box-shadow: 0 0 12px rgba(34, 197, 138, 0.32);
 }
 
 .mini-jug-empty {

@@ -2274,7 +2274,10 @@ function WaterDashboard({
                       className="mini-jug mini-jug-in_use mini-jug-hero"
                       aria-hidden
                     >
-                      <i style={{ height: `${fillHeight}%` }} />
+                      <i
+                        key={`jug-hero-fill-${jug.id}-${fillHeight}`}
+                        style={{ height: `${fillHeight}%` }}
+                      />
                     </div>
                     <div className="jug-hero-body">
                       <div className="jug-hero-top">
@@ -2305,6 +2308,7 @@ function WaterDashboard({
                         <div className="jug-hero-meter">
                           <div className="jug-meter-track" aria-hidden>
                             <span
+                              key={`jug-meter-${jug.id}-${estimatedLevel}-${progressTone}`}
                               className={`jug-meter-fill tone-${progressTone}`}
                               style={{
                                 width: `${Math.max(6, estimatedLevel)}%`,
@@ -2421,7 +2425,10 @@ function WaterDashboard({
                           className={`mini-jug mini-jug-${jug.status}`}
                           aria-hidden
                         >
-                          <i style={{ height: `${fillHeight}%` }} />
+                          <i
+                            key={`jug-reserve-fill-${jug.id}-${jug.status}-${fillHeight}`}
+                            style={{ height: `${fillHeight}%` }}
+                          />
                         </div>
                         <div className="jug-card-heading">
                           <strong>{jug.label}</strong>

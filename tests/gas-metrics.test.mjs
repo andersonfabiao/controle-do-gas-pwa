@@ -16,9 +16,11 @@ import {
   computeWaterConsumptionMetrics,
   createDefaultWaterJugs,
   evaluateReminder,
+  evaluateWaterJugExpiry,
   evaluateWaterReminder,
   filterEntriesByCategory,
   filterEntriesByPeriod,
+  findRecommendedWaterVendor,
   getEntryCategory,
   getEntryQuantity,
   getUnitPrice,
@@ -481,4 +483,67 @@ test("manages 3 water 20L jugs (1 in use, 2 reserves, 1 exclusive Indaiá), swap
   assert.ok(ics);
   assert.match(ics, /DTSTART;VALUE=DATE:20261220/);
   assert.match(ics, /Meus Controles PWA/);
+
+  // Autonomia do estoque: 3 dias restantes do ativo + 2 reservas cheios * 5 dias = 13 dias (até 2027-01-01)
+  const metricsWithReserves = computeWaterConsumptionMetrics(
+    refilledJugs,
+    swap2.swaps,
+    waterEntries,
+    "2026-12-19",
+  );
+  assert.equal(metrics.stockAutonomyDays, 3);
+  assert.equal(metrics.stockAutonomyUntilDate, "2026-12-22");
+  assert.equal(metricsWithReserves.stockAutonomyDays, 13);
+  assert.equal(metricsWithReserves.stockAutonomyUntilDate, "2027-01-01");
+});
+
+test("evaluates water jug INMETRO expiry and recommends best compatible water vendor", () => {
+  // Validade do casco (referência: 2026-12-30)
+  const expired = evaluateWaterJugExpiry("2026-11", "2026-12-30");
+  assert.ok(expired);
+  assert.equal(expired.status, "expired");
+  assert.equal(expired.expiryDate, "2026-11-30");
+
+  const expiring = evaluateWaterJugExpiry("2027-01", "2026-12-30");
+  assert.ok(expiring);
+  assert.equal(expiring.status, "expiring");
+  assert.equal(expiring.expiryDate, "2027-01-31");
+
+  const validFar = evaluateWaterJugExpiry("2027-06", "2026-12-30");
+  assert.ok(validFar);
+  assert.equal(validFar.status, "ok");
+
+  assert.equal(evaluateWaterJugExpiry("", "2026-12-30"), null);
+  assert.equal(evaluateWaterJugExpiry("2026-13", "2026-12-30"), null);
+
+  // Recomendação de fornecedor: mais barato geral vs. compatível com Indaiá
+  const vendors = [
+    { id: 1, name: "Só Gás", phone: "83999990001", contactType: "whatsapp", supplies: "gas" },
+    { id: 2, name: "Água Econômica", phone: "83999990002", contactType: "whatsapp", supplies: "water", sellsIndaia: false },
+    { id: 3, name: "Depósito Indaiá", phone: "(83) 98888-7777", contactType: "whatsapp", supplies: "both", sellsIndaia: true },
+  ];
+  const entries = [
+    { id: 1, date: "2026-12-01", price: 12, mode: "Pix", vendor: "Água Econômica", category: "water", quantity: 1 },
+    { id: 2, date: "2026-12-10", price: 15, mode: "Pix", vendor: "Depósito Indaiá", category: "water", quantity: 1 },
+  ];
+
+  const generalRec = findRecommendedWaterVendor(vendors, entries, {
+    requireIndaia: false,
+    emptyCount: 2,
+  });
+  assert.ok(generalRec);
+  assert.equal(generalRec.vendor.name, "Água Econômica");
+  assert.equal(generalRec.minPrice, 12);
+  assert.match(generalRec.contactUrl, /^https:\/\/wa\.me\/5583999990002\?text=/);
+
+  const indaiaRec = findRecommendedWaterVendor(vendors, entries, {
+    requireIndaia: true,
+    emptyCount: 2,
+    exclusiveBrands: ["Indaiá"],
+  });
+  assert.ok(indaiaRec);
+  assert.equal(indaiaRec.vendor.name, "Depósito Indaiá");
+  assert.equal(indaiaRec.matchesExclusive, true);
+  assert.match(indaiaRec.contactUrl, /^https:\/\/wa\.me\/5583988887777\?text=/);
+  assert.match(decodeURIComponent(indaiaRec.contactUrl), /Indaiá/);
 });

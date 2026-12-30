@@ -98,11 +98,15 @@ test("supports top Gas / Water 20L switcher, water theme, 3-jug inventory, Indai
   assert.match(page, /Água 20L/);
   assert.match(page, /MEUS GARRAFÕES 20L/);
   assert.match(page, /Trocar garrafão/);
+  assert.match(page, /Autonomia do estoque/);
+  assert.match(page, /Usar este/);
   assert.match(page, /Indaiá/);
   assert.match(page, /category-bar/);
   assert.match(page, /qty-stepper/);
   assert.match(css, /:root\[data-category="water"\]/);
   assert.match(css, /\.water-fleet-card/);
+  assert.match(css, /\.jug-hero/);
+  assert.match(css, /\.water-vendor-quick/);
   assert.match(css, /\.mini-jug/);
 });
 

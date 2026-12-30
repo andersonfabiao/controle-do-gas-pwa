@@ -66,6 +66,23 @@ export type WaterInventorySummary = {
   exclusiveJugs: WaterJug[];
 };
 
+export type WaterJugExpiryStatus = "expired" | "expiring" | "ok";
+
+export type WaterJugExpiryEvaluation = {
+  status: WaterJugExpiryStatus;
+  daysUntilExpiry: number;
+  expiryDate: string;
+};
+
+export type RecommendedWaterVendor = {
+  vendor: GasVendor;
+  minPrice: number | null;
+  lastPrice: number | null;
+  purchaseCount: number;
+  matchesExclusive: boolean;
+  contactUrl: string | null;
+};
+
 export type WaterConsumptionMetrics = {
   activeJug: WaterJug | null;
   activeElapsedDays: number | null;
@@ -78,6 +95,8 @@ export type WaterConsumptionMetrics = {
   overdueDays: number;
   estimatedActiveLevel: number | null;
   tone: LevelTone;
+  stockAutonomyDays: number | null;
+  stockAutonomyUntilDate: string | null;
   unitPriceAverage: number | null;
   lastUnitPrice: number | null;
   totalSpent: number;
@@ -1679,6 +1698,21 @@ export function computeWaterConsumptionMetrics(
           : "red";
   }
 
+  const fullReserveCount = jugs.filter((j) => j.status === "full").length;
+  let stockAutonomyDays: number | null = null;
+  let stockAutonomyUntilDate: string | null = null;
+
+  if (averageJugDays !== null && averageJugDays > 0) {
+    if (remainingDays !== null) {
+      stockAutonomyDays = remainingDays + fullReserveCount * averageJugDays;
+    } else if (fullReserveCount > 0) {
+      stockAutonomyDays = fullReserveCount * averageJugDays;
+    }
+    if (stockAutonomyDays !== null) {
+      stockAutonomyUntilDate = addDays(referenceDate, stockAutonomyDays);
+    }
+  }
+
   const lastUnitPrice = financial.lastPurchase
     ? getUnitPrice(financial.lastPurchase)
     : null;
@@ -1701,11 +1735,132 @@ export function computeWaterConsumptionMetrics(
     overdueDays,
     estimatedActiveLevel,
     tone,
+    stockAutonomyDays,
+    stockAutonomyUntilDate,
     unitPriceAverage: financial.averagePrice,
     lastUnitPrice,
     totalSpent: financial.totalSpent,
     totalJugsBought: financial.totalUnits,
     estimatedMonthlySpend,
+  };
+}
+
+/**
+ * Avalia a validade do casco (INMETRO) no formato YYYY-MM.
+ * Considera o garrafão válido até o último dia do mês informado.
+ */
+export function evaluateWaterJugExpiry(
+  expiryMonth: string | undefined,
+  referenceDate: string = getTodayIso(),
+  warnWithinDays = 60,
+): WaterJugExpiryEvaluation | null {
+  if (!expiryMonth || !/^\d{4}-\d{2}$/.test(expiryMonth)) return null;
+  if (!isValidIsoDate(referenceDate)) return null;
+
+  const [yearStr, monthStr] = expiryMonth.split("-");
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) {
+    return null;
+  }
+
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const expiryDate = `${yearStr}-${monthStr}-${String(lastDay).padStart(2, "0")}`;
+  const daysUntilExpiry = daysBetween(referenceDate, expiryDate);
+
+  if (daysUntilExpiry < 0) {
+    return { status: "expired", daysUntilExpiry, expiryDate };
+  }
+  if (daysUntilExpiry <= warnWithinDays) {
+    return { status: "expiring", daysUntilExpiry, expiryDate };
+  }
+  return { status: "ok", daysUntilExpiry, expiryDate };
+}
+
+/**
+ * Seleciona o melhor fornecedor de água 20L cadastrado para reposição rápida:
+ * - Quando há casco exclusivo Indaiá vazio, prioriza fornecedores marcados com `sellsIndaia`.
+ * - Ordena pelo menor preço unitário já registrado; sem histórico, prioriza quem tem contato.
+ */
+export function findRecommendedWaterVendor(
+  vendors: GasVendor[],
+  waterEntries: GasEntry[],
+  options?: {
+    requireIndaia?: boolean;
+    emptyCount?: number;
+    exclusiveBrands?: string[];
+  },
+): RecommendedWaterVendor | null {
+  const waterVendors = vendors.filter((v) => vendorSupportsCategory(v, "water"));
+  if (waterVendors.length === 0) return null;
+
+  const requireIndaia = Boolean(options?.requireIndaia);
+  const indaiaVendors = requireIndaia
+    ? waterVendors.filter((v) => Boolean(v.sellsIndaia))
+    : [];
+  const pool = indaiaVendors.length > 0 ? indaiaVendors : waterVendors;
+  const matchesExclusive = requireIndaia ? indaiaVendors.length > 0 : false;
+
+  const comparison = computeVendorComparison(
+    waterEntries,
+    pool,
+    "Tudo",
+    getTodayIso(),
+    "water",
+  );
+  const statsByKey = new Map(
+    comparison.items.map((item) => [normalizeVendorName(item.name), item]),
+  );
+
+  const ranked = [...pool].sort((a, b) => {
+    const statA = statsByKey.get(normalizeVendorName(a.name));
+    const statB = statsByKey.get(normalizeVendorName(b.name));
+    const priceA = statA?.minPrice ?? null;
+    const priceB = statB?.minPrice ?? null;
+    if (priceA !== null && priceB !== null && priceA !== priceB) {
+      return priceA - priceB;
+    }
+    if (priceA !== null && priceB === null) return -1;
+    if (priceA === null && priceB !== null) return 1;
+
+    const hasContactA = a.phone.replace(/\D/g, "").length >= 8 ? 1 : 0;
+    const hasContactB = b.phone.replace(/\D/g, "").length >= 8 ? 1 : 0;
+    if (hasContactA !== hasContactB) return hasContactB - hasContactA;
+
+    const isWaA = a.contactType === "whatsapp" ? 1 : 0;
+    const isWaB = b.contactType === "whatsapp" ? 1 : 0;
+    if (isWaA !== isWaB) return isWaB - isWaA;
+
+    return a.name.localeCompare(b.name, "pt-BR");
+  });
+
+  const best = ranked[0];
+  if (!best) return null;
+
+  const stat = statsByKey.get(normalizeVendorName(best.name));
+  const digits = best.phone.replace(/\D/g, "");
+  let contactUrl: string | null = null;
+
+  if (digits.length >= 8) {
+    if (best.contactType === "whatsapp") {
+      const qty = options?.emptyCount && options.emptyCount > 0 ? options.emptyCount : 1;
+      const brands = (options?.exclusiveBrands ?? []).filter(Boolean);
+      const brandSuffix =
+        brands.length > 0 ? ` (incluindo troca exclusiva ${brands.join(", ")})` : "";
+      const msg = `Olá! Gostaria de pedir reposição de ${qty} ${qty === 1 ? "garrafão" : "garrafões"} de água 20L${brandSuffix}.`;
+      contactUrl = `https://wa.me/55${digits}?text=${encodeURIComponent(msg)}`;
+    } else if (best.contactType === "phone") {
+      contactUrl = `tel:${digits}`;
+    }
+  }
+
+  return {
+    vendor: best,
+    minPrice: stat?.minPrice ?? null,
+    lastPrice: stat?.lastPrice ?? null,
+    purchaseCount: stat?.purchaseCount ?? 0,
+    matchesExclusive,
+    contactUrl,
   };
 }
 

@@ -22,9 +22,11 @@ import {
   computeWaterConsumptionMetrics,
   createDefaultWaterJugs,
   evaluateReminder,
+  evaluateWaterJugExpiry,
   evaluateWaterReminder,
   filterEntriesByCategory,
   filterEntriesByPeriod,
+  findRecommendedWaterVendor,
   getEntryCategory,
   getEntryQuantity,
   getTodayIso,
@@ -1722,6 +1724,7 @@ export default function Home() {
               jugs={waterJugs}
               swaps={waterSwaps}
               entries={waterEntries}
+              vendors={vendors}
               inventory={waterInventory}
               metrics={waterMetrics}
               reminderEval={waterReminderEval}
@@ -1965,6 +1968,7 @@ function WaterDashboard({
   jugs,
   swaps,
   entries,
+  vendors,
   inventory,
   metrics,
   reminderEval,
@@ -1979,6 +1983,7 @@ function WaterDashboard({
   jugs: WaterJug[];
   swaps: WaterSwapEvent[];
   entries: Entry[];
+  vendors: Vendor[];
   inventory: WaterInventorySummary;
   metrics: WaterConsumptionMetrics;
   reminderEval: ReminderEvaluation;
@@ -1994,13 +1999,64 @@ function WaterDashboard({
   notify: (s: string, e?: boolean) => void;
 }) {
   const [swapOpen, setSwapOpen] = useState(false);
+  const [swapTargetId, setSwapTargetId] = useState<string | null>(null);
   const [editingJug, setEditingJug] = useState<WaterJug | "new" | null>(null);
+
+  const referenceDate = today();
+
+  const openSwapModal = (preferredJugId?: string) => {
+    setSwapTargetId(preferredJugId ?? null);
+    setSwapOpen(true);
+  };
+
+  const closeSwapModal = () => {
+    setSwapOpen(false);
+    setSwapTargetId(null);
+  };
 
   const sanitizedEntries = useMemo(
     () => sanitizeAndSortEntries(entries),
     [entries],
   );
   const recentSwaps = useMemo(() => [...swaps].reverse().slice(0, 5), [swaps]);
+
+  const emptyExclusiveBrands = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          inventory.emptyExclusiveJugs
+            .map((j) => j.exclusiveBrand)
+            .filter((b): b is string => Boolean(b)),
+        ),
+      ),
+    [inventory.emptyExclusiveJugs],
+  );
+
+  const requireIndaiaVendor = useMemo(
+    () =>
+      emptyExclusiveBrands.some((brand) => /indai[aá]/i.test(brand)),
+    [emptyExclusiveBrands],
+  );
+
+  const needsRefillShortcut =
+    inventory.fullReserves.length === 0 ||
+    inventory.emptyExclusiveJugs.length > 0;
+
+  const recommendedVendor = useMemo(
+    () =>
+      findRecommendedWaterVendor(vendors, entries, {
+        requireIndaia: requireIndaiaVendor,
+        emptyCount: Math.max(1, inventory.emptyReserves.length),
+        exclusiveBrands: emptyExclusiveBrands,
+      }),
+    [
+      vendors,
+      entries,
+      requireIndaiaVendor,
+      inventory.emptyReserves.length,
+      emptyExclusiveBrands,
+    ],
+  );
 
   const statusLabels: Record<WaterJugStatus, string> = {
     in_use: "Em uso",
@@ -2022,21 +2078,35 @@ function WaterDashboard({
     }
   };
 
-  const activeValue = !metrics.activeJug
-    ? "Nenhum"
-    : metrics.activeElapsedDays === null
-      ? "Sem data"
-      : metrics.activeElapsedDays === 0
+  const autonomyValue =
+    metrics.stockAutonomyDays !== null
+      ? metrics.stockAutonomyDays === 0
         ? "Hoje"
-        : `${metrics.activeElapsedDays} ${metrics.activeElapsedDays === 1 ? "dia" : "dias"}`;
+        : `~${metrics.stockAutonomyDays} ${metrics.stockAutonomyDays === 1 ? "dia" : "dias"}`
+      : inventory.fullReserves.length === 0 && inventory.inUse.length === 0
+        ? "Sem estoque"
+        : "—";
 
-  const activeSub = !metrics.activeJug
-    ? "marque um garrafão em uso"
-    : metrics.nextSwapEstimatedDate
-      ? `próx. troca ~${shortBrDate(metrics.nextSwapEstimatedDate)}`
-      : metrics.activeJug.inUseSince
-        ? `desde ${shortBrDate(metrics.activeJug.inUseSince)}`
-        : "toque em Trocar para marcar";
+  const autonomyTone =
+    metrics.stockAutonomyDays !== null
+      ? metrics.stockAutonomyDays <= 2
+        ? "red"
+        : metrics.averageJugDays !== null &&
+            metrics.stockAutonomyDays <= metrics.averageJugDays
+          ? "amber"
+          : "green"
+      : inventory.fullReserves.length === 0 && inventory.inUse.length === 0
+        ? "red"
+        : undefined;
+
+  const autonomySub =
+    metrics.stockAutonomyDays !== null
+      ? metrics.stockAutonomyDays === 0
+        ? "sem reservas cheios disponíveis"
+        : `até ~${shortBrDate(metrics.stockAutonomyUntilDate!)} · ${inventory.fullReserves.length} ${inventory.fullReserves.length === 1 ? "reserva" : "reservas"}${metrics.activeJug && metrics.activeElapsedDays === null ? " (só reservas)" : ""}`
+      : inventory.fullReserves.length === 0 && inventory.inUse.length === 0
+        ? "reabasteça seus garrafões"
+        : "registre trocas para estimar";
 
   const avgDurationValue =
     metrics.averageJugDays !== null
@@ -2091,6 +2161,22 @@ function WaterDashboard({
                 Reabastecer vazios
               </button>
             )}
+            {recommendedVendor?.contactUrl && (
+              <a
+                className="reminder-wa-cta"
+                href={recommendedVendor.contactUrl}
+                target={
+                  recommendedVendor.vendor.contactType === "whatsapp"
+                    ? "_blank"
+                    : undefined
+                }
+                rel="noreferrer"
+              >
+                {recommendedVendor.vendor.contactType === "whatsapp"
+                  ? `WhatsApp · ${recommendedVendor.vendor.name}`
+                  : `Ligar · ${recommendedVendor.vendor.name}`}
+              </a>
+            )}
             <button type="button" onClick={() => onNavigate("vendors")}>
               Fornecedores
             </button>
@@ -2115,127 +2201,303 @@ function WaterDashboard({
               {inventory.total === 1 ? "garrafão" : "garrafões"}
             </span>
           </div>
-        </div>
-
-        <div className="water-status-summary" aria-label="Resumo do estoque">
-          <div className="water-stat-pill pill-in-use">
-            <strong>{inventory.inUse.length}</strong>
-            <span>Em uso</span>
-          </div>
-          <div className="water-stat-pill pill-full">
-            <strong>{inventory.fullReserves.length}</strong>
-            <span>
-              {inventory.fullReserves.length === 1
-                ? "Reserva cheio"
-                : "Reservas cheios"}
+          <div className="water-fleet-pills" aria-label="Resumo do estoque">
+            <span className="water-count-chip chip-in-use">
+              <b>{inventory.inUse.length}</b> em uso
             </span>
-          </div>
-          <div
-            className={
-              inventory.emptyReserves.length > 0
-                ? "water-stat-pill pill-empty active"
-                : "water-stat-pill pill-empty"
-            }
-          >
-            <strong>{inventory.emptyReserves.length}</strong>
-            <span>
-              {inventory.emptyReserves.length === 1
-                ? "Reserva vazio"
-                : "Reservas vazios"}
+            <span className="water-count-chip chip-full">
+              <b>{inventory.fullReserves.length}</b>{" "}
+              {inventory.fullReserves.length === 1 ? "cheio" : "cheios"}
+            </span>
+            <span
+              className={
+                inventory.emptyReserves.length > 0
+                  ? "water-count-chip chip-empty active"
+                  : "water-count-chip chip-empty"
+              }
+            >
+              <b>{inventory.emptyReserves.length}</b>{" "}
+              {inventory.emptyReserves.length === 1 ? "vazio" : "vazios"}
             </span>
           </div>
         </div>
 
-        <div className="jug-grid">
-          {jugs.map((jug) => {
-            const elapsed =
-              jug.status === "in_use" &&
-              jug.inUseSince &&
-              isValidIsoDate(jug.inUseSince)
-                ? Math.max(
-                    0,
-                    Math.round(
-                      (civil(today()).getTime() -
-                        civil(jug.inUseSince).getTime()) /
-                        86400000,
-                    ),
-                  )
+        {inventory.inUse.length > 0 ? (
+          <div className="jug-active-stack" aria-label="Garrafão em uso">
+            {inventory.inUse.map((jug) => {
+              const isPrimaryActive = metrics.activeJug?.id === jug.id;
+              const elapsed =
+                jug.inUseSince && isValidIsoDate(jug.inUseSince)
+                  ? Math.max(
+                      0,
+                      Math.round(
+                        (civil(today()).getTime() -
+                          civil(jug.inUseSince).getTime()) /
+                          86400000,
+                      ),
+                    )
+                  : null;
+              const estimatedLevel = isPrimaryActive
+                ? metrics.estimatedActiveLevel
                 : null;
-            const fillHeight =
-              jug.status === "empty"
-                ? 0
-                : jug.status === "full"
-                  ? 92
-                  : metrics.estimatedActiveLevel !== null
-                    ? Math.max(14, metrics.estimatedActiveLevel)
-                    : 78;
+              const fillHeight =
+                estimatedLevel !== null ? Math.max(14, estimatedLevel) : 78;
+              const progressTone = isPrimaryActive ? metrics.tone : "neutral";
+              const forecastHint =
+                isPrimaryActive && metrics.nextSwapEstimatedDate
+                  ? metrics.overdueDays > 0
+                    ? `Acima da média há ${metrics.overdueDays} ${metrics.overdueDays === 1 ? "dia" : "dias"}`
+                    : metrics.remainingDays === 0
+                      ? "Troca estimada para hoje"
+                      : `Próx. troca ~${shortBrDate(metrics.nextSwapEstimatedDate)} (${metrics.remainingDays} ${metrics.remainingDays === 1 ? "dia" : "dias"})`
+                  : null;
+              const expiryEval = evaluateWaterJugExpiry(
+                jug.expiryMonth,
+                referenceDate,
+              );
+              const displayNotes =
+                jug.notes &&
+                !(
+                  jug.exclusiveBrand &&
+                  jug.notes.toLowerCase().includes("exclusivo para troca")
+                )
+                  ? jug.notes
+                  : null;
 
-            return (
-              <div
-                key={jug.id}
-                className={`jug-card jug-status-${jug.status}${jug.exclusiveBrand ? " jug-exclusive" : ""}`}
-              >
-                <div className="jug-card-top">
-                  <div
-                    className={`mini-jug mini-jug-${jug.status}`}
-                    aria-hidden
-                  >
-                    <i style={{ height: `${fillHeight}%` }} />
-                  </div>
-                  <div className="jug-card-heading">
-                    <strong>{jug.label}</strong>
-                    <span className={`jug-badge jug-badge-${jug.status}`}>
-                      {statusLabels[jug.status]}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className="jug-edit-btn"
-                    aria-label={`Editar ${jug.label}`}
-                    onClick={() => setEditingJug(jug)}
-                  >
-                    ✎
-                  </button>
-                </div>
-
-                {jug.exclusiveBrand && (
-                  <div className="jug-exclusive-tag">
-                    <b>★ Exclusivo {jug.exclusiveBrand}</b>
-                    <span>Troca apenas por outro {jug.exclusiveBrand}</span>
-                  </div>
-                )}
-
-                <div className="jug-card-meta">
-                  {jug.status === "in_use" && (
-                    <span>
-                      {jug.inUseSince
-                        ? `Desde ${brDate(jug.inUseSince)} · ${elapsed === 0 ? "hoje" : elapsed === 1 ? "há 1 dia" : `há ${elapsed} dias`}`
-                        : "Em utilização · data da troca não marcada"}
-                    </span>
-                  )}
-                  {jug.status === "full" && (
-                    <span>Pronto para a próxima troca</span>
-                  )}
-                  {jug.status === "empty" && (
-                    <div className="jug-empty-row">
-                      <span>Aguardando reposição</span>
-                      <button
-                        type="button"
-                        className="jug-quick-fill"
-                        onClick={() => handleQuickMarkFull(jug)}
-                      >
-                        Marcar cheio
-                      </button>
+              return (
+                <div
+                  key={jug.id}
+                  className={`jug-card jug-hero jug-status-in_use${jug.exclusiveBrand ? " jug-exclusive" : ""}`}
+                >
+                  <div className="jug-hero-main">
+                    <div
+                      className="mini-jug mini-jug-in_use mini-jug-hero"
+                      aria-hidden
+                    >
+                      <i style={{ height: `${fillHeight}%` }} />
                     </div>
-                  )}
-                  {jug.expiryMonth && (
-                    <small>Validade do casco: {brMonth(jug.expiryMonth)}</small>
-                  )}
+                    <div className="jug-hero-body">
+                      <div className="jug-hero-top">
+                        <div className="jug-hero-title-group">
+                          <span className="jug-badge jug-badge-in_use jug-badge-live">
+                            <i className="jug-live-dot" aria-hidden />
+                            Em uso agora
+                          </span>
+                          <strong>{jug.label}</strong>
+                        </div>
+                        <button
+                          type="button"
+                          className="jug-edit-btn"
+                          aria-label={`Editar ${jug.label}`}
+                          onClick={() => setEditingJug(jug)}
+                        >
+                          ✎
+                        </button>
+                      </div>
+
+                      <div className="jug-hero-sub">
+                        {jug.inUseSince
+                          ? `Desde ${brDate(jug.inUseSince)} · ${elapsed === 0 ? "colocado hoje" : elapsed === 1 ? "há 1 dia" : `há ${elapsed} dias`}`
+                          : "Em utilização · data da troca não marcada"}
+                      </div>
+
+                      {estimatedLevel !== null && (
+                        <div className="jug-hero-meter">
+                          <div className="jug-meter-track" aria-hidden>
+                            <span
+                              className={`jug-meter-fill tone-${progressTone}`}
+                              style={{
+                                width: `${Math.max(6, estimatedLevel)}%`,
+                              }}
+                            />
+                          </div>
+                          <div className="jug-meter-labels">
+                            <span>~{estimatedLevel}% estimado</span>
+                            {forecastHint && (
+                              <span
+                                className={`jug-forecast-hint tone-${progressTone}`}
+                              >
+                                {forecastHint}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      {jug.exclusiveBrand && (
+                        <div className="jug-exclusive-tag jug-exclusive-inline">
+                          <b>★ Exclusivo {jug.exclusiveBrand}</b>
+                          <span>
+                            Troca apenas por outro {jug.exclusiveBrand}
+                          </span>
+                        </div>
+                      )}
+
+                      {(jug.expiryMonth || displayNotes) && (
+                        <div className="jug-card-meta">
+                          {jug.expiryMonth &&
+                            (expiryEval && expiryEval.status !== "ok" ? (
+                              <span
+                                className={`jug-expiry-pill expiry-${expiryEval.status}`}
+                              >
+                                {expiryEval.status === "expired"
+                                  ? `⚠ Casco vencido (${brMonth(jug.expiryMonth)})`
+                                  : `⚠ Validade próxima (${brMonth(jug.expiryMonth)})`}
+                              </span>
+                            ) : (
+                              <small>
+                                Validade do casco: {brMonth(jug.expiryMonth)}
+                              </small>
+                            ))}
+                          {displayNotes && <small>{displayNotes}</small>}
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="jug-hero-empty" role="status">
+            <div>
+              <strong>Nenhum garrafão em uso</strong>
+              <span>
+                {inventory.fullReserves.length > 0
+                  ? "Toque em Trocar garrafão para colocar um reserva cheio em uso."
+                  : "Marque ou reabasteça um garrafão para colocá-lo em uso."}
+              </span>
+            </div>
+            {inventory.fullReserves.length > 0 && (
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={() => openSwapModal()}
+              >
+                Colocar em uso
+              </button>
+            )}
+          </div>
+        )}
+
+        {(inventory.fullReserves.length > 0 ||
+          inventory.emptyReserves.length > 0) && (
+          <div className="jug-reserves-section">
+            <div className="jug-reserves-head">
+              <span className="jug-section-label">RESERVAS</span>
+              <span className="jug-section-count">
+                {inventory.fullReserves.length}{" "}
+                {inventory.fullReserves.length === 1 ? "cheio" : "cheios"}
+                {inventory.emptyReserves.length > 0
+                  ? ` · ${inventory.emptyReserves.length} ${inventory.emptyReserves.length === 1 ? "vazio" : "vazios"}`
+                  : ""}
+              </span>
+            </div>
+
+            <div className="jug-grid jug-reserves-grid">
+              {[...inventory.fullReserves, ...inventory.emptyReserves].map(
+                (jug) => {
+                  const fillHeight = jug.status === "empty" ? 0 : 92;
+                  const expiryEval = evaluateWaterJugExpiry(
+                    jug.expiryMonth,
+                    referenceDate,
+                  );
+                  const displayNotes =
+                    jug.notes &&
+                    !(
+                      jug.exclusiveBrand &&
+                      jug.notes.toLowerCase().includes("exclusivo para troca")
+                    )
+                      ? jug.notes
+                      : null;
+
+                  return (
+                    <div
+                      key={jug.id}
+                      className={`jug-card jug-reserve jug-status-${jug.status}${jug.exclusiveBrand ? " jug-exclusive" : ""}`}
+                    >
+                      <div className="jug-card-top">
+                        <div
+                          className={`mini-jug mini-jug-${jug.status}`}
+                          aria-hidden
+                        >
+                          <i style={{ height: `${fillHeight}%` }} />
+                        </div>
+                        <div className="jug-card-heading">
+                          <strong>{jug.label}</strong>
+                          <span
+                            className={`jug-badge jug-badge-${jug.status}`}
+                          >
+                            {statusLabels[jug.status]}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          className="jug-edit-btn"
+                          aria-label={`Editar ${jug.label}`}
+                          onClick={() => setEditingJug(jug)}
+                        >
+                          ✎
+                        </button>
+                      </div>
+
+                      {jug.exclusiveBrand && (
+                        <div className="jug-exclusive-tag">
+                          <b>★ Exclusivo {jug.exclusiveBrand}</b>
+                          <span>
+                            Troca apenas por outro {jug.exclusiveBrand}
+                          </span>
+                        </div>
+                      )}
+
+                      <div className="jug-card-meta">
+                        {jug.status === "full" && (
+                          <div className="jug-reserve-row">
+                            <span>Pronto para troca</span>
+                            <button
+                              type="button"
+                              className="jug-quick-use"
+                              onClick={() => openSwapModal(jug.id)}
+                            >
+                              Usar este
+                            </button>
+                          </div>
+                        )}
+                        {jug.status === "empty" && (
+                          <div className="jug-empty-row">
+                            <span>Aguardando reposição</span>
+                            <button
+                              type="button"
+                              className="jug-quick-fill"
+                              onClick={() => handleQuickMarkFull(jug)}
+                            >
+                              Marcar cheio
+                            </button>
+                          </div>
+                        )}
+                        {jug.expiryMonth &&
+                          (expiryEval && expiryEval.status !== "ok" ? (
+                            <span
+                              className={`jug-expiry-pill expiry-${expiryEval.status}`}
+                            >
+                              {expiryEval.status === "expired"
+                                ? `⚠ Casco vencido (${brMonth(jug.expiryMonth)})`
+                                : `⚠ Validade próxima (${brMonth(jug.expiryMonth)})`}
+                            </span>
+                          ) : (
+                            <small>
+                              Validade do casco: {brMonth(jug.expiryMonth)}
+                            </small>
+                          ))}
+                        {displayNotes && <small>{displayNotes}</small>}
+                      </div>
+                    </div>
+                  );
+                },
+              )}
+            </div>
+          </div>
+        )}
 
         {inventory.emptyExclusiveJugs.length > 0 && (
           <div className="exclusive-callout" role="note">
@@ -2245,14 +2507,69 @@ function WaterDashboard({
               ? "está vazio"
               : "estão vazios"}
             . Lembre de trocar somente por outro garrafão{" "}
-            {Array.from(
-              new Set(
-                inventory.emptyExclusiveJugs
-                  .map((j) => j.exclusiveBrand)
-                  .filter(Boolean),
-              ),
-            ).join(", ")}
-            .
+            {emptyExclusiveBrands.join(", ")}.
+          </div>
+        )}
+
+        {needsRefillShortcut && (
+          <div
+            className="water-vendor-quick"
+            role="region"
+            aria-label="Atalho de fornecedor de água"
+          >
+            <div className="water-vendor-info">
+              {recommendedVendor ? (
+                <>
+                  <div className="water-vendor-title-row">
+                    <strong>{recommendedVendor.vendor.name}</strong>
+                    {recommendedVendor.matchesExclusive && (
+                      <span className="vendor-indaia-pill">★ Troca Indaiá</span>
+                    )}
+                  </div>
+                  <span>
+                    {recommendedVendor.minPrice !== null
+                      ? `Menor preço: ${brl(recommendedVendor.minPrice)}${recommendedVendor.lastPrice !== null && recommendedVendor.lastPrice !== recommendedVendor.minPrice ? ` · último: ${brl(recommendedVendor.lastPrice)}` : ""}`
+                      : requireIndaiaVendor && !recommendedVendor.matchesExclusive
+                        ? "Fornecedor cadastrado · confirme se aceita casco Indaiá"
+                        : "Fornecedor de água cadastrado em Locais"}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <strong>Pedir reposição mais rápido</strong>
+                  <span>
+                    Cadastre um fornecedor de água em Locais para chamar direto
+                    pelo WhatsApp quando o estoque baixar.
+                  </span>
+                </>
+              )}
+            </div>
+            <div className="water-vendor-actions">
+              {recommendedVendor?.contactUrl ? (
+                <a
+                  className="water-vendor-cta"
+                  href={recommendedVendor.contactUrl}
+                  target={
+                    recommendedVendor.vendor.contactType === "whatsapp"
+                      ? "_blank"
+                      : undefined
+                  }
+                  rel="noreferrer"
+                >
+                  {recommendedVendor.vendor.contactType === "whatsapp"
+                    ? "Pedir no WhatsApp"
+                    : "Ligar agora"}
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  className="secondary-btn"
+                  onClick={() => onNavigate("vendors")}
+                >
+                  {recommendedVendor ? "Ver em Locais" : "Cadastrar fornecedor"}
+                </button>
+              )}
+            </div>
           </div>
         )}
 
@@ -2261,7 +2578,7 @@ function WaterDashboard({
             type="button"
             className="primary water-swap-btn"
             disabled={inventory.fullReserves.length === 0}
-            onClick={() => setSwapOpen(true)}
+            onClick={() => openSwapModal()}
           >
             Trocar garrafão
           </button>
@@ -2300,11 +2617,16 @@ function WaterDashboard({
         aria-label="Indicadores de água 20L"
       >
         <Metric
-          label="Garrafão em uso"
-          value={activeValue}
-          countValue={metrics.activeJug ? metrics.activeElapsedDays ?? undefined : undefined}
-          countFormat={(n) => n === 0 ? "Hoje" : `${n} ${n === 1 ? "dia" : "dias"}`}
-          sub={activeSub}
+          label="Autonomia do estoque"
+          value={autonomyValue}
+          countValue={
+            metrics.stockAutonomyDays !== null && metrics.stockAutonomyDays > 0
+              ? metrics.stockAutonomyDays
+              : undefined
+          }
+          countFormat={(n) => `~${n} ${n === 1 ? "dia" : "dias"}`}
+          sub={autonomySub}
+          tone={autonomyTone}
         />
         <Metric
           label="Duração média (20L)"
@@ -2414,10 +2736,11 @@ function WaterDashboard({
           jugs={jugs}
           swaps={swaps}
           inventory={inventory}
-          close={() => setSwapOpen(false)}
+          initialIncomingId={swapTargetId}
+          close={closeSwapModal}
           onConfirm={async (nextJugs, nextSwaps, event) => {
             await onSaveWaterState(nextJugs, nextSwaps);
-            setSwapOpen(false);
+            closeSwapModal();
             notify(
               `Troca registrada (${brDate(event.date)}): ${event.inJugLabel} em uso.`,
             );
@@ -2457,6 +2780,7 @@ function SwapJugModal({
   jugs,
   swaps,
   inventory,
+  initialIncomingId,
   close,
   onConfirm,
   notify,
@@ -2464,6 +2788,7 @@ function SwapJugModal({
   jugs: WaterJug[];
   swaps: WaterSwapEvent[];
   inventory: WaterInventorySummary;
+  initialIncomingId?: string | null;
   close: () => void;
   onConfirm: (
     nextJugs: WaterJug[],
@@ -2474,7 +2799,10 @@ function SwapJugModal({
 }) {
   const [swapDate, setSwapDate] = useState(today());
   const [incomingId, setIncomingId] = useState(
-    inventory.fullReserves[0]?.id ?? "",
+    initialIncomingId &&
+      inventory.fullReserves.some((j) => j.id === initialIncomingId)
+      ? initialIncomingId
+      : (inventory.fullReserves[0]?.id ?? ""),
   );
   const [notes, setNotes] = useState("");
 
